@@ -1,6 +1,6 @@
 # Issue #3: El mapa del Radar muestra "API KEY REQUIRED" (carto.com/basemaps/apikey)
 
-- **Estado:** Abierto
+- **Estado:** Resuelto
 - **Prioridad:** Alta
 - **Componente afectado:** `app/public/app.js` (`initWorldMap`) y `app/public/style.css`
 

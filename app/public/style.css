@@ -754,6 +754,10 @@ body {
   z-index: 1;
 }
 
+.world-map-canvas .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%);
+}
+
 @keyframes cometTravel {
   0% { stroke-dashoffset: 124; opacity: 0; }
   10% { opacity: 1; }

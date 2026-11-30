@@ -376,8 +376,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (worldMap || typeof L === 'undefined') return;
     const home = getHomeCoordsArray();
     worldMap = L.map('worldMap', { zoomControl: true, worldCopyJump: true }).setView([25, 0], 2);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 18
     }).addTo(worldMap);
     placeHomeMarker(home);
