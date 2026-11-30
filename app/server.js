@@ -209,16 +209,57 @@ function isValidToken(token) {
   return true;
 }
 
+function parseCookieHeader(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      try { cookies[k] = decodeURIComponent(v); } catch (e) { cookies[k] = v; }
+    }
+  }
+  return cookies;
+}
+
+function isSecureRequest(req) {
+  return Boolean(req.secure || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https');
+}
+
+function setSessionCookie(req, res, token) {
+  const parts = [
+    `mikrovigia_session=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(TOKEN_TTL_MS / 1000)}`
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req, res) {
+  const parts = [
+    'mikrovigia_session=',
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0'
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
 function extractAuthToken(req) {
+  const cookies = parseCookieHeader(req.headers['cookie']);
+  if (cookies.mikrovigia_session) return cookies.mikrovigia_session;
   const authHeader = req.headers['authorization'];
   if (authHeader) {
     return authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : authHeader.trim();
   }
   if (req.headers['x-auth-token']) {
     return String(req.headers['x-auth-token']).trim();
-  }
-  if (req.query && req.query.token) {
-    return String(req.query.token).trim();
   }
   return null;
 }
@@ -254,7 +295,8 @@ app.post('/api/login', (req, res) => {
         if (now > exp) activeTokens.delete(t);
       }
     }
-    return res.json({ success: true, token: sessionToken });
+    setSessionCookie(req, res, sessionToken);
+    return res.json({ success: true });
   }
 
   recordFailedLogin(clientIp);
@@ -264,6 +306,7 @@ app.post('/api/login', (req, res) => {
 app.post('/api/logout', requireAdminAuth, (req, res) => {
   const token = extractAuthToken(req);
   if (token) activeTokens.delete(token);
+  clearSessionCookie(req, res);
   res.json({ success: true, message: 'Sesion cerrada.' });
 });
 
@@ -274,10 +317,9 @@ app.use('/api', (req, res, next) => {
   res.status(401).json({ success: false, error: 'No autorizado.' });
 });
 
-// Proteger conexiones WebSocket
+// Proteger conexiones WebSocket (via cookie HttpOnly)
 wss.on('connection', (ws, req) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
-  const token = url.searchParams.get('token');
+  const token = extractAuthToken(req);
   if (!isValidToken(token)) {
     ws.send(JSON.stringify({ type: 'auth_error', message: 'No autorizado' }));
     ws.close(4001, 'Unauthorized');
@@ -794,43 +836,47 @@ app.post('/api/test-demo-pack', requireAdminAuth, (req, res) => {
 // =============================================================================
 let clearOffset = 0;
 
-function getLastLogLines(maxLines = 5000) {
+async function getLastLogLinesAsync(maxLines = 5000) {
   const resultLines = [];
+  let fh = null;
+  try {
+    const stats = await fsp.stat(LOG_FILE);
+    if (clearOffset < stats.size) {
+      const sizeToRead = stats.size - clearOffset;
+      const actualReadSize = Math.min(sizeToRead, 10 * 1024 * 1024);
+      const readOffset = stats.size - actualReadSize;
 
-  if (fs.existsSync(LOG_FILE)) {
-    try {
-      const stats = fs.statSync(LOG_FILE);
-      if (clearOffset < stats.size) {
-        const sizeToRead = stats.size - clearOffset;
-        const actualReadSize = Math.min(sizeToRead, 10 * 1024 * 1024);
-        const readOffset = stats.size - actualReadSize;
+      const buffer = Buffer.alloc(actualReadSize);
+      fh = await fsp.open(LOG_FILE, 'r');
+      await fh.read(buffer, 0, actualReadSize, readOffset);
+      await fh.close();
+      fh = null;
 
-        const buffer = Buffer.alloc(actualReadSize);
-        const fd = fs.openSync(LOG_FILE, 'r');
-        fs.readSync(fd, buffer, 0, actualReadSize, readOffset);
-        fs.closeSync(fd);
-
-        const data = buffer.toString('utf8').replace(/\0/g, '');
-        const lines = data.split(/\r?\n/).filter(line => line.trim().length > 0);
-        resultLines.push(...lines.slice(-maxLines));
-      }
-    } catch (err) {
+      const data = buffer.toString('utf8').replace(/\0/g, '');
+      const lines = data.split(/\r?\n/).filter(line => line.trim().length > 0);
+      resultLines.push(...lines.slice(-maxLines));
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
       console.error('Error leyendo archivo de logs:', err.message);
     }
+  } finally {
+    if (fh) {
+      try { await fh.close(); } catch (_) {}
+    }
   }
-
   return resultLines.slice(-maxLines);
 }
 
-app.get('/api/logs', (req, res) => {
+app.get('/api/logs', async (req, res) => {
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 1000, 1), 10000);
-  const rawLines = getLastLogLines(limit);
+  const rawLines = await getLastLogLinesAsync(limit);
   const parsed = rawLines.map((line, idx) => parseSyslogLine(line, idx + 1)).filter(Boolean);
   res.json({ success: true, count: parsed.length, logs: parsed });
 });
 
-app.get('/api/stats', (req, res) => {
-  const rawLines = getLastLogLines(1000);
+app.get('/api/stats', async (req, res) => {
+  const rawLines = await getLastLogLinesAsync(1000);
   const parsed = rawLines.map((line, idx) => parseSyslogLine(line, idx + 1)).filter(Boolean);
   const stats = {
     total: parsed.length,

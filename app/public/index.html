@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v1.1 — Visor Visual de Syslog para MikroTik</title>
+  <title>MikroVigia v1.2 — Visor Visual de Syslog para MikroTik</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -42,7 +42,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v1.1</span></h1>
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">v1.2</span></h1>
           <p class="subtitle">Centro Visual de Logs, Equipos y Conexiones para MikroTik</p>
         </div>
       </div>
@@ -482,7 +482,7 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
-          <input type="text" id="searchInput" placeholder="Buscar por IP, interfaz, puerto, MAC o palabra clave...">
+          <input type="text" id="searchInput" placeholder="Buscar (ej: 8291, drop, src_ip=1.2.3.4, dst_port=22, proto=tcp)...">
         </div>
 
         <div class="time-filter">
@@ -703,7 +703,7 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js" integrity="sha384-Sse/HDqcypGpyTDpvZOJNnG0TT3feGQUkF9H+mnRvic+LjR+K1NhTt8f51KIQ3v3" crossorigin="anonymous"></script>
   <script src="app.js"></script>
 </body>
 </html>

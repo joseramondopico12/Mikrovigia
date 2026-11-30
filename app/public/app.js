@@ -10,7 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let searchQuery = '';
   let deviceSearchQuery = '';
   let currentIpScope = 'all';
-  let authToken = localStorage.getItem('mikrovigia_token') || '';
+  let isAuthenticated = false;
   let ws = null;
   let worldMap = null;
   let homeMarker = null;
@@ -121,9 +121,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function apiFetch(url, options = {}) {
-    const headers = { ...(options.headers || {}) };
-    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
-    return fetch(url, { ...options, headers });
+    return fetch(url, { ...options, credentials: 'same-origin' });
   }
 
   function isPrivateIp(ip) {
@@ -182,10 +180,8 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const res = await apiFetch('/api/auth/me');
       if (res.ok) {
+        isAuthenticated = true;
         unlockApp();
-      } else {
-        localStorage.removeItem('mikrovigia_token');
-        authToken = '';
       }
     } catch (e) {}
   }
@@ -195,13 +191,13 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const res = await fetch('/api/login', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password })
       });
       const data = await res.json();
-      if (res.ok && data.success && data.token) {
-        authToken = data.token;
-        localStorage.setItem('mikrovigia_token', authToken);
+      if (res.ok && data.success) {
+        isAuthenticated = true;
         loginPassword.value = '';
         unlockApp();
       } else {
@@ -220,8 +216,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ws.close();
       ws = null;
     }
-    authToken = '';
-    localStorage.removeItem('mikrovigia_token');
+    isAuthenticated = false;
     mainApp.style.display = 'none';
     loginModal.classList.add('active');
   }
@@ -243,9 +238,7 @@ document.addEventListener('DOMContentLoaded', () => {
     connectWebSocket();
   }
 
-  if (authToken) {
-    verifyStoredSession();
-  }
+  verifyStoredSession();
 
   // =========================================================================
   // NAVEGACION POR 4 PESTANAS
@@ -324,7 +317,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function connectWebSocket() {
     if (ws) ws.close();
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/ws/logs?token=${encodeURIComponent(authToken)}`);
+    ws = new WebSocket(`${proto}//${window.location.host}/ws/logs`);
 
     ws.onopen = () => {
       updateConnectionBadge(true, 'Syslog 514 Activo');
@@ -364,7 +357,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     ws.onclose = () => {
       updateConnectionBadge(false, 'Reconectando...');
-      if (authToken) setTimeout(connectWebSocket, 3500);
+      if (isAuthenticated) setTimeout(connectWebSocket, 3500);
     };
   }
 
@@ -460,19 +453,61 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const arcPoints = buildCurvedArc(fromCoords, getHomeCoordsArray(), 32);
-    const line = L.polyline(arcPoints, {
-      color: isCrit ? '#ff4d6d' : '#f59e0b',
-      weight: isCrit ? 2.4 : 1.7,
-      opacity: 0.72,
-      dashArray: '6 6',
-      interactive: false
+    const arcPoints = buildCurvedArc(fromCoords, getHomeCoordsArray(), 36);
+    const baseArc = L.polyline(arcPoints, {
+      color: isCrit ? '#ff4d6d' : '#f06478',
+      weight: isCrit ? 2.0 : 1.6,
+      opacity: isCrit ? 0.48 : 0.38,
+      lineCap: 'round',
+      interactive: false,
+      className: 'attack-arc-base'
     }).addTo(worldMap);
 
+    const pulseArc = L.polyline(arcPoints, {
+      color: isCrit ? '#ff6b81' : '#fb7185',
+      weight: isCrit ? 3.4 : 2.8,
+      opacity: 0.95,
+      lineCap: 'round',
+      interactive: false,
+      className: isCrit ? 'attack-arc-crit' : 'attack-arc-line'
+    }).addTo(worldMap);
+
+    if (pulseArc._path) {
+      pulseArc._path.setAttribute('pathLength', '100');
+    }
+
     activeAttackArcs[ip] = {
-      layers: [line],
+      layers: [baseArc, pulseArc],
       timer: setTimeout(() => removeAttackArc(ip), ttlMs)
     };
+  }
+
+  function refreshRecentRadarArcs() {
+    Object.keys(activeAttackArcs).forEach(ip => removeAttackArc(ip));
+    const ttlMs = radarArcTtlMinutes * 60 * 1000;
+    const now = Date.now();
+    const seen = new Set();
+    for (const logObj of logsStore) {
+      if (!logObj.atkSrcIp || !logObj.atkIsExternal) continue;
+      if (seen.has(logObj.atkSrcIp)) continue;
+      const age = now - (logObj.timeMs || 0);
+      if (age >= 0 && age < ttlMs) {
+        seen.add(logObj.atkSrcIp);
+        plotIpOnMap(logObj.atkSrcIp, logObj.severity === 'critical' ? 'critical' : 'warning', {
+          drawArc: true,
+          remainingMs: ttlMs - age
+        });
+      }
+    }
+  }
+
+  function focusIpOnRadar(ip) {
+    if (!worldMap || !ip) return;
+    const marker = mapMarkers[ip];
+    if (marker) {
+      worldMap.setView(marker.getLatLng(), 5, { animate: true });
+      marker.openPopup();
+    }
   }
 
   async function resolveGeoIP(ip) {
@@ -560,6 +595,7 @@ document.addEventListener('DOMContentLoaded', () => {
     radarArcTtlSelect.addEventListener('change', (e) => {
       radarArcTtlMinutes = parseInt(e.target.value, 10) || 10;
       localStorage.setItem('mikrovigia_radar_arc_ttl', String(radarArcTtlMinutes));
+      refreshRecentRadarArcs();
     });
   }
 
@@ -1085,19 +1121,20 @@ document.addEventListener('DOMContentLoaded', () => {
       const emoji = att.isExternal ? (geo?.emoji || '🌍') : '🏠';
       const safeIp = escapeHtmlSafe(att.srcIp);
       return `
-        <div class="attacker-row">
+        <div class="attacker-row" data-filter-ip="${safeIp}" title="Clic para filtrar logs por ${safeIp}">
           <div>
             <div class="attacker-ip">
               <span>${emoji}</span> ${safeIp}
               <span class="ip-scope-badge ${att.isExternal ? 'ext' : 'lan'}">${att.isExternal ? 'EXT' : 'LAN'}</span>
-              ${att.isIds ? '<span class="ip-scope-badge ids">IDS</span>' : ''}
+              <button type="button" class="btn-ip-action btn-copy-ip" data-ip="${safeIp}" title="Copiar IP" style="width:22px;height:22px;font-size:0.7rem;">📋</button>
             </div>
             <div class="attacker-dest">hacia ${escapeHtmlSafe(att.target)}</div>
           </div>
           <div class="attacker-right">
             ${att.isExternal ? `
               <div class="attacker-actions">
-                <a class="btn-ip-action" href="https://www.abuseipdb.com/check/${encodeURIComponent(att.srcIp)}" target="_blank" rel="noopener noreferrer" title="Consultar reputacion en AbuseIPDB">🔍</a>
+                <button type="button" class="btn-ip-action btn-locate-ip" data-ip="${safeIp}" title="Enfocar en el Radar Mundial">📍</button>
+                <a class="btn-ip-action btn-intel-ip" href="https://www.abuseipdb.com/check/${encodeURIComponent(att.srcIp)}" target="_blank" rel="noopener noreferrer" title="Consultar reputacion en AbuseIPDB">🔍</a>
                 <button type="button" class="btn-ip-action btn-mk-block" data-ip="${safeIp}" title="Copiar comando MikroTik de bloqueo">🛡️</button>
               </div>
             ` : ''}
@@ -1109,14 +1146,42 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   topAttackersBody.addEventListener('click', (e) => {
+    if (e.target.closest('.btn-intel-ip')) return;
+
+    const locateBtn = e.target.closest('.btn-locate-ip');
+    if (locateBtn) {
+      e.stopPropagation();
+      focusIpOnRadar(locateBtn.getAttribute('data-ip'));
+      return;
+    }
+
+    const copyBtn = e.target.closest('.btn-copy-ip');
+    if (copyBtn) {
+      e.stopPropagation();
+      navigator.clipboard.writeText(copyBtn.getAttribute('data-ip')).then(() => {
+        copyBtn.textContent = '✅';
+        setTimeout(() => { copyBtn.textContent = '📋'; }, 1400);
+      });
+      return;
+    }
+
     const mkBtn = e.target.closest('.btn-mk-block');
     if (mkBtn) {
+      e.stopPropagation();
       const ip = mkBtn.getAttribute('data-ip');
       const cmd = `/ip firewall address-list add list=blacklist address=${ip} comment="MikroVigia-Block"`;
       navigator.clipboard.writeText(cmd).then(() => {
         mkBtn.textContent = '✅';
         setTimeout(() => { mkBtn.textContent = '🛡️'; }, 1400);
       });
+      return;
+    }
+
+    const row = e.target.closest('.attacker-row[data-filter-ip]');
+    if (row && searchInput) {
+      searchInput.value = row.getAttribute('data-filter-ip');
+      searchQuery = searchInput.value;
+      switchTab('logs');
     }
   });
 
@@ -1285,8 +1350,27 @@ document.addEventListener('DOMContentLoaded', () => {
         if (mins > parseInt(activeTimeRange, 10)) return false;
       }
       if (q) {
-        const text = `${log.timestamp} ${log.host} ${log.topics} ${log.severity} ${log.message}`.toLowerCase();
-        if (!text.includes(q)) return false;
+        const tokens = q.match(/(?:[^\s"]+|"[^"]*")+/g) || [];
+        const fullText = `${log.timestamp} ${log.host} ${log.topics} ${log.severity} ${log.message} ${log.raw}`.toLowerCase();
+        for (const rawToken of tokens) {
+          const kv = rawToken.match(/^([a-zA-Z_]+)=(.+)$/);
+          if (kv) {
+            const key = kv[1];
+            const val = kv[2].replace(/^"|"$/g, '');
+            if (!val) continue;
+            if (key === 'severity' && String(log.severity || '').toLowerCase() !== val) return false;
+            else if (key === 'host' && !String(log.host || '').toLowerCase().includes(val)) return false;
+            else if (key === 'src_ip' && !String(log.flow?.srcIp || log.message || '').toLowerCase().includes(val)) return false;
+            else if (key === 'dst_ip' && !String(log.flow?.dstIp || log.message || '').toLowerCase().includes(val)) return false;
+            else if (key === 'dst_port' && !String(log.flow?.dstPort || log.message || '').toLowerCase().includes(val)) return false;
+            else if (key === 'proto' && !String(log.flow?.proto || log.message || '').toLowerCase().includes(val)) return false;
+            else if (key === 'action' && !String(log.flow?.action || fullText).toLowerCase().includes(val)) return false;
+            else if (!['severity', 'host', 'src_ip', 'dst_ip', 'dst_port', 'proto', 'action'].includes(key) && !fullText.includes(val)) return false;
+          } else {
+            const term = rawToken.replace(/^"|"$/g, '');
+            if (term && !fullText.includes(term)) return false;
+          }
+        }
       }
       return true;
     });

@@ -754,6 +754,29 @@ body {
   z-index: 1;
 }
 
+@keyframes cometTravel {
+  0% { stroke-dashoffset: 124; opacity: 0; }
+  10% { opacity: 1; }
+  88% { opacity: 0.95; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+.attack-arc-base {
+  filter: drop-shadow(0 0 3px rgba(240, 100, 120, 0.4));
+}
+
+.attack-arc-line {
+  stroke-dasharray: 24 96;
+  filter: drop-shadow(0 0 6px rgba(251, 113, 133, 0.85));
+  animation: cometTravel 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.attack-arc-crit {
+  stroke-dasharray: 28 92;
+  filter: drop-shadow(0 0 8px rgba(255, 77, 109, 0.95));
+  animation: cometTravel 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 .top-ips-header {
   flex-direction: column;
   align-items: stretch;
