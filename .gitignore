@@ -1,0 +1,22 @@
+# Variables de entorno y secretos
+.env
+.env.local
+.env.*.local
+
+# Certificados y claves privadas
+*.key
+*.pem
+*.pfx
+*.cer
+*.crt
+
+# Dependencias y temporales
+node_modules/
+npm-debug.log*
+*.log
+
+# Datos locales generados en desarrollo
+app/data/
+logs/
+.DS_Store
+Thumbs.db

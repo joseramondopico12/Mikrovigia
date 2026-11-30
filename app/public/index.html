@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MikroVigia v1.1 — Visor Visual de Syslog para MikroTik</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Modal de Acceso -->
+  <div id="loginModal" class="login-overlay active">
+    <div class="login-panel">
+      <div class="login-icon">
+        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <circle cx="12" cy="11" r="3"></circle>
+        </svg>
+      </div>
+      <h2>MikroVigia</h2>
+      <p>Visor Visual de Syslog para MikroTik RouterOS</p>
+      <form id="loginForm">
+        <input type="password" id="loginPassword" placeholder="Contrasena de acceso" autocomplete="current-password" required />
+        <button type="submit" id="btnLogin" class="btn btn-primary">Entrar al Panel</button>
+      </form>
+      <p id="loginError" class="login-error"></p>
+    </div>
+  </div>
+
+  <div class="app-container" id="mainApp" style="display: none;">
+    <!-- Cabecera Principal -->
+    <header class="navbar">
+      <div class="brand">
+        <div class="logo-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <polyline points="9 12 11 14 15 10"></polyline>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">v1.1</span></h1>
+          <p class="subtitle">Centro Visual de Logs, Equipos y Conexiones para MikroTik</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="connection-status" id="connectionStatus" title="Estado de recepcion Syslog en tiempo real">
+          <span class="status-dot pulsing"></span>
+          <span class="status-text">Conectando...</span>
+        </div>
+
+        <button type="button" class="btn btn-secondary" id="btnQuickGuide" title="Guia rapida para conectar tu MikroTik">
+          📖 Primeros Pasos
+        </button>
+
+        <div class="dropdown">
+          <button type="button" class="btn btn-secondary" id="btnMenuToggle">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+            Opciones
+          </button>
+          <div class="dropdown-menu" id="dropdownMenu">
+            <button type="button" class="dropdown-item" id="btnGuide">📖 Guia de Configuracion MikroTik</button>
+            <button type="button" class="dropdown-item" id="btnLoadDemoMenu">✨ Cargar Datos de Ejemplo</button>
+            <div class="dropdown-divider"></div>
+            <button type="button" class="dropdown-item" id="btnSettings">⚙️ Ajustes Generales y Radar</button>
+            <button type="button" class="dropdown-item" id="btnAlias">🏷️ Alias de Puertos</button>
+            <button type="button" class="dropdown-item" id="btnHistory">🕰️ Buscador Historico (DB)</button>
+            <button type="button" class="dropdown-item" id="btnExportCsv">📥 Exportar Logs (CSV)</button>
+            <button type="button" class="dropdown-item" id="btnSocMode">🖥️ Pantalla Completa</button>
+            <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Activar Alertas de Sonido</button>
+            <div class="dropdown-divider"></div>
+            <button type="button" class="dropdown-item text-danger" id="btnClearLogs">🗑️ Vaciar Panel Actual</button>
+            <button type="button" class="dropdown-item text-danger" id="btnLogout">🚪 Cerrar Sesion</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Barra de Navegacion Principal (4 Pestanas) -->
+    <nav class="main-tabs-bar" id="mainTabsBar" role="tablist">
+      <button type="button" class="main-tab active" data-tab="overview" role="tab" aria-selected="true">
+        <span class="tab-icon">🌐</span>
+        <span>Resumen &amp; Radar</span>
+      </button>
+      <button type="button" class="main-tab" data-tab="devices" role="tab" aria-selected="false">
+        <span class="tab-icon">💻</span>
+        <span>Equipos de la Red</span>
+        <span class="tab-badge" id="tabBadgeDevices">0</span>
+      </button>
+      <button type="button" class="main-tab" data-tab="flows" role="tab" aria-selected="false">
+        <span class="tab-icon">🔀</span>
+        <span>Conexiones &amp; Flujos</span>
+        <span class="tab-badge" id="tabBadgeFlows">0</span>
+      </button>
+      <button type="button" class="main-tab" data-tab="logs" role="tab" aria-selected="false">
+        <span class="tab-icon">📜</span>
+        <span>Logs en Vivo</span>
+        <span class="tab-badge" id="tabBadgeLogs">0</span>
+      </button>
+    </nav>
+
+    <!-- =================================================================== -->
+    <!-- PESTANA 1: RESUMEN & RADAR                                          -->
+    <!-- =================================================================== -->
+    <section class="tab-panel active" id="panel-overview" data-tab-panel="overview">
+      <!-- Tarjeta de Bienvenida para Principiantes -->
+      <div class="welcome-card" id="welcomeCard">
+        <div class="welcome-top">
+          <div>
+            <h3>👋 Bienvenido a MikroVigia — Empieza en 3 pasos</h3>
+            <p>Observa que equipos se conectan a tu red, que puertos intentan tocar desde Internet y que bloquea tu router MikroTik sin complicaciones.</p>
+          </div>
+          <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida">&times;</button>
+        </div>
+        <div class="welcome-steps">
+          <div class="welcome-step">
+            <span class="step-num">1</span>
+            <div>
+              <strong>Apunta tu MikroTik al puerto 514</strong>
+              <p>Copia el script listo para WinBox/SSH desde la guia integrada.</p>
+            </div>
+          </div>
+          <div class="welcome-step">
+            <span class="step-num">2</span>
+            <div>
+              <strong>Revisa tus equipos y flujos</strong>
+              <p>Las concesiones DHCP y reglas de firewall llenan automaticamente las pestanas visuales.</p>
+            </div>
+          </div>
+          <div class="welcome-step">
+            <span class="step-num">3</span>
+            <div>
+              <strong>¿Aun no configuraste el router?</strong>
+              <p>Carga un paquete de eventos de ejemplo para ver como funciona todo al instante.</p>
+            </div>
+          </div>
+        </div>
+        <div class="welcome-actions">
+          <button type="button" class="btn btn-primary" id="btnWelcomeGuide">📖 Abrir Guia MikroTik</button>
+          <button type="button" class="btn btn-secondary" id="btnWelcomeDemo">✨ Cargar Datos de Ejemplo</button>
+        </div>
+      </div>
+
+      <!-- 4 Metricas Clave -->
+      <section class="metrics-grid">
+        <div class="metric-card cyan">
+          <div class="metric-icon">📊</div>
+          <div class="metric-content">
+            <span class="metric-label">Total Eventos</span>
+            <span class="metric-value" id="statTotal">0</span>
+          </div>
+        </div>
+        <div class="metric-card red">
+          <div class="metric-icon">🛡️</div>
+          <div class="metric-content">
+            <span class="metric-label">Bloqueos Firewall</span>
+            <span class="metric-value" id="statFirewall">0</span>
+          </div>
+        </div>
+        <div class="metric-card blue">
+          <div class="metric-icon">💻</div>
+          <div class="metric-content">
+            <span class="metric-label">Equipos Detectados</span>
+            <span class="metric-value" id="statDevices">0</span>
+          </div>
+        </div>
+        <div class="metric-card amber">
+          <div class="metric-icon">⚠️</div>
+          <div class="metric-content">
+            <span class="metric-label">Alertas / Errores</span>
+            <span class="metric-value" id="statWarnings">0</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Radar Mundial + Top IPs Bloqueadas -->
+      <section class="threat-hero-grid">
+        <div class="chart-card radar-hero-card">
+          <div class="chart-header radar-header">
+            <h4>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+              </svg>
+              Radar Mundial de Intentos Externos
+            </h4>
+            <div class="radar-controls">
+              <span class="radar-legend-item"><span class="legend-dot crit"></span>Critico</span>
+              <span class="radar-legend-item"><span class="legend-dot warn"></span>Firewall Drop</span>
+              <span class="radar-counter-pill" id="radarThreatCount">0 IPs externas</span>
+              <select id="radarArcTtl" class="radar-ttl-select" title="Duracion de las lineas activas">
+                <option value="5">⏱ 5 min</option>
+                <option value="10" selected>⏱ 10 min</option>
+                <option value="15">⏱ 15 min</option>
+                <option value="30">⏱ 30 min</option>
+              </select>
+              <button type="button" class="btn-radar-reset" id="btnResetRadar" title="Centrar mapa">⌖ Centrar</button>
+            </div>
+          </div>
+          <div class="radar-countries-bar" id="radarTopCountries">
+            <span class="radar-countries-label">Top Paises:</span>
+            <span class="radar-countries-empty">Esperando trafico externo...</span>
+          </div>
+          <div class="chart-body radar-body">
+            <div id="worldMap" class="world-map-canvas"></div>
+          </div>
+        </div>
+
+        <div class="chart-card top-ips-card">
+          <div class="chart-header top-ips-header">
+            <div class="top-ips-title-row">
+              <h4>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+                Top IPs Bloqueadas
+              </h4>
+              <span class="top-ips-window-badge">Sesion activa</span>
+            </div>
+            <div class="ip-filter-tabs" id="ipScopeTabs" role="tablist">
+              <button type="button" class="ip-tab active" data-ip-scope="all">Todas <span class="ip-tab-count" id="ipCountAll">0</span></button>
+              <button type="button" class="ip-tab" data-ip-scope="external">🌍 Externas <span class="ip-tab-count" id="ipCountExt">0</span></button>
+              <button type="button" class="ip-tab" data-ip-scope="internal">🏠 Internas <span class="ip-tab-count" id="ipCountInt">0</span></button>
+            </div>
+          </div>
+          <div class="chart-body top-ips-body" id="topAttackersBody">
+            <div class="empty-placeholder">Esperando eventos de Firewall...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Telemetria Avanzada Opcional (Plegable y generica) -->
+      <details class="telemetry-collapsible" id="telemetryCollapsible">
+        <summary class="telemetry-summary">
+          <span>📡 Telemetria Opcional del Router (Netwatch, Salud CPU/RAM, IP WAN y Segmentacion)</span>
+          <span class="telemetry-summary-hint">Opcional — se llena si usas scripts de estado en RouterOS</span>
+        </summary>
+        <div class="telemetry-grid">
+          <div class="telemetry-card">
+            <div class="tel-card-top">
+              <span class="tel-title">🌐 Enlace WAN (Netwatch)</span>
+              <span class="tel-status-pill unknown" id="telWanStatus">SIN DATOS</span>
+            </div>
+            <div class="tel-main-value" id="telWanTarget">1.1.1.1</div>
+            <div class="tel-meta">
+              <span>Caidas: <strong id="telWanDrops">0</strong></span>
+              <span id="telWanUpdated">--</span>
+            </div>
+          </div>
+
+          <div class="telemetry-card">
+            <div class="tel-card-top">
+              <span class="tel-title">💓 Salud Router (MK-HEALTH)</span>
+              <span class="tel-badge-neutral" id="telHealthBlacklist">BL: --</span>
+            </div>
+            <div class="tel-health-stats">
+              <div><span class="tel-k">CPU</span><strong id="telHealthCpu">--</strong></div>
+              <div><span class="tel-k">RAM libre</span><strong id="telHealthMem">--</strong></div>
+              <div><span class="tel-k">Disco</span><strong id="telHealthDisk">--</strong></div>
+            </div>
+            <div class="tel-meta">
+              <span>Uptime: <strong id="telHealthUptime">--</strong></span>
+              <span id="telHealthUpdated">--</span>
+            </div>
+          </div>
+
+          <div class="telemetry-card">
+            <div class="tel-card-top">
+              <span class="tel-title">🔄 Cambio de IP Publica</span>
+              <span class="tel-badge-warn" id="telWanIpChanges">0 cambios</span>
+            </div>
+            <div class="tel-main-value mono" id="telWanCurrentIp">Sin cambios registrados</div>
+            <div class="tel-meta">
+              <span>Anterior: <strong class="mono" id="telWanOldIp">--</strong></span>
+              <span id="telWanIpUpdated">--</span>
+            </div>
+          </div>
+
+          <div class="telemetry-card">
+            <div class="tel-card-top">
+              <span class="tel-title">🔒 Segmentacion VLAN / Gestion</span>
+              <span class="tel-badge-danger">Prefijos Firewall</span>
+            </div>
+            <div class="tel-iiot-split">
+              <div class="tel-split-box iiot">
+                <span class="tel-split-label">VLAN-BLOCK</span>
+                <strong class="tel-split-count" id="telVlanBlockCount">0</strong>
+              </div>
+              <div class="tel-split-box mgmt">
+                <span class="tel-split-label">MGMT-DENIED</span>
+                <strong class="tel-split-count" id="telMgmtDeniedCount">0</strong>
+              </div>
+            </div>
+            <div class="tel-meta">
+              <span>Ultimo evento:</span>
+              <span id="telSegUpdated">--</span>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PESTANA 2: EQUIPOS DE LA RED (OPCION 2.A)                           -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-devices" data-tab-panel="devices">
+      <div class="section-intro-bar">
+        <div>
+          <h2>💻 Equipos Detectados en tu Red</h2>
+          <p>Inventario generado automaticamente a partir de las concesiones DHCP e IPs internas vistas en los logs de MikroTik. Haz clic en cualquier equipo para ver su ficha y ponerle nombre.</p>
+        </div>
+        <div class="devices-search-wrap">
+          <input type="text" id="deviceSearchInput" class="form-input" placeholder="Buscar por nombre, IP o MAC...">
+        </div>
+      </div>
+
+      <div class="devices-summary-strip">
+        <div class="summary-pill cyan">
+          <span>Total equipos</span>
+          <strong id="devStatTotal">0</strong>
+        </div>
+        <div class="summary-pill green">
+          <span>🆕 Nuevos (&lt; 24h)</span>
+          <strong id="devStatNew">0</strong>
+        </div>
+        <div class="summary-pill red">
+          <span>🛡️ Con bloqueos recientes</span>
+          <strong id="devStatBlocked">0</strong>
+        </div>
+        <div class="summary-pill blue">
+          <span>📡 Con MAC (DHCP)</span>
+          <strong id="devStatDhcp">0</strong>
+        </div>
+      </div>
+
+      <div class="devices-grid" id="devicesGrid">
+        <div class="empty-card">
+          <h4>Aun no se han detectado equipos locales</h4>
+          <p>Cuando tu MikroTik envie logs de <code>dhcp</code> o reglas de firewall internas, tus dispositivos apareceran aqui automaticamente.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PESTANA 3: CONEXIONES & FLUJOS (OPCION 2.B)                         -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-flows" data-tab-panel="flows">
+      <div class="section-intro-bar">
+        <div>
+          <h2>🔀 Conexiones, Direccion del Trafico y Patrones</h2>
+          <p>Visualiza de donde viene el trafico, que interfaces de tu MikroTik participan, que servicios se usan y a que horas hay mas actividad.</p>
+        </div>
+      </div>
+
+      <!-- 3 Tarjetas de Direccion del Trafico -->
+      <div class="direction-grid">
+        <div class="direction-card inbound">
+          <div class="dir-top">
+            <span class="dir-icon">⬇️</span>
+            <div>
+              <h4>Entrante (Internet &rarr; Casa)</h4>
+              <p>Intentos de conexion o escaneos que llegan desde fuera hacia tu router.</p>
+            </div>
+          </div>
+          <div class="dir-stats">
+            <strong id="dirInboundCount">0</strong>
+            <span id="dirInboundPct">0%</span>
+          </div>
+          <div class="dir-bar"><div class="dir-bar-fill" id="dirInboundBar" style="width: 0%;"></div></div>
+        </div>
+
+        <div class="direction-card outbound">
+          <div class="dir-top">
+            <span class="dir-icon">⬆️</span>
+            <div>
+              <h4>Saliente (Casa &rarr; Internet)</h4>
+              <p>Conexiones iniciadas por tus equipos locales hacia servidores externos.</p>
+            </div>
+          </div>
+          <div class="dir-stats">
+            <strong id="dirOutboundCount">0</strong>
+            <span id="dirOutboundPct">0%</span>
+          </div>
+          <div class="dir-bar"><div class="dir-bar-fill" id="dirOutboundBar" style="width: 0%;"></div></div>
+        </div>
+
+        <div class="direction-card lateral">
+          <div class="dir-top">
+            <span class="dir-icon">↔️</span>
+            <div>
+              <h4>Lateral (Dentro de la Red)</h4>
+              <p>Trafico o intentos entre tus propios dispositivos o entre distintas VLANs.</p>
+            </div>
+          </div>
+          <div class="dir-stats">
+            <strong id="dirLateralCount">0</strong>
+            <span id="dirLateralPct">0%</span>
+          </div>
+          <div class="dir-bar"><div class="dir-bar-fill" id="dirLateralBar" style="width: 0%;"></div></div>
+        </div>
+      </div>
+
+      <!-- Diagrama Visual de Flujos (3 Columnas) -->
+      <div class="chart-card flow-diagram-card">
+        <div class="chart-header">
+          <h4>🌊 Flujo Visual: Interfaz Origen &rarr; Resultado &rarr; Servicio</h4>
+          <span class="flow-subtitle" id="flowTotalLabel">0 flujos analizados</span>
+        </div>
+        <div class="flow-columns" id="flowDiagramBody">
+          <div class="empty-placeholder">Esperando logs con conexiones (IP origen &rarr; destino)...</div>
+        </div>
+      </div>
+
+      <!-- Protocolos y Servicios en Lenguaje Humano -->
+      <div class="analytics-row">
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4>📦 Distribucion por Protocolo</h4>
+          </div>
+          <div class="chart-body">
+            <canvas id="protocolsChart"></canvas>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4>🎯 Servicios y Puertos mas Vistos</h4>
+          </div>
+          <div class="chart-body services-list-body" id="topServicesList">
+            <div class="empty-placeholder">Sin datos de servicios todavia.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mapa de Calor Horario (Heatmap 24h) -->
+      <div class="chart-card heatmap-card">
+        <div class="chart-header">
+          <h4>🔥 Mapa de Calor Horario (Ultimas 24 horas)</h4>
+          <span class="flow-subtitle">Detecta facilmente actividad inusual por franja horaria</span>
+        </div>
+        <div class="heatmap-wrapper" id="heatmapContainer">
+          <div class="empty-placeholder">Esperando eventos para construir el mapa de calor...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PESTANA 4: LOGS EN VIVO                                             -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-logs" data-tab-panel="logs">
+      <!-- Graficas rapidas de actividad -->
+      <section class="analytics-row">
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4>📈 Actividad por Hora (Ultimas 24h)</h4>
+          </div>
+          <div class="chart-body">
+            <canvas id="activityChart"></canvas>
+          </div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4>🎯 Top Puertos Bloqueados</h4>
+          </div>
+          <div class="chart-body">
+            <canvas id="portsChart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- Barra de Busqueda y Filtros -->
+      <section class="toolbar-card">
+        <div class="search-box">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input type="text" id="searchInput" placeholder="Buscar por IP, interfaz, puerto, MAC o palabra clave...">
+        </div>
+
+        <div class="time-filter">
+          <select id="timeRangeSelect" class="time-select">
+            <option value="all">🕒 Todo el panel</option>
+            <option value="15">Ultimos 15 min</option>
+            <option value="60">Ultima 1 hora</option>
+            <option value="360">Ultimas 6 horas</option>
+            <option value="1440">Ultimas 24 horas</option>
+          </select>
+        </div>
+
+        <div class="filter-badges" id="filterBadges">
+          <button type="button" class="chip active" data-filter="all">Todos</button>
+          <button type="button" class="chip" data-filter="firewall">🛡️ Firewall</button>
+          <button type="button" class="chip" data-filter="dhcp">📡 DHCP</button>
+          <button type="button" class="chip" data-filter="vpn">🔐 VPN</button>
+          <button type="button" class="chip" data-filter="warning">⚠️ Warning</button>
+          <button type="button" class="chip" data-filter="error">🚨 Error</button>
+          <button type="button" class="chip" data-filter="info">ℹ️ Info</button>
+        </div>
+
+        <div class="stream-controls">
+          <button type="button" class="btn btn-toggle-stream active" id="btnToggleStream">
+            <span class="pause-icon">⏸ Pausar</span>
+            <span class="play-icon" style="display:none;">▶ Reanudar</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Tabla de Logs -->
+      <main class="main-content">
+        <div class="table-container">
+          <table class="logs-table">
+            <thead>
+              <tr>
+                <th width="150">Hora</th>
+                <th width="150">Router / Fuente</th>
+                <th width="140">Topico</th>
+                <th width="105">Nivel</th>
+                <th>Mensaje de Evento</th>
+              </tr>
+            </thead>
+            <tbody id="logsTbody">
+              <tr class="empty-row">
+                <td colspan="5">Esperando eventos Syslog desde tu router MikroTik...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </main>
+    </section>
+
+    <footer class="footer">
+      <span>MikroVigia v1.1 &bull; Visor Visual de Syslog para MikroTik RouterOS v6 / v7 &bull; Puerto Syslog UDP/TCP 514</span>
+    </footer>
+  </div>
+
+  <!-- Panel Lateral (Detalles de Log o Ficha de Equipo) -->
+  <div class="side-panel-overlay" id="sidePanelOverlay"></div>
+  <div class="side-panel" id="sidePanel">
+    <div class="side-panel-header">
+      <div class="side-panel-title" id="sidePanelTitle">Detalles del Evento</div>
+      <button type="button" class="close-btn" id="btnCloseSidePanel">&times;</button>
+    </div>
+    <div class="side-panel-body" id="sidePanelBody"></div>
+  </div>
+
+  <!-- Modal Guia MikroTik (Basico vs Completo) -->
+  <div class="modal-overlay" id="guideModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📖 Configuracion de Syslog en MikroTik RouterOS</h3>
+        <button type="button" class="close-btn" id="btnCloseModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p>Elige el nivel que prefieras y pega los comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu router MikroTik:</p>
+
+        <div class="guide-tabs" id="guideTabs">
+          <button type="button" class="guide-tab active" data-guide="basic">🟢 Perfil Basico (Principiantes)</button>
+          <button type="button" class="guide-tab" data-guide="full">🔵 Perfil Visibilidad Completa</button>
+        </div>
+
+        <p class="guide-desc" id="guideDesc">Envia eventos del sistema, concesiones DHCP, accesos y reglas de firewall marcadas con log=yes. Carga minima en el router.</p>
+
+        <div class="code-block-header">
+          <span>RouterOS CLI Script</span>
+          <button type="button" class="btn-copy" id="btnCopyScript">Copiar Comandos</button>
+        </div>
+        <pre class="code-snippet" id="scriptSnippet"></pre>
+        <p class="note">⚠️ Verifica que la IP mostrada (<code id="detectedHostIp">IP_DEL_SERVIDOR</code>) corresponde a la IP LAN del equipo donde corre Docker y que el puerto <strong>514 UDP/TCP</strong> esta permitido.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Ajustes -->
+  <div class="modal-overlay" id="settingsModal">
+    <div class="modal-card" style="max-width: 460px;">
+      <div class="modal-header">
+        <h3>⚙️ Ajustes de MikroVigia</h3>
+        <button type="button" class="close-btn" id="btnCloseSettings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-form">
+          <label class="settings-field">
+            <span>Rotacion Automatica Diaria</span>
+            <div class="checkbox-row">
+              <input type="checkbox" id="chkEnableRotation">
+              <span>Vaciar el panel en vivo y archivar cada dia</span>
+            </div>
+          </label>
+
+          <label class="settings-field">
+            <span>Hora de Rotacion</span>
+            <input type="time" id="timeRotation" class="form-input">
+          </label>
+
+          <div class="settings-divider">📍 Ubicacion Base del Radar Mundial</div>
+          <label class="settings-field">
+            <span>Nombre de tu Router / Casa</span>
+            <input type="text" id="inputHomeLabel" class="form-input" placeholder="Ej: Mi Router">
+          </label>
+          <div class="coords-row">
+            <label class="settings-field">
+              <span>Latitud</span>
+              <input type="number" step="0.0001" id="inputHomeLat" class="form-input">
+            </label>
+            <label class="settings-field">
+              <span>Longitud</span>
+              <input type="number" step="0.0001" id="inputHomeLng" class="form-input">
+            </label>
+          </div>
+
+          <button type="button" class="btn btn-primary" id="btnSaveSettings" style="width: 100%; justify-content: center;">Guardar Ajustes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Alias de Puertos -->
+  <div class="modal-overlay" id="aliasModal">
+    <div class="modal-card" style="max-width: 520px;">
+      <div class="modal-header">
+        <h3>🏷️ Alias de Puertos</h3>
+        <button type="button" class="close-btn" id="btnCloseAliasModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p>Asocia nombres claros a los puertos de red para leer las graficas y flujos en lenguaje humano.</p>
+        <div class="alias-add-row">
+          <input type="number" id="newAliasPort" placeholder="Puerto (ej: 8291)" class="form-input" style="width: 130px;">
+          <input type="text" id="newAliasName" placeholder="Nombre (ej: WinBox)" class="form-input" style="flex: 1;">
+          <button type="button" class="btn btn-primary" id="btnAddAlias">Anadir</button>
+        </div>
+        <div class="table-container" style="max-height: 240px; overflow-y: auto;">
+          <table class="logs-table" style="min-width: 100%;">
+            <thead>
+              <tr>
+                <th width="95">Puerto</th>
+                <th>Servicio</th>
+                <th width="80">Accion</th>
+              </tr>
+            </thead>
+            <tbody id="aliasTbody"></tbody>
+          </table>
+        </div>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelAlias">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="btnSaveAlias">Guardar Cambios</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Buscador Historico -->
+  <div class="modal-overlay" id="historyModal">
+    <div class="modal-card history-modal-card">
+      <div class="modal-header">
+        <h3>🕰️ Buscador Historico (MongoDB — 90 dias)</h3>
+        <button type="button" class="close-btn" id="btnCloseHistory">&times;</button>
+      </div>
+      <div class="modal-body history-modal-body">
+        <div class="history-filters">
+          <label>
+            <span>Desde</span>
+            <input type="datetime-local" id="histDateFrom" class="form-input">
+          </label>
+          <label>
+            <span>Hasta</span>
+            <input type="datetime-local" id="histDateTo" class="form-input">
+          </label>
+          <label class="history-query-label">
+            <span>Busqueda</span>
+            <div class="history-search-row">
+              <input type="text" id="histSearch" class="form-input" placeholder="IP, MAC, puerto o texto (ej: 8291, dhcp, drop)">
+              <button type="button" class="btn btn-primary" id="btnHistSearch">Buscar</button>
+            </div>
+          </label>
+        </div>
+        <div class="table-container history-table-wrap">
+          <table class="logs-table">
+            <thead>
+              <tr>
+                <th width="150">Hora</th>
+                <th width="140">Router</th>
+                <th width="140">Topico</th>
+                <th width="105">Nivel</th>
+                <th>Mensaje</th>
+              </tr>
+            </thead>
+            <tbody id="histLogsTbody">
+              <tr class="empty-row">
+                <td colspan="5">Usa los filtros superiores para consultar el historico guardado en base de datos.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

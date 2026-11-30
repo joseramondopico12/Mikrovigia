@@ -1,0 +1,22 @@
+{
+	auto_https disable_redirects
+	local_certs
+}
+
+# Redireccion automatica HTTP -> HTTPS
+:8080 {
+	redir https://{host}:8443{uri} 308
+}
+
+# MikroVigia v1.1 (HTTPS + WSS con TLS local)
+:8443 {
+	tls internal
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+	reverse_proxy mikrovigia-ui:8080 {
+		header_up X-Forwarded-Proto https
+	}
+}
