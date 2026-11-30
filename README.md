@@ -1,4 +1,6 @@
-# MikroVigia v1.1
+# MikroVigia v1.2
+
+![MikroVigia Banner](docs/img/mikrovigia_banner.jpg)
 
 **MikroVigia** es un centro visual de Syslog, inventario de equipos y analisis de conexiones disenado para **MikroTik RouterOS (v6 / v7)**.
 
@@ -17,6 +19,20 @@ Permite desplegar en minutos un servidor Syslog centralizado con Docker Compose 
   4. **Logs en Vivo:** Streaming en tiempo real por WebSockets, graficas de actividad y puertos, filtros por categoria/tiempo, explicacion en lenguaje sencillo al abrir cada evento, exportacion CSV y buscador historico en MongoDB (retencion automatica de 90 dias).
 - **100% Pasivo (Solo Lectura):** Recibe eventos por Syslog (`UDP/TCP 514`) sin requerir credenciales ni acceso a la API del router.
 - **HTTPS integrado con Caddy:** Acceso cifrado en el puerto `8443` y redireccion automatica desde HTTP (`8080`).
+
+---
+
+## Vista Previa del Panel
+
+### 1. Resumen & Radar Mundial
+Vista principal con tarjeta de primeros pasos para principiantes, 4 metricas clave, mapa mundial GeoIP con haces animados y Top IPs bloqueadas con acciones rapidas.
+
+![Resumen y Radar](docs/img/mikrovigia_radar.jpg)
+
+### 2. Equipos de la Red & Conexiones
+Inventario automatico de dispositivos (IP, MAC, alias editable) y desglose visual de trafico Entrante / Saliente / Lateral con mapa de calor horario de 24 horas.
+
+![Equipos y Flujos](docs/img/mikrovigia_devices_flows.jpg)
 
 ---
 
