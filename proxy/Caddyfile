@@ -1,6 +1,9 @@
 {
 	auto_https disable_redirects
 	local_certs
+	on_demand_tls {
+		ask http://mikrovigia-ui:8080/api/health
+	}
 }
 
 # Redireccion automatica HTTP -> HTTPS
@@ -8,9 +11,11 @@
 	redir https://{host}:8443{uri} 308
 }
 
-# MikroVigia v1.1 (HTTPS + WSS con TLS local)
+# MikroVigia v1.2 (HTTPS + WSS con TLS local)
 :8443 {
-	tls internal
+	tls internal {
+		on_demand
+	}
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
