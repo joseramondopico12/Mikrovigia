@@ -1543,7 +1543,28 @@ document.addEventListener('DOMContentLoaded', () => {
     const serverIp = window.location.hostname || 'IP_DEL_SERVIDOR';
     if (detectedHostIp) detectedHostIp.textContent = serverIp;
 
-    if (mode === 'full') {
+    if (mode === 'scripts') {
+      guideDesc.textContent = 'Scripts opcionales para programar en System > Scheduler (cada 5-10 min). Envian la salud del router (MK-HEALTH: CPU, RAM, disco, uptime y listas negras) y detectan cambios de IP publica (WAN-IP-CHANGE) para mostrarlos en Telemetria Opcional.';
+      scriptSnippet.textContent = `# 1. Deteccion de cambio de IP publica (sustituye ether1-WAN por tu interfaz WAN)
+:global lastWanIp;
+:local wanIface "ether1-WAN";
+:local addrId [/ip address find where interface=$wanIface];
+:if ([:len $addrId] > 0) do={
+  :local curIp [/ip address get ($addrId->0) address];
+  :if ($curIp != $lastWanIp) do={
+    :log warning ("WAN-IP-CHANGE: old=" . $lastWanIp . " new=" . $curIp . " iface=" . $wanIface);
+    :set lastWanIp $curIp;
+  }
+}
+
+# 2. Salud del router (CPU, RAM libre, Disco, Uptime y Blacklist)
+:local cpu [/system resource get cpu-load];
+:local freeMem ([/system resource get free-memory] / 1048576);
+:local freeHdd ([/system resource get free-hdd-space] / 1048576);
+:local up [/system resource get uptime];
+:local blCount [:len [/ip firewall address-list find where list~"BL-|bl_|BlackList|blacklist"]];
+:log info ("MK-HEALTH: cpu=" . $cpu . "% mem_free=" . $freeMem . "MiB hdd_free=" . $freeHdd . "MiB uptime=" . $up . " bl_total=" . $blCount);`;
+    } else if (mode === 'full') {
       guideDesc.textContent = 'Ademas del perfil basico, registra conexiones nuevas (connection-state=new) para llenar al maximo las graficas de salidas y servicios sin sobrecargar el router.';
       scriptSnippet.textContent = `/system logging action
 add name=mikrovigia target=remote remote=${serverIp} remote-port=514 bsd-syslog=yes syslog-facility=daemon

@@ -114,7 +114,14 @@ add action=mikrovigia topics=vpn
 add action=mikrovigia topics=system
 ```
 
-> **Consejo:** En el boton **Primeros Pasos** / **Guia MikroTik** dentro de la propia web tienes tambien el *Perfil Visibilidad Completa* con una regla `connection-state=new` para registrar nuevas conexiones salientes sin sobrecargar el router.
+> **Consejo:** En el boton **Primeros Pasos** / **Guia MikroTik** dentro de la propia web tienes tambien el *Perfil Visibilidad Completa* (con `connection-state=new`) y la pestana **Scripts de Estado** (`WAN-IP-CHANGE` y `MK-HEALTH`).
+
+### Scripts `.rsc` listos para importar (`script/`)
+Si prefieres descargar o importar los scripts por separado, los tienes en la carpeta [`script/`](script/):
+- `script/mikrovigia-syslog-basic.rsc`: Configuracion basica de Syslog (carga minima).
+- `script/mikrovigia-syslog-full.rsc`: Syslog + registro de nuevas conexiones (`connection-state=new`).
+- `script/mikrovigia-wan-ip-change.rsc`: Detecta cambios de IP publica en tu interfaz WAN y emite `WAN-IP-CHANGE` para la tarjeta de IP Publica.
+- `script/mikrovigia-mk-health.rsc`: Envia `MK-HEALTH` (CPU, RAM libre, disco, uptime y total de IPs en listas negras) para la tarjeta de Salud del Router.
 
 ---
 
