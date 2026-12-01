@@ -1927,3 +1927,26 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* Responsive móvil <= 640px */
+@media (max-width: 640px) {
+  .topbar, .header-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .stats-grid, .kpi-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .modal-card, .modal-content {
+    width: 96vw !important;
+    max-width: 96vw !important;
+    margin: 8px auto;
+    padding: 14px;
+  }
+  .log-table-wrapper, .table-responsive {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}

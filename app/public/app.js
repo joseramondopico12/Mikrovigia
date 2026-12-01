@@ -21,6 +21,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const mapMarkers = {};
   const activeAttackArcs = {};
   const geoIpCache = {};
+  const geoIpInFlight = new Map();
+  let refreshTimer = null;
+  function scheduleRefresh() {
+    if (!refreshTimer) {
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        scheduleRefresh();
+      }, 300);
+    }
+  }
   let radarArcTtlMinutes = parseInt(localStorage.getItem('mikrovigia_radar_arc_ttl') || '10', 10) || 10;
   let welcomeDismissed = localStorage.getItem('mikrovigia_welcome_dismissed') === '1';
 
@@ -120,19 +130,26 @@ document.addEventListener('DOMContentLoaded', () => {
       .replace(/'/g, '&#39;');
   }
 
-  function apiFetch(url, options = {}) {
-    return fetch(url, { ...options, credentials: 'same-origin' });
+  async function apiFetch(url, options = {}) {
+    const res = await fetch(url, { ...options, credentials: 'same-origin' });
+    if (res.status === 401 && !String(url).includes('/api/auth/login')) {
+      if (typeof showLoginScreen === 'function') showLoginScreen();
+      else window.location.reload();
+    }
+    return res;
   }
 
   function isPrivateIp(ip) {
     if (!ip || typeof ip !== 'string') return true;
     return (
+      ip.startsWith('0.') ||
       ip.startsWith('192.168.') ||
       ip.startsWith('10.') ||
       ip.startsWith('127.') ||
       ip.startsWith('169.254.') ||
       /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(ip) ||
-      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) ||
+      /^(22[4-9]|23\d|24\d|25[0-5])\./.test(ip)
     );
   }
 
@@ -351,7 +368,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (log.atkSrcIp && log.atkIsExternal && log.flow?.action === 'drop') {
           plotIpOnMap(log.atkSrcIp, log.severity === 'critical' ? 'critical' : 'warning', { drawArc: true, eventTimeMs: log.timeMs });
         }
-        refreshAllViews(true);
+        scheduleRefresh();
       } catch (e) {}
     };
 
@@ -512,6 +529,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function resolveGeoIP(ip) {
     if (geoIpCache[ip] && !geoIpCache[ip].pending) return geoIpCache[ip];
+    if (geoIpInFlight.has(ip)) return geoIpInFlight.get(ip);
     if (isPrivateIp(ip)) {
       geoIpCache[ip] = { country: 'LAN', country_name: 'Red Local', emoji: '🏠', private: true };
       return geoIpCache[ip];
@@ -1024,7 +1042,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } else if (log.severity === 'dhcp' || log.dhcp) {
         rows[2].buckets[idx]++;
         maxCell = Math.max(maxCell, rows[2].buckets[idx]);
-      } else if (log.severity === 'error' || log.severity === 'critical' || log.severity === 'warning' || log.isIds) {
+      } else if (log.severity === 'error' || log.severity === 'critical' || log.severity === 'warning') {
         rows[3].buckets[idx]++;
         maxCell = Math.max(maxCell, rows[3].buckets[idx]);
       }
@@ -1060,7 +1078,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const devicesCount = buildDevicesInventory().length;
     const flowsCount = logsStore.filter(l => Boolean(l.flow)).length;
     const firewallCount = logsStore.filter(l => l.severity === 'firewall' || l.flow?.action === 'drop').length;
-    const warningsCount = logsStore.filter(l => ['warning', 'error', 'critical'].includes(l.severity) || l.isIds).length;
+    const warningsCount = logsStore.filter(l => ['warning', 'error', 'critical'].includes(l.severity)).length;
 
     document.getElementById('statTotal').textContent = logsStore.length;
     document.getElementById('statFirewall').textContent = firewallCount;
@@ -1092,11 +1110,10 @@ document.addEventListener('DOMContentLoaded', () => {
           target: log.flow.dstPort ? getServiceName(log.flow.dstPort) : log.flow.dstIp,
           count: 0,
           isExternal: !isPrivateIp(srcIp),
-          isIds: Boolean(log.isIds || log.severity === 'critical')
+          isIds: Boolean(log.severity === 'critical')
         };
       }
       attackers[srcIp].count++;
-      if (log.isIds) attackers[srcIp].isIds = true;
     }
 
     const all = Object.values(attackers).sort((a, b) => b.count - a.count);
@@ -1342,8 +1359,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const filtered = logsStore.filter(log => {
       if (activeFilter !== 'all') {
-        if (activeFilter === 'ids' && !log.isIds) return false;
-        else if (activeFilter !== 'ids' && log.severity !== activeFilter) return false;
+        if (log.severity !== activeFilter) return false;
       }
       if (activeTimeRange !== 'all') {
         const mins = (now - (log.timeMs || now)) / 60000;
@@ -1487,7 +1503,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (l.flow && !isPrivateIp(l.flow.srcIp) && (l.flow.action === 'drop' || l.flow.action === 'alert') && !seen.has(l.flow.srcIp)) {
           seen.add(l.flow.srcIp);
           if (seen.size <= 40) {
-            plotIpOnMap(l.flow.srcIp, l.isIds ? 'critical' : 'warning', { drawArc: true });
+            plotIpOnMap(l.flow.srcIp, l.severity === 'critical' ? 'critical' : 'warning', { drawArc: true });
           }
         }
       }
@@ -1657,16 +1673,27 @@ add action=mikrovigia topics=system`;
   document.addEventListener('click', (e) => {
     if (!dropdownMenu.contains(e.target) && e.target !== btnMenuToggle) dropdownMenu.classList.remove('active');
   });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      dropdownMenu.classList.remove('active');
+      document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active'));
+    }
+  });
   dropdownMenu.addEventListener('click', (e) => {
     if (e.target.classList.contains('dropdown-item')) dropdownMenu.classList.remove('active');
   });
 
   btnClearLogs.addEventListener('click', async () => {
-    if (!confirm('¿Vaciar los logs del panel actual? El historico en MongoDB se mantiene intacto.')) return;
-    await apiFetch('/api/logs/clear', { method: 'POST' });
-    logsStore = [];
-    clearRadarMarkers();
-    refreshAllViews(false);
+    if (!confirm('¿Vaciar los logs del panel actual? El histórico en MongoDB se mantiene intacto.')) return;
+    try {
+      const res = await apiFetch('/api/logs/clear', { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      logsStore = [];
+      clearRadarMarkers();
+      refreshAllViews(false);
+    } catch (err) {
+      alert('No se pudieron vaciar los logs: ' + err.message);
+    }
   });
 
   // Ajustes
@@ -1765,20 +1792,28 @@ add action=mikrovigia topics=system`;
   });
   btnSaveAlias.addEventListener('click', async () => {
     btnSaveAlias.textContent = 'Guardando...';
-    const res = await apiFetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ portAliases: draftPortAliases })
-    });
-    const data = await res.json();
-    if (data.success) {
-      appSettings = data.settings;
-      btnSaveAlias.textContent = '¡Guardado!';
-      refreshAllViews(false);
-      setTimeout(() => {
-        btnSaveAlias.textContent = 'Guardar Cambios';
-        aliasModal.classList.remove('active');
-      }, 800);
+    try {
+      const res = await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ portAliases: draftPortAliases })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.success) {
+        appSettings = data.settings;
+        btnSaveAlias.textContent = '¡Guardado!';
+        refreshAllViews(false);
+        setTimeout(() => {
+          btnSaveAlias.textContent = 'Guardar Cambios';
+          aliasModal.classList.remove('active');
+        }, 800);
+      } else {
+        throw new Error(data.error || 'Error guardando alias');
+      }
+    } catch (err) {
+      btnSaveAlias.textContent = 'Guardar Cambios';
+      alert('No se pudieron guardar los alias: ' + err.message);
     }
   });
 

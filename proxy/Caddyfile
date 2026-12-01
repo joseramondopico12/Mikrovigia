@@ -2,7 +2,8 @@
 	auto_https disable_redirects
 	local_certs
 	on_demand_tls {
-		ask http://mikrovigia-ui:8080/api/health
+		# Para restringir dominios en produccion/homelab, sustituye el bloque :8443 por tu hostname (ej. mikrovigia.lan:8443)
+		ask http://mikrovigia-ui:8080/api/tls-ask
 	}
 }
 

@@ -2,21 +2,24 @@ const express = require('express');
 const http = require('http');
 const WebSocket = require('ws');
 const fs = require('fs');
+const fsp = fs.promises;
 const path = require('path');
 const cors = require('cors');
 const crypto = require('crypto');
 const { MongoClient } = require('mongodb');
 
 const app = express();
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server, path: '/ws/logs' });
+const wss = new WebSocket.Server({ server, path: '/ws/logs', maxPayload: 64 * 1024 });
 
 const PORT = process.env.PORT || 8080;
 const DATA_DIR = process.env.DATA_DIR || '/app/data';
 const LOG_FILE = process.env.LOG_FILE || '/var/log/syslog/router.log';
 const MONGO_URL = process.env.MONGO_URL || 'mongodb://mikrovigia-db:27017/mikrovigia';
 const SETTINGS_FILE = path.join(DATA_DIR, 'mikrovigia-settings.json');
+const CLEAR_OFFSET_FILE = path.join(DATA_DIR, 'clear-offset.json');
 
 const DEFAULT_HOME_LAT = Number.isFinite(parseFloat(process.env.HOME_LAT)) ? parseFloat(process.env.HOME_LAT) : 40.4168;
 const DEFAULT_HOME_LNG = Number.isFinite(parseFloat(process.env.HOME_LNG)) ? parseFloat(process.env.HOME_LNG) : -3.7038;
@@ -30,13 +33,16 @@ try {
 }
 
 // MongoDB Connection
-let db, logsCollection, geoipCollection;
+let mongoClient, db, logsCollection, geoipCollection, telemetryCollection;
 MongoClient.connect(MONGO_URL)
   .then(client => {
+    mongoClient = client;
     const dbName = MONGO_URL.split('/').pop().split('?')[0] || 'mikrovigia';
     db = client.db(dbName);
     logsCollection = db.collection('logs');
     geoipCollection = db.collection('geoip_cache');
+    telemetryCollection = db.collection('router_telemetry');
+    telemetryCollection.createIndex({ host: 1 }, { unique: true }).catch(() => {});
     console.log('Conectado a MongoDB:', dbName);
 
     // Indice TTL de 90 dias (7776000 segundos)
@@ -70,7 +76,6 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Content-Security-Policy', CSP_POLICY);
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -137,6 +142,22 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 // Healthcheck estandarizado
+app.get('/api/tls-ask', (req, res) => {
+  const domain = String(req.query.domain || '').trim().toLowerCase();
+  if (!domain) return res.status(403).send('Forbidden');
+  if (domain === 'localhost' || domain === '127.0.0.1' || domain.endsWith('.local') || domain.endsWith('.lan')) {
+    return res.status(200).send('OK');
+  }
+  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(domain) && isPrivateOrReservedIpv4(domain)) {
+    return res.status(200).send('OK');
+  }
+  const allowed = (process.env.CORS_ALLOWED_ORIGINS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  if (allowed.some(o => o.includes(domain))) {
+    return res.status(200).send('OK');
+  }
+  return res.status(403).send('Forbidden');
+});
+
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
@@ -232,7 +253,7 @@ function setSessionCookie(req, res, token) {
     `mikrovigia_session=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
+    'SameSite=Strict',
     `Max-Age=${Math.floor(TOKEN_TTL_MS / 1000)}`
   ];
   if (isSecureRequest(req)) parts.push('Secure');
@@ -244,7 +265,7 @@ function clearSessionCookie(req, res) {
     'mikrovigia_session=',
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
+    'SameSite=Strict',
     'Max-Age=0'
   ];
   if (isSecureRequest(req)) parts.push('Secure');
@@ -277,7 +298,7 @@ app.get('/api/auth/me', requireAdminAuth, (req, res) => {
 });
 
 app.post('/api/login', (req, res) => {
-  const clientIp = req.socket.remoteAddress || '127.0.0.1';
+  const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
   const limit = checkLoginRateLimit(clientIp);
   if (!limit.allowed) {
     return res.status(429).json({ success: false, error: limit.error });
@@ -394,16 +415,23 @@ app.post('/api/settings', requireAdminAuth, (req, res) => {
     if (typeof body.enableRotation === 'boolean') {
       appSettings.enableRotation = body.enableRotation;
     }
-    if (typeof body.rotationTime === 'string' && /^\d{2}:\d{2}$/.test(body.rotationTime)) {
+    if (body.rotationTime !== undefined) {
+      if (typeof body.rotationTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.rotationTime)) {
+        return res.status(400).json({ success: false, error: 'Formato de hora invalido (esperado HH:MM de 00:00 a 23:59).' });
+      }
       appSettings.rotationTime = body.rotationTime;
     }
-    if (body.homeCoords && typeof body.homeCoords === 'object') {
+    if (body.homeCoords !== undefined) {
+      if (!body.homeCoords || typeof body.homeCoords !== 'object') {
+        return res.status(400).json({ success: false, error: 'Coordenadas invalidas.' });
+      }
       const lat = parseFloat(body.homeCoords.lat);
       const lng = parseFloat(body.homeCoords.lng);
       const label = typeof body.homeCoords.label === 'string' ? body.homeCoords.label.trim().slice(0, 40) : appSettings.homeCoords.label;
-      if (Number.isFinite(lat) && lat >= -85 && lat <= 85 && Number.isFinite(lng) && lng >= -180 && lng <= 180) {
-        appSettings.homeCoords = { lat, lng, label: label || 'Mi Router' };
+      if (!Number.isFinite(lat) || lat < -85 || lat > 85 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+        return res.status(400).json({ success: false, error: 'Coordenadas fuera de rango (lat: -85..85, lng: -180..180).' });
       }
+      appSettings.homeCoords = { lat, lng, label: label || 'Mi Router' };
     }
     if (body.portAliases && typeof body.portAliases === 'object' && !Array.isArray(body.portAliases)) {
       const cleanPorts = {};
@@ -482,7 +510,8 @@ function isPrivateOrReservedIpv4(ip) {
 
 app.get('/api/geoip/:ip', requireAdminAuth, async (req, res) => {
   const ip = String(req.params.ip || '').trim();
-  if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
+  const octets = ip.split('.').map(Number);
+  if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip) || octets.some(o => o < 0 || o > 255)) {
     return res.status(400).json({ success: false, error: 'Direccion IPv4 invalida.' });
   }
   if (isPrivateOrReservedIpv4(ip)) {
@@ -647,6 +676,7 @@ function extractDhcpFromMessage(msg) {
 }
 
 function parseSyslogLine(rawLine, id) {
+  if (typeof rawLine !== 'string' || rawLine.length > 8192) return null;
   const cleanedLine = String(rawLine || '').replace(/\0/g, '').trim();
   if (cleanedLine.length === 0) return null;
 
@@ -784,7 +814,10 @@ function injectDemoLines(lines) {
         const dt = new Date(parsed.timestamp);
         const { id, ...doc } = parsed;
         doc.createdAt = !isNaN(dt.getTime()) ? dt : new Date();
-        logsCollection.insertOne(doc).catch(() => {});
+        doc.isDemo = true;
+        logsCollection.insertOne(doc).catch(err => {
+          console.error('[MongoDB] Error insertando log demo:', err.message);
+        });
       }
       injected.push(parsed);
     }
@@ -835,6 +868,21 @@ app.post('/api/test-demo-pack', requireAdminAuth, (req, res) => {
 // LECTURA DE LOGS, HISTORICO Y TAILING EN TIEMPO REAL
 // =============================================================================
 let clearOffset = 0;
+try {
+  if (fs.existsSync(CLEAR_OFFSET_FILE)) {
+    const rawOffset = JSON.parse(fs.readFileSync(CLEAR_OFFSET_FILE, 'utf8'));
+    if (Number.isFinite(rawOffset.clearOffset) && rawOffset.clearOffset >= 0) {
+      clearOffset = rawOffset.clearOffset;
+    }
+  }
+} catch (_) {}
+
+function saveClearOffset(offset) {
+  clearOffset = offset;
+  try {
+    fs.writeFileSync(CLEAR_OFFSET_FILE, JSON.stringify({ clearOffset: offset }), 'utf8');
+  } catch (_) {}
+}
 
 async function getLastLogLinesAsync(maxLines = 5000) {
   const resultLines = [];
@@ -869,24 +917,46 @@ async function getLastLogLinesAsync(maxLines = 5000) {
 }
 
 app.get('/api/logs', async (req, res) => {
-  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 1000, 1), 10000);
-  const rawLines = await getLastLogLinesAsync(limit);
-  const parsed = rawLines.map((line, idx) => parseSyslogLine(line, idx + 1)).filter(Boolean);
-  res.json({ success: true, count: parsed.length, logs: parsed });
+  try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 1000, 1), 10000);
+    const rawLines = await getLastLogLinesAsync(limit);
+    const parsed = rawLines.map((line, idx) => parseSyslogLine(line, idx + 1)).filter(Boolean);
+    res.json({ success: true, count: parsed.length, logs: parsed });
+  } catch (err) {
+    console.error('Error en GET /api/logs:', err.message);
+    res.status(500).json({ success: false, error: 'Error interno al leer logs' });
+  }
 });
 
 app.get('/api/stats', async (req, res) => {
-  const rawLines = await getLastLogLinesAsync(1000);
-  const parsed = rawLines.map((line, idx) => parseSyslogLine(line, idx + 1)).filter(Boolean);
-  const stats = {
-    total: parsed.length,
-    firewall: parsed.filter(l => l.severity === 'firewall').length,
-    dhcp: parsed.filter(l => l.severity === 'dhcp').length,
-    warning: parsed.filter(l => l.severity === 'warning').length,
-    error: parsed.filter(l => l.severity === 'error' || l.severity === 'critical').length,
-    hosts: [...new Set(parsed.map(l => l.host))]
-  };
-  res.json({ success: true, stats });
+  try {
+    const rawLines = await getLastLogLinesAsync(1000);
+    const parsed = rawLines.map((line, idx) => parseSyslogLine(line, idx + 1)).filter(Boolean);
+    const stats = {
+      total: parsed.length,
+      firewall: parsed.filter(l => l.severity === 'firewall').length,
+      dhcp: parsed.filter(l => l.severity === 'dhcp').length,
+      warning: parsed.filter(l => l.severity === 'warning').length,
+      error: parsed.filter(l => l.severity === 'error' || l.severity === 'critical').length,
+      hosts: [...new Set(parsed.map(l => l.host))]
+    };
+    res.json({ success: true, stats });
+  } catch (err) {
+    console.error('Error en GET /api/stats:', err.message);
+    res.status(500).json({ success: false, error: 'Error interno al calcular estadisticas' });
+  }
+});
+
+app.get('/api/telemetry', async (req, res) => {
+  if (!telemetryCollection) {
+    return res.status(503).json({ success: false, error: 'Base de datos no conectada.' });
+  }
+  try {
+    const routers = await telemetryCollection.find({}).sort({ updatedAt: -1 }).toArray();
+    res.json({ success: true, count: routers.length, routers });
+  } catch (err) {
+    res.status(500).json({ success: false, error: 'Error consultando telemetria.' });
+  }
 });
 
 app.get('/api/history', async (req, res) => {
@@ -894,13 +964,31 @@ app.get('/api/history', async (req, res) => {
     return res.status(503).json({ success: false, error: 'Base de datos historica no conectada.' });
   }
   try {
-    const { from, to, q } = req.query;
+    const { from, to, q, includeDemo } = req.query;
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 1000);
+    const skip = (page - 1) * limit;
     const filter = {};
+    if (includeDemo !== 'true') {
+      filter.isDemo = { $ne: true };
+    }
 
     if (from || to) {
       filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
+      if (from) {
+        const dFrom = new Date(from);
+        if (isNaN(dFrom.getTime())) {
+          return res.status(400).json({ success: false, error: 'Parametro "from" no es una fecha valida.' });
+        }
+        filter.createdAt.$gte = dFrom;
+      }
+      if (to) {
+        const dTo = new Date(to);
+        if (isNaN(dTo.getTime())) {
+          return res.status(400).json({ success: false, error: 'Parametro "to" no es una fecha valida.' });
+        }
+        filter.createdAt.$lte = dTo;
+      }
     }
 
     if (q) {
@@ -914,8 +1002,11 @@ app.get('/api/history', async (req, res) => {
       }
     }
 
-    const results = await logsCollection.find(filter).sort({ createdAt: -1 }).limit(1000).toArray();
-    res.json({ success: true, count: results.length, logs: results });
+    const [results, total] = await Promise.all([
+      logsCollection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
+      logsCollection.countDocuments(filter)
+    ]);
+    res.json({ success: true, count: results.length, total, page, limit, logs: results });
   } catch (err) {
     res.status(500).json({ success: false, error: 'Error consultando el historico.' });
   }
@@ -999,8 +1090,13 @@ setInterval(() => {
       fs.closeSync(fd);
 
       if (bytesRead > 0) {
-        filePosition += bytesRead;
-        const cleanChunk = buffer.toString('utf8', 0, bytesRead).replace(/\0/g, '');
+        const lastNewlineIdx = buffer.lastIndexOf(0x0a, bytesRead - 1);
+        if (lastNewlineIdx === -1 && bytesRead < 65536) {
+          return;
+        }
+        const completeBytes = lastNewlineIdx !== -1 ? lastNewlineIdx + 1 : bytesRead;
+        filePosition += completeBytes;
+        const cleanChunk = buffer.toString('utf8', 0, completeBytes).replace(/\0/g, '');
         const lines = cleanChunk.split(/\r?\n/);
         for (const line of lines) {
           const trimmed = line.trim();
@@ -1008,11 +1104,20 @@ setInterval(() => {
           const parsed = parseSyslogLine(trimmed);
           if (parsed && !isDuplicateSyslogEvent(parsed)) {
             broadcastLog(parsed);
+            if (telemetryCollection && parsed.telemetry) {
+              telemetryCollection.updateOne(
+                { host: parsed.host },
+                { $set: { host: parsed.host, telemetry: parsed.telemetry, updatedAt: new Date() } },
+                { upsert: true }
+              ).catch(err => console.error('[MongoDB] Error guardando telemetria:', err.message));
+            }
             if (logsCollection) {
               const dt = new Date(parsed.timestamp);
               const { id, ...mongoDoc } = parsed;
               mongoDoc.createdAt = !isNaN(dt.getTime()) ? dt : new Date();
-              logsCollection.insertOne(mongoDoc).catch(() => {});
+              logsCollection.insertOne(mongoDoc).catch(err => {
+                console.error('[MongoDB] Error insertando log:', err.message);
+              });
             }
           }
         }
@@ -1029,7 +1134,10 @@ setInterval(() => {
   if (!appSettings.enableRotation || !appSettings.rotationTime) return;
   const now = new Date();
   const [rotHour, rotMin] = appSettings.rotationTime.split(':').map(Number);
-  const currentDateStr = now.toISOString().split('T')[0];
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const currentDateStr = `${yyyy}-${mm}-${dd}`;
   const currentMinutes = now.getHours() * 60 + now.getMinutes();
   const targetMinutes = rotHour * 60 + rotMin;
 
@@ -1062,7 +1170,29 @@ setInterval(() => {
 
 server.listen(PORT, () => {
   console.log('=======================================================');
-  console.log(`MikroVigia v1.1 escuchando en el puerto ${PORT}`);
+  console.log(`MikroVigia v1.3.0 escuchando en el puerto ${PORT}`);
   console.log(`Archivo Syslog: ${LOG_FILE}`);
   console.log('=======================================================');
 });
+
+function gracefulShutdown(signal) {
+  console.log(`\nRecibida senal ${signal}, cerrando MikroVigia...`);
+  wss.clients.forEach(client => {
+    try { client.close(1001, 'Server shutting down'); } catch (_) {}
+  });
+  server.close(async () => {
+    if (mongoClient) {
+      try {
+        await mongoClient.close();
+        console.log('Conexion a MongoDB cerrada.');
+      } catch (err) {
+        console.error('Error cerrando MongoDB:', err.message);
+      }
+    }
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 5000).unref();
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));

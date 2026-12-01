@@ -6,7 +6,7 @@
 
 :global lastWanIp;
 :local wanIface "ether1-WAN";
-:local addrId [/ip address find where interface=$wanIface];
+:local addrId [/ip address find where interface=$wanIface disabled=no invalid=no];
 :if ([:len $addrId] > 0) do={
   :local curIp [/ip address get ($addrId->0) address];
   :if ($curIp != $lastWanIp) do={

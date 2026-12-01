@@ -58,7 +58,7 @@
         </button>
 
         <div class="dropdown">
-          <button type="button" class="btn btn-secondary" id="btnMenuToggle">
+          <button type="button" class="btn btn-secondary" id="btnMenuToggle" aria-label="Abrir menú de opciones" aria-haspopup="true">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="3" y1="12" x2="21" y2="12"></line>
               <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -552,7 +552,7 @@
   </div>
 
   <!-- Modal Guia MikroTik (Basico vs Completo) -->
-  <div class="modal-overlay" id="guideModal">
+  <div class="modal-overlay" id="guideModal" role="dialog" aria-modal="true" aria-label="Guía de configuración MikroTik">
     <div class="modal-card">
       <div class="modal-header">
         <h3>📖 Configuracion de Syslog en MikroTik RouterOS</h3>
@@ -580,7 +580,7 @@
   </div>
 
   <!-- Modal Ajustes -->
-  <div class="modal-overlay" id="settingsModal">
+  <div class="modal-overlay" id="settingsModal" role="dialog" aria-modal="true" aria-label="Ajustes de MikroVigia">
     <div class="modal-card" style="max-width: 460px;">
       <div class="modal-header">
         <h3>⚙️ Ajustes de MikroVigia</h3>
@@ -624,7 +624,7 @@
   </div>
 
   <!-- Modal Alias de Puertos -->
-  <div class="modal-overlay" id="aliasModal">
+  <div class="modal-overlay" id="aliasModal" role="dialog" aria-modal="true" aria-label="Gestión de alias de puertos">
     <div class="modal-card" style="max-width: 520px;">
       <div class="modal-header">
         <h3>🏷️ Alias de Puertos</h3>
@@ -658,7 +658,7 @@
   </div>
 
   <!-- Modal Buscador Historico -->
-  <div class="modal-overlay" id="historyModal">
+  <div class="modal-overlay" id="historyModal" role="dialog" aria-modal="true" aria-label="Histórico de logs">
     <div class="modal-card history-modal-card">
       <div class="modal-header">
         <h3>🕰️ Buscador Historico (MongoDB — 90 dias)</h3>
