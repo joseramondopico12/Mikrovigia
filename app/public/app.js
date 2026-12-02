@@ -132,9 +132,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function apiFetch(url, options = {}) {
     const res = await fetch(url, { ...options, credentials: 'same-origin' });
-    if (res.status === 401 && !String(url).includes('/api/auth/login')) {
-      if (typeof showLoginScreen === 'function') showLoginScreen();
-      else window.location.reload();
+    if (res.status === 401 && !String(url).includes('/api/login') && !String(url).includes('/api/auth/login')) {
+      showLoginScreen();
     }
     return res;
   }
@@ -193,6 +192,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // LOGIN / LOGOUT
   // =========================================================================
+  function showLoginScreen() {
+    if (ws) {
+      ws.close();
+      ws = null;
+    }
+    isAuthenticated = false;
+    if (mainApp) mainApp.style.display = 'none';
+    if (loginModal) loginModal.classList.add('active');
+  }
+
   async function verifyStoredSession() {
     try {
       const res = await apiFetch('/api/auth/me');

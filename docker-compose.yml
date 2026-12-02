@@ -142,6 +142,7 @@ services:
       - SETUID
       - SETGID
       - CHOWN
+      - DAC_OVERRIDE
     mem_limit: 512m
     cpus: 1.0
     environment:
