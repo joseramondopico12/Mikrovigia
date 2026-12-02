@@ -1,4 +1,4 @@
-# MikroVigia v1.2
+# MikroVigia
 
 ![MikroVigia Banner](docs/img/mikrovigia_banner.jpg)
 
@@ -10,7 +10,7 @@ Permite desplegar en minutos un servidor Syslog centralizado con Docker Compose 
 
 ---
 
-## Caracteristicas principales (v1.1)
+## Caracteristicas principales
 
 - **Navegacion en 4 pestanas:**
   1. **Resumen & Radar:** Tarjeta de primeros pasos para principiantes, boton de datos de ejemplo, 4 metricas clave, mapa mundial GeoIP de intentos externos, Top IPs bloqueadas (*Todas / Externas / Internas*) y telemetria opcional plegable.
