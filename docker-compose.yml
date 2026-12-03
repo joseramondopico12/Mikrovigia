@@ -133,6 +133,7 @@ services:
   mikrovigia-db:
     image: mongo:6.0.19
     container_name: mikrovigia-db
+    user: "999:999"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -142,11 +143,12 @@ services:
       - SETUID
       - SETGID
       - CHOWN
-      - DAC_OVERRIDE
     mem_limit: 512m
     cpus: 1.0
     environment:
       - TZ=${TZ:-Europe/Madrid}
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD}
     volumes:
       - mikrovigia_mongo_data:/data/db
     healthcheck:

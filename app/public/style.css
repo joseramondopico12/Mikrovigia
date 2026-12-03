@@ -1930,14 +1930,19 @@ body {
 
 /* Responsive móvil <= 640px */
 @media (max-width: 640px) {
-  .topbar, .header-bar {
+  .navbar {
     flex-wrap: wrap;
     gap: 8px;
     padding: 10px 12px;
   }
-  .stats-grid, .kpi-grid {
+  .metrics-grid {
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+  }
+  .analytics-row,
+  .coords-row {
+    grid-template-columns: 1fr;
+    gap: 10px;
   }
   .modal-card, .modal-content {
     width: 96vw !important;
@@ -1945,7 +1950,7 @@ body {
     margin: 8px auto;
     padding: 14px;
   }
-  .log-table-wrapper, .table-responsive {
+  .table-container {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }

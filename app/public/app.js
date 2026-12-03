@@ -27,7 +27,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!refreshTimer) {
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
-        scheduleRefresh();
+        refreshAllViews(true);
       }, 300);
     }
   }
@@ -160,7 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function formatTimestamp(ts) {
     if (!ts) return '--';
     const d = new Date(ts);
-    if (isNaN(d.getTime())) return String(ts).slice(0, 19);
+    if (isNaN(d.getTime())) return escapeHtmlSafe(String(ts).slice(0, 19));
     return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
@@ -254,6 +254,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnLogout) btnLogout.addEventListener('click', doLogout);
 
+  async function fetchTelemetry() {
+    try {
+      const res = await apiFetch('/api/telemetry');
+      const data = await res.json();
+      if (data.success && data.telemetry) {
+        const items = Object.values(data.telemetry).filter(Boolean);
+        if (items.length) {
+          for (const item of items) {
+            if (!logsStore.some(l => l.id === item.id)) {
+              logsStore.push(item);
+            }
+          }
+          updateOptionalTelemetry();
+        }
+      }
+    } catch (e) {}
+  }
+
   async function unlockApp() {
     loginModal.classList.remove('active');
     mainApp.style.display = 'flex';
@@ -261,6 +279,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initWorldMap();
     switchTab(activeTab);
     await fetchInitialLogs();
+    await fetchTelemetry();
     connectWebSocket();
   }
 
@@ -544,21 +563,27 @@ document.addEventListener('DOMContentLoaded', () => {
       return geoIpCache[ip];
     }
     geoIpCache[ip] = { pending: true, emoji: '⏳', country: '...' };
-    try {
-      const res = await apiFetch(`/api/geoip/${encodeURIComponent(ip)}`);
-      const data = await res.json();
-      if (data.success) {
-        geoIpCache[ip] = {
-          ...data,
-          emoji: data.private ? '🏠' : getFlagEmoji(data.country)
-        };
-      } else {
+    const promise = (async () => {
+      try {
+        const res = await apiFetch(`/api/geoip/${encodeURIComponent(ip)}`);
+        const data = await res.json();
+        if (data.success) {
+          geoIpCache[ip] = {
+            ...data,
+            emoji: data.private ? '🏠' : getFlagEmoji(data.country)
+          };
+        } else {
+          geoIpCache[ip] = { country: 'UNK', country_name: 'Desconocido', emoji: '🌍' };
+        }
+      } catch (e) {
         geoIpCache[ip] = { country: 'UNK', country_name: 'Desconocido', emoji: '🌍' };
+      } finally {
+        geoIpInFlight.delete(ip);
       }
-    } catch (e) {
-      geoIpCache[ip] = { country: 'UNK', country_name: 'Desconocido', emoji: '🌍' };
-    }
-    return geoIpCache[ip];
+      return geoIpCache[ip];
+    })();
+    geoIpInFlight.set(ip, promise);
+    return promise;
   }
 
   async function plotIpOnMap(ip, level, opts = {}) {
@@ -1141,7 +1166,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     topAttackersBody.innerHTML = list.map(att => {
       const geo = geoIpCache[att.srcIp];
-      if (!geo && att.isExternal) {
+      if ((!geo || geo.pending) && att.isExternal) {
         resolveGeoIP(att.srcIp).then(() => updateTopAttackers());
       }
       const emoji = att.isExternal ? (geo?.emoji || '🌍') : '🏠';
@@ -1503,6 +1528,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   btnCloseSidePanel.addEventListener('click', closeSidePanel);
   sidePanelOverlay.addEventListener('click', closeSidePanel);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sidePanel.classList.contains('active')) {
+      closeSidePanel();
+    }
+  });
 
   function refreshAllViews(isLive) {
     if (!isLive) {
@@ -1565,15 +1595,19 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnCopyScript = document.getElementById('btnCopyScript');
 
   function renderGuideScript(mode) {
-    const serverIp = window.location.hostname || 'IP_DEL_SERVIDOR';
-    if (detectedHostIp) detectedHostIp.textContent = serverIp;
+    const rawHost = window.location.hostname || '';
+    const isLocalhost = !rawHost || rawHost === 'localhost' || rawHost === '127.0.0.1';
+    const serverIp = isLocalhost ? 'IP_DEL_SERVIDOR' : rawHost;
+    if (detectedHostIp) {
+      detectedHostIp.textContent = isLocalhost ? `${rawHost || 'localhost'} (sustituye por tu IP LAN)` : serverIp;
+    }
 
     if (mode === 'scripts') {
       guideDesc.textContent = 'Scripts opcionales para programar en System > Scheduler (cada 5-10 min). Envian la salud del router (MK-HEALTH: CPU, RAM, disco, uptime y listas negras) y detectan cambios de IP publica (WAN-IP-CHANGE) para mostrarlos en Telemetria Opcional.';
       scriptSnippet.textContent = `# 1. Deteccion de cambio de IP publica (sustituye ether1-WAN por tu interfaz WAN)
 :global lastWanIp;
 :local wanIface "ether1-WAN";
-:local addrId [/ip address find where interface=$wanIface];
+:local addrId [/ip address find where interface=$wanIface disabled=no invalid=no];
 :if ([:len $addrId] > 0) do={
   :local curIp [/ip address get ($addrId->0) address];
   :if ($curIp != $lastWanIp) do={
@@ -1743,8 +1777,8 @@ add action=mikrovigia topics=system`;
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         appSettings = data.settings;
         placeHomeMarker(getHomeCoordsArray());
         btnSaveSettings.textContent = '¡Guardado!';
@@ -1752,9 +1786,13 @@ add action=mikrovigia topics=system`;
           btnSaveSettings.textContent = 'Guardar Ajustes';
           settingsModal.classList.remove('active');
         }, 900);
+      } else {
+        btnSaveSettings.textContent = data.error ? `Error: ${data.error}` : 'Error al guardar';
+        setTimeout(() => { btnSaveSettings.textContent = 'Guardar Ajustes'; }, 2500);
       }
     } catch (e) {
       btnSaveSettings.textContent = 'Error al guardar';
+      setTimeout(() => { btnSaveSettings.textContent = 'Guardar Ajustes'; }, 2500);
     }
   });
 
@@ -1829,21 +1867,34 @@ add action=mikrovigia topics=system`;
   // Historico MongoDB
   const historyModal = document.getElementById('historyModal');
   const histLogsTbody = document.getElementById('histLogsTbody');
-  btnHistory.addEventListener('click', () => historyModal.classList.add('active'));
-  document.getElementById('btnCloseHistory').addEventListener('click', () => historyModal.classList.remove('active'));
-  document.getElementById('btnHistSearch').addEventListener('click', async () => {
+  const btnHistPrev = document.getElementById('btnHistPrev');
+  const btnHistNext = document.getElementById('btnHistNext');
+  const histPageInfo = document.getElementById('histPageInfo');
+  const chkHistDemo = document.getElementById('chkHistDemo');
+  let histPage = 1;
+  const HIST_LIMIT = 50;
+
+  async function loadHistoryPage(page = 1) {
+    histPage = Math.max(1, page);
     const from = document.getElementById('histDateFrom').value;
     const to = document.getElementById('histDateTo').value;
     const q = document.getElementById('histSearch').value.trim();
+    const includeDemo = chkHistDemo ? chkHistDemo.checked : false;
     histLogsTbody.innerHTML = '<tr><td colspan="5" class="empty-placeholder">Consultando MongoDB...</td></tr>';
     try {
-      let url = '/api/history?';
+      let url = `/api/history?page=${histPage}&limit=${HIST_LIMIT}&`;
       if (from) url += `from=${encodeURIComponent(from)}&`;
       if (to) url += `to=${encodeURIComponent(to)}&`;
       if (q) url += `q=${encodeURIComponent(q)}&`;
+      if (includeDemo) url += 'includeDemo=true&';
       const res = await apiFetch(url);
       const data = await res.json();
       if (!data.success) throw new Error(data.error);
+      const total = data.total ?? data.logs.length;
+      const totalPages = Math.max(1, Math.ceil(total / HIST_LIMIT));
+      if (histPageInfo) histPageInfo.textContent = `Página ${histPage} de ${totalPages} (${total} registros)`;
+      if (btnHistPrev) btnHistPrev.disabled = histPage <= 1;
+      if (btnHistNext) btnHistNext.disabled = histPage >= totalPages;
       if (!data.logs.length) {
         histLogsTbody.innerHTML = '<tr class="empty-row"><td colspan="5">No se encontraron registros.</td></tr>';
         return;
@@ -1860,7 +1911,17 @@ add action=mikrovigia topics=system`;
     } catch (err) {
       histLogsTbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="color:#fb7185;">Error: ${escapeHtmlSafe(err.message)}</td></tr>`;
     }
+  }
+
+  btnHistory.addEventListener('click', () => {
+    historyModal.classList.add('active');
+    loadHistoryPage(1);
   });
+  document.getElementById('btnCloseHistory').addEventListener('click', () => historyModal.classList.remove('active'));
+  document.getElementById('btnHistSearch').addEventListener('click', () => loadHistoryPage(1));
+  if (btnHistPrev) btnHistPrev.addEventListener('click', () => loadHistoryPage(histPage - 1));
+  if (btnHistNext) btnHistNext.addEventListener('click', () => loadHistoryPage(histPage + 1));
+  if (chkHistDemo) chkHistDemo.addEventListener('change', () => loadHistoryPage(1));
 
   // Exportar CSV (protegido contra CSV Formula Injection)
   function sanitizeCsvCell(val) {
