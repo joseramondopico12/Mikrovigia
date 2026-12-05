@@ -78,7 +78,7 @@ const CSP_POLICY = [
   "script-src 'self' https://cdn.jsdelivr.net https://unpkg.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
   "font-src 'self' https://fonts.gstatic.com data:",
-  "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com",
+  "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com",
   "connect-src 'self' ws: wss:",
   "frame-ancestors 'self'",
   "base-uri 'self'",

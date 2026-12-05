@@ -53,6 +53,16 @@
           <span class="status-text">Conectando...</span>
         </div>
 
+        <div class="refresh-rate-control" title="Intervalo de refresco de la interfaz">
+          <span class="refresh-rate-label">↻</span>
+          <select id="refreshIntervalSelect" class="refresh-rate-select" aria-label="Tiempo de refresco">
+            <option value="5000">5 seg</option>
+            <option value="300000">5 min</option>
+            <option value="600000">10 min</option>
+            <option value="1800000">30 min</option>
+          </select>
+        </div>
+
         <button type="button" class="btn btn-secondary" id="btnQuickGuide" title="Guia rapida para conectar tu MikroTik">
           📖 Primeros Pasos
         </button>

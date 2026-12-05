@@ -3,6 +3,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // ESTADO GLOBAL
   // =========================================================================
   let logsStore = [];
+  const seenLogIds = new Set();
   let isStreamPaused = false;
   let activeTab = localStorage.getItem('mikrovigia_active_tab') || 'overview';
   let activeFilter = 'all';
@@ -22,14 +23,33 @@ document.addEventListener('DOMContentLoaded', () => {
   const activeAttackArcs = {};
   const geoIpCache = {};
   const geoIpInFlight = new Map();
+  const ALLOWED_REFRESH_INTERVALS = [5000, 300000, 600000, 1800000];
+  let refreshIntervalMs = parseInt(localStorage.getItem('mikrovigia_refresh_interval_ms') || '5000', 10);
+  if (!ALLOWED_REFRESH_INTERVALS.includes(refreshIntervalMs)) {
+    refreshIntervalMs = 5000;
+  }
   let refreshTimer = null;
   function scheduleRefresh() {
     if (!refreshTimer) {
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
         refreshAllViews(true);
-      }, 300);
+      }, refreshIntervalMs);
     }
+  }
+  const refreshIntervalSelect = document.getElementById('refreshIntervalSelect');
+  if (refreshIntervalSelect) {
+    refreshIntervalSelect.value = String(refreshIntervalMs);
+    refreshIntervalSelect.addEventListener('change', (e) => {
+      const nextVal = parseInt(e.target.value, 10);
+      refreshIntervalMs = ALLOWED_REFRESH_INTERVALS.includes(nextVal) ? nextVal : 5000;
+      localStorage.setItem('mikrovigia_refresh_interval_ms', String(refreshIntervalMs));
+      if (refreshTimer) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+      refreshAllViews(true);
+    });
   }
   let radarArcTtlMinutes = parseInt(localStorage.getItem('mikrovigia_radar_arc_ttl') || '10', 10) || 10;
   let welcomeDismissed = localStorage.getItem('mikrovigia_welcome_dismissed') === '1';
@@ -262,7 +282,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const items = Object.values(data.telemetry).filter(Boolean);
         if (items.length) {
           for (const item of items) {
-            if (!logsStore.some(l => l.id === item.id)) {
+            if (!seenLogIds.has(item.id)) {
+              seenLogIds.add(item.id);
               logsStore.push(item);
             }
           }
@@ -348,7 +369,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function fetchInitialLogs() {
     try {
-      const res = await apiFetch('/api/logs?limit=1500');
+      const res = await apiFetch('/api/logs?limit=10000');
       const data = await res.json();
       if (data.success && Array.isArray(data.logs)) {
         logsStore = data.logs.map(normalizeLog).filter(Boolean).reverse();
@@ -373,6 +394,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const msg = JSON.parse(evt.data);
         if (msg.type === 'sys_clear_panel') {
           logsStore = [];
+          seenLogIds.clear();
           clearRadarMarkers();
           refreshAllViews(false);
           return;
@@ -384,10 +406,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isStreamPaused) return;
         const log = normalizeLog(msg);
         if (!log) return;
-        if (logsStore.some(l => l.id === log.id)) return;
+        if (seenLogIds.has(log.id)) return;
+        seenLogIds.add(log.id);
         log._isLiveEvent = true;
         logsStore.unshift(log);
-        if (logsStore.length > 3000) logsStore.pop();
+        if (logsStore.length > 10000) {
+          const removed = logsStore.pop();
+          if (removed) seenLogIds.delete(removed.id);
+        }
 
         if (log.severity === 'critical') {
           if (alertsEnabled) playAlertBeep();
@@ -1110,9 +1136,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   function updateOverviewAndBadges() {
     const devicesCount = buildDevicesInventory().length;
-    const flowsCount = logsStore.filter(l => Boolean(l.flow)).length;
-    const firewallCount = logsStore.filter(l => l.severity === 'firewall' || l.flow?.action === 'drop').length;
-    const warningsCount = logsStore.filter(l => ['warning', 'error', 'critical'].includes(l.severity)).length;
+    let flowsCount = 0;
+    let firewallCount = 0;
+    let warningsCount = 0;
+    for (const l of logsStore) {
+      if (l.flow) flowsCount++;
+      if (l.severity === 'firewall' || l.flow?.action === 'drop') firewallCount++;
+      if (l.severity === 'warning' || l.severity === 'error' || l.severity === 'critical') warningsCount++;
+    }
 
     document.getElementById('statTotal').textContent = logsStore.length;
     document.getElementById('statFirewall').textContent = firewallCount;
@@ -1164,10 +1195,20 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    let geoRefreshTimer = null;
+    const scheduleGeoRefresh = () => {
+      if (!geoRefreshTimer) {
+        geoRefreshTimer = setTimeout(() => {
+          geoRefreshTimer = null;
+          updateTopAttackers();
+        }, 400);
+      }
+    };
+
     topAttackersBody.innerHTML = list.map(att => {
       const geo = geoIpCache[att.srcIp];
-      if ((!geo || geo.pending) && att.isExternal) {
-        resolveGeoIP(att.srcIp).then(() => updateTopAttackers());
+      if (!geo && att.isExternal) {
+        resolveGeoIP(att.srcIp).then(scheduleGeoRefresh);
       }
       const emoji = att.isExternal ? (geo?.emoji || '🌍') : '🏠';
       const safeIp = escapeHtmlSafe(att.srcIp);
@@ -1566,7 +1607,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (data.success && Array.isArray(data.logs)) {
         for (const raw of data.logs) {
           const log = normalizeLog(raw);
-          if (log && !logsStore.some(l => l.id === log.id)) {
+          if (log && !seenLogIds.has(log.id)) {
+            seenLogIds.add(log.id);
             logsStore.unshift(log);
           }
         }

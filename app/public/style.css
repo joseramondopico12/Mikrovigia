@@ -220,6 +220,39 @@ body {
   border: 1px solid var(--border-card);
 }
 
+.refresh-rate-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(0, 0, 0, 0.32);
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 0.8rem;
+  border: 1px solid var(--border-card);
+}
+
+.refresh-rate-label {
+  color: var(--accent, #00f2fe);
+  font-weight: 600;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.refresh-rate-select {
+  background: transparent;
+  color: var(--text-main, #e2e8f0);
+  border: none;
+  font-size: 0.8rem;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.refresh-rate-select option {
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
 .status-dot {
   width: 9px;
   height: 9px;
