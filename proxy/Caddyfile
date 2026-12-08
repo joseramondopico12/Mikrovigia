@@ -7,8 +7,11 @@
 	}
 }
 
-# Redireccion automatica HTTP -> HTTPS
+# Redireccion automatica HTTP -> HTTPS (con /healthz para healthcheck)
 :8080 {
+	handle /healthz {
+		respond "OK" 200
+	}
 	redir https://{host}:8443{uri} 308
 }
 
@@ -21,6 +24,9 @@
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		-Server
+	}
+	handle /api/tls-ask {
+		respond "Forbidden" 403
 	}
 	reverse_proxy mikrovigia-ui:8080 {
 		header_up X-Forwarded-Proto https

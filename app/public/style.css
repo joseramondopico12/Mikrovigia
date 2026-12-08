@@ -1908,6 +1908,16 @@ body {
   overflow: hidden;
 }
 
+@media (max-width: 640px) {
+  .history-modal-card {
+    max-width: 98%;
+    height: 92vh;
+  }
+  .history-modal-body {
+    overflow-y: auto;
+  }
+}
+
 .history-filters {
   display: flex;
   gap: 12px;

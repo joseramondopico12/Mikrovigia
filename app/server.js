@@ -141,9 +141,6 @@ app.use(cors((req, callback) => {
     if (reqHost && u.host === reqHost) {
       return callback(null, { origin: true });
     }
-    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') {
-      return callback(null, { origin: true });
-    }
   } catch (e) {}
   return callback(null, { origin: false });
 }));
@@ -192,10 +189,11 @@ app.get('/api/health', (req, res) => {
 // =============================================================================
 // AUTENTICACION Y PROTECCION ANTI-FUERZA BRUTA
 // =============================================================================
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || (() => {
-  console.warn('[SEGURIDAD] ADMIN_PASSWORD no definido en entorno; generando clave efimera.');
-  return crypto.randomBytes(24).toString('hex');
-})();
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+if (!ADMIN_PASSWORD || ADMIN_PASSWORD === 'cambia-esta-clave-segura' || ADMIN_PASSWORD.length < 8) {
+  console.error('[SEGURIDAD] ADMIN_PASSWORD invalida o no definida (minimo 8 caracteres y distinta del ejemplo).');
+  process.exit(1);
+}
 
 const activeTokens = new Map(); // token -> expiresAt
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
@@ -210,6 +208,17 @@ const loginAttemptsMap = new Map();
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_MS = 60 * 1000;
 const MAX_LOCKOUT_MS = 30 * 60 * 1000;
+const LOCKOUT_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_LOGIN_ATTEMPTS_MAP_SIZE = 10000;
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, rec] of loginAttemptsMap.entries()) {
+    if (now - (rec.lastAttempt || rec.firstAttempt) > LOCKOUT_RECORD_TTL_MS) {
+      loginAttemptsMap.delete(ip);
+    }
+  }
+}, 10 * 60 * 1000);
 
 function checkLoginRateLimit(ip) {
   const now = Date.now();
@@ -224,7 +233,7 @@ function checkLoginRateLimit(ip) {
     record.firstAttempt = now;
     return { allowed: true };
   }
-  if (now - record.firstAttempt > LOCKOUT_MS) {
+  if (now - (record.lastAttempt || record.firstAttempt) > LOCKOUT_RECORD_TTL_MS) {
     loginAttemptsMap.delete(ip);
     return { allowed: true };
   }
@@ -233,8 +242,13 @@ function checkLoginRateLimit(ip) {
 
 function recordFailedLogin(ip) {
   const now = Date.now();
-  const record = loginAttemptsMap.get(ip) || { count: 0, firstAttempt: now, lockedUntil: null, lockouts: 0 };
+  if (!loginAttemptsMap.has(ip) && loginAttemptsMap.size >= MAX_LOGIN_ATTEMPTS_MAP_SIZE) {
+    const oldestKey = loginAttemptsMap.keys().next().value;
+    if (oldestKey) loginAttemptsMap.delete(oldestKey);
+  }
+  const record = loginAttemptsMap.get(ip) || { count: 0, firstAttempt: now, lastAttempt: now, lockedUntil: null, lockouts: 0 };
   record.count += 1;
+  record.lastAttempt = now;
   if (record.count >= MAX_LOGIN_ATTEMPTS) {
     record.lockouts = (record.lockouts || 0) + 1;
     const backoff = Math.min(LOCKOUT_MS * Math.pow(2, record.lockouts - 1), MAX_LOCKOUT_MS);
@@ -379,7 +393,6 @@ function isAllowedWsOrigin(req) {
     const u = new URL(origin);
     const reqHost = (req.headers.host || '').split(',')[0].trim();
     if (reqHost && u.host === reqHost) return true;
-    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') return true;
   } catch (e) {}
   return false;
 }
@@ -916,10 +929,14 @@ if (fs.existsSync(LOG_FILE)) {
   } catch (e) {}
 }
 
-const tailerTimer = setInterval(() => {
-  if (!fs.existsSync(LOG_FILE)) return;
+let isTailing = false;
+const tailerTimer = setInterval(async () => {
+  if (isTailing) return;
+  isTailing = true;
+  let handle = null;
   try {
-    const stats = fs.statSync(LOG_FILE);
+    const stats = await fs.promises.stat(LOG_FILE).catch(() => null);
+    if (!stats) return;
     if (stats.size < filePosition) {
       filePosition = 0;
       saveClearOffset(0);
@@ -927,9 +944,10 @@ const tailerTimer = setInterval(() => {
     if (stats.size > filePosition) {
       const bufferSize = Math.min(stats.size - filePosition, 65536);
       const buffer = Buffer.alloc(bufferSize);
-      const fd = fs.openSync(LOG_FILE, 'r');
-      const bytesRead = fs.readSync(fd, buffer, 0, bufferSize, filePosition);
-      fs.closeSync(fd);
+      handle = await fs.promises.open(LOG_FILE, 'r');
+      const { bytesRead } = await handle.read(buffer, 0, bufferSize, filePosition);
+      await handle.close();
+      handle = null;
 
       if (bytesRead > 0) {
         const lastNewlineIdx = buffer.lastIndexOf(0x0a, bytesRead - 1);
@@ -971,13 +989,32 @@ const tailerTimer = setInterval(() => {
     }
   } catch (err) {
     console.error('Error leyendo stream de logs:', err.message);
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+    isTailing = false;
   }
 }, 500);
 
+async function pruneOldRotatedLogs(logDir, maxAgeDays = 90) {
+  try {
+    const entries = await fs.promises.readdir(logDir);
+    const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+    for (const name of entries) {
+      if (!/^router-\d{4}-\d{2}-\d{2}\.log$/.test(name)) continue;
+      const fullPath = path.join(logDir, name);
+      const st = await fs.promises.stat(fullPath).catch(() => null);
+      if (st && st.mtimeMs < cutoff) {
+        await fs.promises.unlink(fullPath).catch(() => {});
+      }
+    }
+  } catch (e) {}
+}
+
 // Rotacion diaria programada
 let lastRotatedDate = null;
-const rotationTimer = setInterval(() => {
-  if (!appSettings.enableRotation || !appSettings.rotationTime) return;
+let isRotating = false;
+const rotationTimer = setInterval(async () => {
+  if (isRotating || !appSettings.enableRotation || !appSettings.rotationTime) return;
   const now = new Date();
   const [rotHour, rotMin] = appSettings.rotationTime.split(':').map(Number);
   const yyyy = now.getFullYear();
@@ -988,19 +1025,22 @@ const rotationTimer = setInterval(() => {
   const targetMinutes = rotHour * 60 + rotMin;
 
   if (currentMinutes >= targetMinutes && (currentMinutes - targetMinutes) <= 2 && lastRotatedDate !== currentDateStr) {
+    isRotating = true;
     try {
-      if (fs.existsSync(LOG_FILE)) {
+      const st = await fs.promises.stat(LOG_FILE).catch(() => null);
+      if (st) {
         try {
           const archivePath = path.join(path.dirname(LOG_FILE), `router-${currentDateStr}.log`);
-          fs.copyFileSync(LOG_FILE, archivePath);
-          fs.truncateSync(LOG_FILE, 0);
+          await fs.promises.copyFile(LOG_FILE, archivePath);
+          await fs.promises.truncate(LOG_FILE, 0);
           filePosition = 0;
           saveClearOffset(0);
         } catch (e) {
-          const st = fs.statSync(LOG_FILE);
-          filePosition = st.size;
-          saveClearOffset(st.size);
+          const stNow = await fs.promises.stat(LOG_FILE);
+          filePosition = stNow.size;
+          saveClearOffset(stNow.size);
         }
+        await pruneOldRotatedLogs(path.dirname(LOG_FILE), 90);
         lastRotatedDate = currentDateStr;
         const clearMsg = JSON.stringify({ type: 'sys_clear_panel' });
         wss.clients.forEach(client => {
@@ -1010,6 +1050,8 @@ const rotationTimer = setInterval(() => {
       }
     } catch (err) {
       console.error('[Rotacion] Error:', err.message);
+    } finally {
+      isRotating = false;
     }
   }
 }, 5000);

@@ -166,6 +166,10 @@ document.addEventListener('DOMContentLoaded', () => {
       ip.startsWith('10.') ||
       ip.startsWith('127.') ||
       ip.startsWith('169.254.') ||
+      ip.startsWith('192.0.2.') ||
+      ip.startsWith('198.51.100.') ||
+      ip.startsWith('203.0.113.') ||
+      /^198\.(18|19)\./.test(ip) ||
       /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(ip) ||
       /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) ||
       /^(22[4-9]|23\d|24\d|25[0-5])\./.test(ip)
@@ -278,17 +282,25 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const res = await apiFetch('/api/telemetry');
       const data = await res.json();
-      if (data.success && data.telemetry) {
-        const items = Object.values(data.telemetry).filter(Boolean);
-        if (items.length) {
-          for (const item of items) {
-            if (!seenLogIds.has(item.id)) {
-              seenLogIds.add(item.id);
-              logsStore.push(item);
-            }
+      if (data.success && Array.isArray(data.routers)) {
+        let updated = false;
+        for (const r of data.routers) {
+          if (!r || !r.telemetry) continue;
+          const ts = r.updatedAt || new Date().toISOString();
+          const id = `tel-${r.host || 'router'}-${r.telemetry.type || 'unknown'}-${new Date(ts).getTime()}`;
+          if (!seenLogIds.has(id)) {
+            seenLogIds.add(id);
+            logsStore.push({
+              id,
+              host: r.host || 'MikroTik',
+              timestamp: ts,
+              timeMs: new Date(ts).getTime() || Date.now(),
+              telemetry: r.telemetry
+            });
+            updated = true;
           }
-          updateOptionalTelemetry();
         }
+        if (updated) updateOptionalTelemetry();
       }
     } catch (e) {}
   }
@@ -1156,12 +1168,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Mostrar tarjeta de bienvenida si no hay logs y no se oculto
     if (welcomeCard) {
-      welcomeCard.classList.toggle('hidden', welcomeDismissed && logsStore.length > 0);
+      welcomeCard.classList.toggle('hidden', welcomeDismissed || logsStore.length > 0);
     }
 
     updateTopAttackers();
     updateOptionalTelemetry();
   }
+
+  let geoRefreshTimer = null;
 
   function updateTopAttackers() {
     const attackers = {};
@@ -1195,7 +1209,6 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    let geoRefreshTimer = null;
     const scheduleGeoRefresh = () => {
       if (!geoRefreshTimer) {
         geoRefreshTimer = setTimeout(() => {
@@ -1577,13 +1590,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function refreshAllViews(isLive) {
     if (!isLive) {
-      // Plot recent external blocked IPs on radar on initial load
+      // Plot recent external blocked IPs on radar on initial load respecting radarArcTtlMinutes
       const seen = new Set();
+      const now = Date.now();
+      const ttlMs = (typeof radarArcTtlMinutes === 'number' && radarArcTtlMinutes > 0) ? radarArcTtlMinutes * 60000 : 0;
       for (const l of logsStore) {
         if (l.flow && !isPrivateIp(l.flow.srcIp) && (l.flow.action === 'drop' || l.flow.action === 'alert') && !seen.has(l.flow.srcIp)) {
+          let remainingMs;
+          if (ttlMs > 0 && l.timeMs) {
+            const ageMs = now - l.timeMs;
+            if (ageMs >= ttlMs) continue;
+            remainingMs = ttlMs - ageMs;
+          }
           seen.add(l.flow.srcIp);
           if (seen.size <= 40) {
-            plotIpOnMap(l.flow.srcIp, l.severity === 'critical' ? 'critical' : 'warning', { drawArc: true });
+            plotIpOnMap(l.flow.srcIp, l.severity === 'critical' ? 'critical' : 'warning', { drawArc: true, remainingMs });
           }
         }
       }

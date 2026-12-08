@@ -1,4 +1,4 @@
-# MikroVigia v1.3.0 - Interfaz Web y Motor Analitico Syslog
+# MikroVigia v1.3.3 - Interfaz Web y Motor Analitico Syslog
 FROM node:20.18.1-alpine
 
 WORKDIR /app

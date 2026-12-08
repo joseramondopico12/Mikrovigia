@@ -1,6 +1,6 @@
 {
   "name": "mikrovigia",
-  "version": "1.3.0",
+  "version": "1.3.3",
   "description": "MikroVigia - Visual Syslog, Device Inventory & Traffic Flow Center for MikroTik RouterOS",
   "main": "server.js",
   "scripts": {
