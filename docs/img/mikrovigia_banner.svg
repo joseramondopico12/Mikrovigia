@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070d19"/>
+      <stop offset="55%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#081b26"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="78%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="18%" cy="22%" r="35%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="#1e293b" stroke-width="1" opacity="0.55"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="420" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="420" rx="18" fill="url(#grid)"/>
+  <rect width="1200" height="420" rx="18" fill="url(#glow1)"/>
+  <rect width="1200" height="420" rx="18" fill="url(#glow2)"/>
+  <rect x="1" y="1" width="1198" height="418" rx="17" fill="none" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Left Shield / Radar Emblem -->
+  <g transform="translate(88, 128)">
+    <circle cx="72" cy="72" r="70" fill="#0b1526" stroke="#1e293b" stroke-width="2"/>
+    <circle cx="72" cy="72" r="52" fill="none" stroke="#06b6d4" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.65"/>
+    <circle cx="72" cy="72" r="32" fill="none" stroke="#10b981" stroke-width="1.5" opacity="0.6"/>
+    <path d="M72 28 L108 44 V74 C108 97 92 114 72 122 C52 114 36 97 36 74 V44 Z" fill="#0f172a" stroke="url(#accent)" stroke-width="3"/>
+    <polyline points="48,76 60,76 66,60 75,90 83,68 89,76 98,76" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="72" cy="72" r="4" fill="#10b981"/>
+  </g>
+
+  <!-- Title & Subtitle (No Version Numbers) -->
+  <g transform="translate(268, 154)">
+    <text x="0" y="0" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif" font-size="64" font-weight="800" fill="#f8fafc" letter-spacing="-1.5">
+      Mikro<tspan fill="url(#accent)">Vigia</tspan>
+    </text>
+    <text x="2" y="42" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif" font-size="22" font-weight="500" fill="#94a3b8">
+      RouterOS API Network, Traffic &amp; Security Monitor
+    </text>
+
+    <!-- Feature Pills -->
+    <g transform="translate(0, 74)" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600">
+      <rect x="0" y="0" width="152" height="30" rx="15" fill="#083344" stroke="#06b6d4" stroke-opacity="0.5"/>
+      <text x="76" y="20" text-anchor="middle" fill="#67e8f9">RouterOS API 8728/8729</text>
+
+      <rect x="164" y="0" width="132" height="30" rx="15" fill="#064e3b" stroke="#10b981" stroke-opacity="0.5"/>
+      <text x="230" y="20" text-anchor="middle" fill="#6ee7b7">GeoIP Threat Radar</text>
+
+      <rect x="308" y="0" width="132" height="30" rx="15" fill="#1e293b" stroke="#475569"/>
+      <text x="374" y="20" text-anchor="middle" fill="#cbd5e1">4-Tab Unified UI</text>
+
+      <rect x="452" y="0" width="136" height="30" rx="15" fill="#172554" stroke="#3b82f6" stroke-opacity="0.5"/>
+      <text x="520" y="20" text-anchor="middle" fill="#93c5fd">Caddy HTTPS + Mongo</text>
+    </g>
+  </g>
+
+  <!-- Right Telemetry Graphic -->
+  <g transform="translate(910, 82)">
+    <rect x="0" y="0" width="232" height="256" rx="14" fill="#0b1322" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="18" y="28" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#64748b" letter-spacing="1">LIVE TELEMETRY</text>
+    <circle cx="206" cy="24" r="5" fill="#10b981"/>
+
+    <!-- Mini bars -->
+    <g transform="translate(18, 48)">
+      <text x="0" y="12" font-family="monospace" font-size="11" fill="#94a3b8">API POLLING</text>
+      <text x="196" y="12" text-anchor="end" font-family="monospace" font-size="11" fill="#22d3ee">ACTIVE</text>
+      <rect x="0" y="20" width="196" height="6" rx="3" fill="#1e293b"/>
+      <rect x="0" y="20" width="164" height="6" rx="3" fill="url(#accent)"/>
+    </g>
+
+    <g transform="translate(18, 96)">
+      <text x="0" y="12" font-family="monospace" font-size="11" fill="#94a3b8">TRAFFIC FLOW</text>
+      <text x="196" y="12" text-anchor="end" font-family="monospace" font-size="11" fill="#10b981">WAN / LAN</text>
+      <path d="M0 54 Q 24 30, 48 44 T 96 34 T 144 48 T 196 22" fill="none" stroke="#06b6d4" stroke-width="2.5"/>
+      <path d="M0 62 Q 30 48, 60 54 T 120 46 T 196 38" fill="none" stroke="#10b981" stroke-width="2" opacity="0.8"/>
+    </g>
+
+    <g transform="translate(18, 184)">
+      <rect x="0" y="0" width="92" height="50" rx="8" fill="#0f172a" stroke="#1e293b"/>
+      <text x="12" y="20" font-family="Inter, sans-serif" font-size="10" fill="#64748b">PROXY TLS</text>
+      <text x="12" y="39" font-family="monospace" font-size="14" font-weight="700" fill="#f8fafc">:8443</text>
+
+      <rect x="104" y="0" width="92" height="50" rx="8" fill="#0f172a" stroke="#1e293b"/>
+      <text x="116" y="20" font-family="Inter, sans-serif" font-size="10" fill="#64748b">RETENTION</text>
+      <text x="116" y="39" font-family="monospace" font-size="14" font-weight="700" fill="#22d3ee">90 DAYS</text>
+    </g>
+  </g>
+</svg>

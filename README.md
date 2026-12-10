@@ -1,8 +1,8 @@
-# MikroVigia v2.0
+# MikroVigia
 
-![MikroVigia Banner](docs/img/mikrovigia_banner.jpg)
+![MikroVigia Banner](docs/img/mikrovigia_banner.svg)
 
-**MikroVigia v2.0** es un centro visual de monitorización, inventario de equipos, análisis de tráfico y visor de logs diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8728` / `8729` TLS)**.
+**MikroVigia** es un centro visual de monitorización, inventario de equipos, análisis de tráfico y visor de logs diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8728` / `8729` TLS)**.
 
 Permite desplegar en minutos un panel completo con Docker Compose en redes domésticas, laboratorios u oficinas, **sin servidores Syslog ni scripts `.rsc` en el router**: basta con habilitar el servicio `api` (o `api-ssl`) con un usuario dedicado de solo lectura (`read,api`).
 
@@ -10,7 +10,7 @@ Permite desplegar en minutos un panel completo con Docker Compose en redes domé
 
 ---
 
-## Novedades de la versión 2.0
+## Características y Arquitectura Actual
 
 - **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8728` o `8729` TLS) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, address-lists y `/log/print`.
 - **Navegación unificada en 4 pestañas:** *Resumen & Radar*, *Equipos de la Red*, *Tráfico & Interfaces* y *Logs & Sistema*.
@@ -41,13 +41,13 @@ flowchart LR
 ## Manual de Uso: Las 4 Pestañas
 
 ### 1. Resumen & Radar
-![Radar GeoIP MikroVigia](docs/img/mikrovigia_radar.jpg)
+![Radar GeoIP MikroVigia](docs/img/mikrovigia_radar.svg)
 - **Salud del router vía API:** CPU, RAM, disco, uptime, sensores de temperatura/voltaje, IP WAN pública con historial de cambios, estado de **Netwatch**, túneles **WireGuard** y **address-lists**.
 - **Métricas clave:** Resumen instantáneo del estado de la red y eventos recientes.
 - **Mapa mundial GeoIP:** Visualización geográfica de intentos externos detectados en los logs y **Top IPs bloqueadas** filtrables por *Todas / Externas / Internas*.
 
 ### 2. Equipos de la Red
-![Equipos y Flujos MikroVigia](docs/img/mikrovigia_devices_flows.jpg)
+![Equipos y Flujos MikroVigia](docs/img/mikrovigia_devices_flows.svg)
 - **Inventario automático unificado:** Combina **DHCP Leases**, **tabla ARP**, **conexiones activas** y logs, enriquecido con detección de fabricante por MAC (OUI).
 - **Estado y consumo:** Indicador de estado online/offline, consumo de tráfico (24h), buscador rápido y ficha individual para asignar **alias** e **icono** personalizado a cada dispositivo.
 

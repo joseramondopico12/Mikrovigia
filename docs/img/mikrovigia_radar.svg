@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 560" width="1100" height="560">
+  <defs>
+    <linearGradient id="bgR" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070d19"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <radialGradient id="radarGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1100" height="560" rx="16" fill="url(#bgR)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Top App Bar -->
+  <rect x="0" y="0" width="1100" height="54" rx="16" fill="#0b1322"/>
+  <rect x="0" y="38" width="1100" height="16" fill="#0b1322"/>
+  <line x1="0" y1="54" x2="1100" y2="54" stroke="#1e293b" stroke-width="1"/>
+  <text x="28" y="34" font-family="Inter, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#f8fafc">Mikro<tspan fill="#06b6d4">Vigia</tspan></text>
+
+  <!-- 4 Tabs -->
+  <g transform="translate(180, 12)" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="146" height="30" rx="8" fill="#083344" stroke="#06b6d4" stroke-opacity="0.6"/>
+    <text x="73" y="20" text-anchor="middle" fill="#67e8f9">Resumen &amp; Radar</text>
+    <text x="220" y="20" text-anchor="middle" fill="#94a3b8">Equipos de la Red</text>
+    <text x="366" y="20" text-anchor="middle" fill="#94a3b8">Trafico &amp; Interfaces</text>
+    <text x="504" y="20" text-anchor="middle" fill="#94a3b8">Logs &amp; Sistema</text>
+  </g>
+
+  <!-- KPI Row -->
+  <g transform="translate(28, 76)" font-family="Inter, Segoe UI, sans-serif">
+    <rect x="0" y="0" width="246" height="82" rx="12" fill="#0b1322" stroke="#1e293b"/>
+    <text x="18" y="26" font-size="12" fill="#64748b">CPU &amp; RAM ROUTER</text>
+    <text x="18" y="58" font-size="24" font-weight="700" fill="#22d3ee">14% <tspan font-size="14" fill="#94a3b8">/ 38% RAM</tspan></text>
+
+    <rect x="266" y="0" width="246" height="82" rx="12" fill="#0b1322" stroke="#1e293b"/>
+    <text x="284" y="26" font-size="12" fill="#64748b">IP WAN PUBLICA</text>
+    <text x="284" y="58" font-size="22" font-weight="700" fill="#10b981">198.51.100.42</text>
+
+    <rect x="532" y="0" width="246" height="82" rx="12" fill="#0b1322" stroke="#1e293b"/>
+    <text x="550" y="26" font-size="12" fill="#64748b">NETWATCH &amp; WIREGUARD</text>
+    <text x="550" y="58" font-size="22" font-weight="700" fill="#f8fafc">4 UP <tspan font-size="14" fill="#10b981">/ 2 Peers</tspan></text>
+
+    <rect x="798" y="0" width="246" height="82" rx="12" fill="#0b1322" stroke="#1e293b"/>
+    <text x="816" y="26" font-size="12" fill="#64748b">INTENTOS BLOQUEADOS</text>
+    <text x="816" y="58" font-size="24" font-weight="700" fill="#f59e0b">1,284 <tspan font-size="13" fill="#94a3b8">24h</tspan></text>
+  </g>
+
+  <!-- World GeoIP Radar Map Panel -->
+  <g transform="translate(28, 180)">
+    <rect x="0" y="0" width="680" height="352" rx="14" fill="#0b1322" stroke="#1e293b"/>
+    <text x="22" y="30" font-family="Inter, Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#f8fafc">Radar Mundial GeoIP (Logs RouterOS API)</text>
+
+    <!-- Stylized Map Grid & Radar Rings -->
+    <g transform="translate(340, 192)">
+      <circle cx="0" cy="0" r="145" fill="url(#radarGlow)"/>
+      <circle cx="0" cy="0" r="135" fill="none" stroke="#1e293b" stroke-width="1.5"/>
+      <circle cx="0" cy="0" r="95" fill="none" stroke="#1e293b" stroke-width="1.2" stroke-dasharray="5 5"/>
+      <circle cx="0" cy="0" r="52" fill="none" stroke="#06b6d4" stroke-width="1" opacity="0.45"/>
+      <line x1="-155" y1="0" x2="155" y2="0" stroke="#1e293b" stroke-width="1"/>
+      <line x1="0" y1="-145" x2="0" y2="145" stroke="#1e293b" stroke-width="1"/>
+
+      <!-- Home Router Node -->
+      <circle cx="-12" cy="-16" r="7" fill="#10b981"/>
+      <circle cx="-12" cy="-16" r="14" fill="none" stroke="#10b981" stroke-width="1.5" opacity="0.6"/>
+
+      <!-- Attack Arcs -->
+      <path d="M-190 -42 Q -95 -120, -12 -16" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3"/>
+      <path d="M175 -56 Q 80 -115, -12 -16" fill="none" stroke="#ef4444" stroke-width="2"/>
+      <path d="M138 78 Q 65 20, -12 -16" fill="none" stroke="#06b6d4" stroke-width="2" stroke-dasharray="4 3"/>
+      <path d="-145 72 Q -70 15, -12 -16" fill="none" stroke="#ef4444" stroke-width="1.8"/>
+
+      <circle cx="-190" cy="-42" r="5" fill="#f59e0b"/>
+      <circle cx="175" cy="-56" r="6" fill="#ef4444"/>
+      <circle cx="138" cy="78" r="5" fill="#06b6d4"/>
+      <circle cx="-145" cy="72" r="5" fill="#ef4444"/>
+    </g>
+  </g>
+
+  <!-- Right Top Blocked IPs Panel -->
+  <g transform="translate(728, 180)" font-family="Inter, Segoe UI, sans-serif">
+    <rect x="0" y="0" width="344" height="352" rx="14" fill="#0b1322" stroke="#1e293b"/>
+    <text x="20" y="30" font-size="15" font-weight="700" fill="#f8fafc">Top IPs Bloqueadas</text>
+    <text x="20" y="52" font-size="12" fill="#64748b">Filtro: Todas / Externas / Internas</text>
+
+    <g transform="translate(20, 72)" font-family="monospace" font-size="12">
+      <rect x="0" y="0" width="304" height="44" rx="8" fill="#0f172a" stroke="#1e293b"/>
+      <text x="14" y="26" fill="#f8fafc">45.155.205.91</text>
+      <text x="290" y="26" text-anchor="end" fill="#ef4444">342 hits</text>
+
+      <rect x="0" y="56" width="304" height="44" rx="8" fill="#0f172a" stroke="#1e293b"/>
+      <text x="14" y="82" fill="#f8fafc">185.220.101.4</text>
+      <text x="290" y="82" text-anchor="end" fill="#f59e0b">219 hits</text>
+
+      <rect x="0" y="112" width="304" height="44" rx="8" fill="#0f172a" stroke="#1e293b"/>
+      <text x="14" y="138" fill="#f8fafc">103.82.14.120</text>
+      <text x="290" y="138" text-anchor="end" fill="#f59e0b">164 hits</text>
+
+      <rect x="0" y="168" width="304" height="44" rx="8" fill="#0f172a" stroke="#1e293b"/>
+      <text x="14" y="194" fill="#f8fafc">192.168.88.54</text>
+      <text x="290" y="194" text-anchor="end" fill="#22d3ee">48 hits</text>
+
+      <rect x="0" y="224" width="304" height="44" rx="8" fill="#0f172a" stroke="#1e293b"/>
+      <text x="14" y="250" fill="#f8fafc">91.240.118.17</text>
+      <text x="290" y="250" text-anchor="end" fill="#22d3ee">31 hits</text>
+    </g>
+  </g>
+</svg>
