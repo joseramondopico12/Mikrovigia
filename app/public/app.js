@@ -4,12 +4,31 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   let logsStore = [];
   const seenLogIds = new Set();
+
+  function isLogInActiveScope(log) {
+    if (!log) return false;
+    const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'all';
+    if (!rid || rid === 'all') return true;
+    if (log.sourceRouterId) return log.sourceRouterId === rid;
+    const routers = typeof window.__getRoutersList === 'function' ? window.__getRoutersList() : [];
+    const defId = routers.find((r) => r.enabled !== false)?.id || routers[0]?.id || 'default';
+    return rid === defId || rid === 'default';
+  }
+
+  function getScopedLogs() {
+    const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'all';
+    if (!rid || rid === 'all') return logsStore;
+    return logsStore.filter(isLogInActiveScope);
+  }
   let isStreamPaused = false;
   let activeTab = localStorage.getItem('mikrovigia_active_tab') || 'overview';
   let activeFilter = 'all';
   let activeTimeRange = 'all';
   let searchQuery = '';
   let deviceSearchQuery = '';
+  let deviceFilterChip = 'all';
+  let deviceSortBy = 'traffic';
+  let logsDisplayLimit = 400;
   let currentIpScope = 'all';
   let isAuthenticated = false;
   let ws = null;
@@ -213,6 +232,51 @@ document.addEventListener('DOMContentLoaded', () => {
     return [lat, lng];
   }
 
+  function resolveDeviceInfo(ip, macOverride) {
+    const cleanIp = String(ip || '').trim();
+    const snapDevices = Array.isArray(window.__mikrotikSnapshot?.devices) ? window.__mikrotikSnapshot.devices : [];
+    const apiDev = cleanIp ? snapDevices.find(d => d.ip === cleanIp) : null;
+    const mac = String(macOverride || apiDev?.mac || '').trim().toUpperCase() || null;
+    const aliasEntry = (mac && appSettings.deviceAliases?.[mac]) || (cleanIp && appSettings.deviceAliases?.[cleanIp]) || null;
+    const vendorInfo = typeof window.lookupMacVendor === 'function' ? window.lookupMacVendor(mac) : { vendor: null, suggestedIcon: null };
+    const iconKey = aliasEntry?.icon && DEVICE_ICONS[aliasEntry.icon]
+      ? aliasEntry.icon
+      : (cleanIp.endsWith('.1') ? 'router' : (vendorInfo.suggestedIcon && DEVICE_ICONS[vendorInfo.suggestedIcon] ? vendorInfo.suggestedIcon : 'generic'));
+    const displayName = aliasEntry?.name || apiDev?.hostname || cleanIp || mac || 'Desconocido';
+    return {
+      displayName,
+      iconKey,
+      iconEmoji: DEVICE_ICONS[iconKey]?.emoji || '🔌',
+      vendor: vendorInfo.vendor || null,
+      aliasKey: mac || cleanIp,
+      isAliased: Boolean(aliasEntry?.name),
+      isLocal: isPrivateIp(cleanIp),
+    };
+  }
+
+  window.__resolveDeviceInfo = resolveDeviceInfo;
+  window.__openSidePanelHtml = (title, html, onMount) => {
+    sidePanelTitle.textContent = title || 'Detalles';
+    sidePanelBody.innerHTML = html || '';
+    if (typeof onMount === 'function') onMount(sidePanelBody);
+    sidePanel.classList.add('active');
+    sidePanelOverlay.classList.add('active');
+  };
+  window.__openDeviceByIp = (ip) => {
+    const dev = buildDevicesInventory().find(d => d.ip === ip);
+    if (dev) openDeviceSidePanel(dev);
+  };
+  window.__filterLogsByText = (query) => {
+    if (searchInput) {
+      searchInput.value = String(query || '');
+      searchQuery = searchInput.value;
+      logsDisplayLimit = 400;
+      switchTab('logs');
+    }
+  };
+  window.__getGeoIpCached = (ip) => geoIpCache[ip] || null;
+  window.__resolveGeoIp = (ip) => resolveGeoIP(ip);
+
   // =========================================================================
   // LOGIN / LOGOUT
   // =========================================================================
@@ -278,33 +342,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnLogout) btnLogout.addEventListener('click', doLogout);
 
-  async function fetchTelemetry() {
-    try {
-      const res = await apiFetch('/api/telemetry');
-      const data = await res.json();
-      if (data.success && Array.isArray(data.routers)) {
-        let updated = false;
-        for (const r of data.routers) {
-          if (!r || !r.telemetry) continue;
-          const ts = r.updatedAt || new Date().toISOString();
-          const id = `tel-${r.host || 'router'}-${r.telemetry.type || 'unknown'}-${new Date(ts).getTime()}`;
-          if (!seenLogIds.has(id)) {
-            seenLogIds.add(id);
-            logsStore.push({
-              id,
-              host: r.host || 'MikroTik',
-              timestamp: ts,
-              timeMs: new Date(ts).getTime() || Date.now(),
-              telemetry: r.telemetry
-            });
-            updated = true;
-          }
-        }
-        if (updated) updateOptionalTelemetry();
-      }
-    } catch (e) {}
-  }
-
   async function unlockApp() {
     loginModal.classList.remove('active');
     mainApp.style.display = 'flex';
@@ -312,18 +349,19 @@ document.addEventListener('DOMContentLoaded', () => {
     initWorldMap();
     switchTab(activeTab);
     await fetchInitialLogs();
-    await fetchTelemetry();
+    if (window.__refreshApiSnapshot) window.__refreshApiSnapshot();
     connectWebSocket();
   }
 
   verifyStoredSession();
 
   // =========================================================================
-  // NAVEGACION POR 4 PESTANAS
+  // NAVEGACION POR 4 PESTANAS UNIFICADAS
   // =========================================================================
   function switchTab(tabName) {
-    const valid = ['overview', 'devices', 'flows', 'logs'];
-    activeTab = valid.includes(tabName) ? tabName : 'overview';
+    const mapped = (tabName === 'flows' || tabName === 'api-traffic') ? 'traffic' : tabName;
+    const valid = ['overview', 'devices', 'traffic', 'logs'];
+    activeTab = valid.includes(mapped) ? mapped : 'overview';
     localStorage.setItem('mikrovigia_active_tab', activeTab);
 
     mainTabsBar.querySelectorAll('.main-tab').forEach(btn => {
@@ -340,7 +378,7 @@ document.addEventListener('DOMContentLoaded', () => {
       setTimeout(() => worldMap.invalidateSize(), 120);
     } else if (activeTab === 'devices') {
       renderDevicesTab();
-    } else if (activeTab === 'flows') {
+    } else if (activeTab === 'traffic') {
       renderFlowsTab();
     } else if (activeTab === 'logs') {
       updateLogsCharts();
@@ -384,7 +422,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await apiFetch('/api/logs?limit=10000');
       const data = await res.json();
       if (data.success && Array.isArray(data.logs)) {
-        logsStore = data.logs.map(normalizeLog).filter(Boolean).reverse();
+        logsStore = data.logs.map(normalizeLog).filter(Boolean)
+          .sort((a, b) => (b.timeMs || 0) - (a.timeMs || 0));
+        seenLogIds.clear();
+        for (const l of getScopedLogs()) {
+          if (l.id) seenLogIds.add(l.id);
+        }
         refreshAllViews(false);
       }
     } catch (e) {
@@ -398,12 +441,20 @@ document.addEventListener('DOMContentLoaded', () => {
     ws = new WebSocket(`${proto}//${window.location.host}/ws/logs`);
 
     ws.onopen = () => {
-      updateConnectionBadge(true, 'Syslog 514 Activo');
+      updateConnectionBadge(true, 'En Vivo (WS)');
     };
 
     ws.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data);
+        if (msg.type === 'mikrotik_fleet') {
+          if (window.__onMikroTikFleet) window.__onMikroTikFleet(msg.routers, msg.defaultRouterId);
+          return;
+        }
+        if (msg.type === 'mikrotik_update') {
+          if (window.__onMikroTikUpdate) window.__onMikroTikUpdate(msg.data);
+          return;
+        }
         if (msg.type === 'sys_clear_panel') {
           logsStore = [];
           seenLogIds.clear();
@@ -426,6 +477,8 @@ document.addEventListener('DOMContentLoaded', () => {
           const removed = logsStore.pop();
           if (removed) seenLogIds.delete(removed.id);
         }
+
+        if (!isLogInActiveScope(log)) return;
 
         if (log.severity === 'critical') {
           if (alertsEnabled) playAlertBeep();
@@ -570,7 +623,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const ttlMs = radarArcTtlMinutes * 60 * 1000;
     const now = Date.now();
     const seen = new Set();
-    for (const logObj of logsStore) {
+    for (const logObj of getScopedLogs()) {
       if (!logObj.atkSrcIp || !logObj.atkIsExternal) continue;
       if (seen.has(logObj.atkSrcIp)) continue;
       const age = now - (logObj.timeMs || 0);
@@ -697,8 +750,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // =========================================================================
-  // INVENTARIO DE EQUIPOS (OPCION 2.A)
+  // INVENTARIO DE EQUIPOS UNIFICADO (API DHCP/ARP/CONEXIONES + LOGS)
   // =========================================================================
+  function formatBytesShort(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
+    return `${(n / 1073741824).toFixed(2)} GB`;
+  }
+
   function buildDevicesInventory() {
     const map = new Map(); // key: IP -> device object
     const now = Date.now();
@@ -712,6 +773,16 @@ document.addEventListener('DOMContentLoaded', () => {
           mac: null,
           hostname: null,
           dhcpServer: null,
+          dhcpDynamic: null,
+          dhcpExpiresAfter: '',
+          interface: null,
+          source: 'log',
+          active: false,
+          wifi: null,
+          bytes24h: 0,
+          bytesTotal: 0,
+          wanBytes24h: 0,
+          lanBytes24h: 0,
           firstSeen: now,
           lastSeen: 0,
           events: 0,
@@ -724,15 +795,70 @@ document.addEventListener('DOMContentLoaded', () => {
       return map.get(ip);
     }
 
-    for (const log of logsStore) {
+    // 1. Equipos descubiertos por la API de MikroTik (DHCP + ARP + Conexiones)
+    const snap = window.__mikrotikSnapshot;
+    if (snap && Array.isArray(snap.devices)) {
+      for (const apiDev of snap.devices) {
+        const dev = ensureDevice(apiDev.ip);
+        if (!dev) continue;
+        if (apiDev.mac) dev.mac = apiDev.mac;
+        if (apiDev.hostname) dev.hostname = apiDev.hostname;
+        if (apiDev.dhcpServer) dev.dhcpServer = apiDev.dhcpServer;
+        if (apiDev.dhcpDynamic !== undefined && apiDev.dhcpDynamic !== null) dev.dhcpDynamic = apiDev.dhcpDynamic;
+        if (apiDev.dhcpExpiresAfter) dev.dhcpExpiresAfter = apiDev.dhcpExpiresAfter;
+        if (apiDev.interface) dev.interface = apiDev.interface;
+        if (apiDev.source) dev.source = apiDev.source;
+        if (apiDev.sourceRouterName) dev.sourceRouterName = apiDev.sourceRouterName;
+        if (apiDev.wifi) dev.wifi = apiDev.wifi;
+        if (apiDev.active) {
+          dev.active = true;
+          dev.lastSeen = Math.max(dev.lastSeen, now);
+        }
+      }
+    }
+
+    // 2. Conexiones activas de la API (destinos y servicios por equipo)
+    if (snap && Array.isArray(snap.connections)) {
+      for (const c of snap.connections) {
+        if (c.srcIp && isPrivateIp(c.srcIp)) {
+          const dev = ensureDevice(c.srcIp);
+          if (dev) {
+            dev.active = true;
+            dev.lastSeen = Math.max(dev.lastSeen, now);
+            if (c.dstPort) dev.services[String(c.dstPort)] = (dev.services[String(c.dstPort)] || 0) + 1;
+            if (c.dstIp) dev.destinations.add(c.dstIp);
+          }
+        }
+      }
+    }
+
+    // 3. Consumo acumulado por IP desde MongoDB
+    const trafficMap = window.__deviceTrafficMap;
+    if (trafficMap instanceof Map) {
+      for (const [ip, t] of trafficMap.entries()) {
+        const dev = ensureDevice(ip);
+        if (!dev) continue;
+        dev.bytes24h = t.bytes24h ?? t.bytes ?? 0;
+        dev.bytesTotal = t.bytesTotal ?? t.bytes ?? 0;
+        dev.wanBytes24h = t.wanBytes || 0;
+        dev.lanBytes24h = t.lanBytes || 0;
+        if (t.lastSeen) {
+          const ts = new Date(t.lastSeen).getTime();
+          if (Number.isFinite(ts)) dev.lastSeen = Math.max(dev.lastSeen, ts);
+        }
+      }
+    }
+
+    // 4. Enriquecer con eventos de /log/print (bloqueos firewall, DHCP, etc.)
+    for (const log of getScopedLogs()) {
       const t = log.timeMs || now;
 
       if (log.dhcp && log.dhcp.ip) {
         const dev = ensureDevice(log.dhcp.ip);
         if (dev) {
-          if (log.dhcp.mac) dev.mac = log.dhcp.mac;
+          if (log.dhcp.mac && !dev.mac) dev.mac = log.dhcp.mac;
           if (log.dhcp.hostname && !dev.hostname) dev.hostname = log.dhcp.hostname;
-          if (log.dhcp.server) dev.dhcpServer = log.dhcp.server;
+          if (log.dhcp.server && !dev.dhcpServer) dev.dhcpServer = log.dhcp.server;
           dev.firstSeen = Math.min(dev.firstSeen, t);
           dev.lastSeen = Math.max(dev.lastSeen, t);
           dev.events++;
@@ -770,10 +896,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const devices = Array.from(map.values()).map(dev => {
       const aliasEntry = (dev.mac && appSettings.deviceAliases?.[dev.mac]) || appSettings.deviceAliases?.[dev.ip] || null;
-      const iconKey = aliasEntry?.icon && DEVICE_ICONS[aliasEntry.icon] ? aliasEntry.icon : (dev.ip.endsWith('.1') ? 'router' : 'generic');
+      const vendorInfo = typeof window.lookupMacVendor === 'function' ? window.lookupMacVendor(dev.mac) : { vendor: null, suggestedIcon: null };
+      const iconKey = aliasEntry?.icon && DEVICE_ICONS[aliasEntry.icon]
+        ? aliasEntry.icon
+        : (dev.ip.endsWith('.1') ? 'router' : (vendorInfo.suggestedIcon && DEVICE_ICONS[vendorInfo.suggestedIcon] ? vendorInfo.suggestedIcon : 'generic'));
       const displayName = aliasEntry?.name || dev.hostname || dev.ip;
       return {
         ...dev,
+        vendor: vendorInfo.vendor || null,
         aliasKey: dev.mac || dev.ip,
         displayName,
         iconKey,
@@ -782,18 +912,38 @@ document.addEventListener('DOMContentLoaded', () => {
       };
     });
 
-    return devices.sort((a, b) => b.lastSeen - a.lastSeen);
+    return devices.sort((a, b) => (b.active - a.active) || (b.bytes24h - a.bytes24h) || (b.lastSeen - a.lastSeen));
+  }
+
+  function ipToComparable(ip) {
+    return String(ip || '').split('.').reduce((acc, part) => (acc * 256) + (parseInt(part, 10) || 0), 0);
   }
 
   function renderDevicesTab() {
     const devices = buildDevicesInventory();
     const q = deviceSearchQuery.trim().toLowerCase();
-    const filtered = q
-      ? devices.filter(d => `${d.displayName} ${d.ip} ${d.mac || ''} ${d.hostname || ''}`.toLowerCase().includes(q))
-      : devices;
+    let filtered = q
+      ? devices.filter(d => `${d.displayName} ${d.ip} ${d.mac || ''} ${d.hostname || ''} ${d.vendor || ''}`.toLowerCase().includes(q))
+      : [...devices];
+
+    if (deviceFilterChip === 'online') filtered = filtered.filter(d => d.active);
+    else if (deviceFilterChip === 'blocked') filtered = filtered.filter(d => d.blocks > 0);
+    else if (deviceFilterChip === 'dhcp') filtered = filtered.filter(d => d.source === 'dhcp' || Boolean(d.dhcpServer));
+    else if (deviceFilterChip === 'arp') filtered = filtered.filter(d => d.source === 'arp');
+    else if (deviceFilterChip === 'wifi') filtered = filtered.filter(d => Boolean(d.wifi));
+
+    if (deviceSortBy === 'recent') {
+      filtered.sort((a, b) => (b.lastSeen - a.lastSeen) || (b.active - a.active));
+    } else if (deviceSortBy === 'ip') {
+      filtered.sort((a, b) => ipToComparable(a.ip) - ipToComparable(b.ip));
+    } else if (deviceSortBy === 'name') {
+      filtered.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    } else {
+      filtered.sort((a, b) => (b.active - a.active) || (b.bytes24h - a.bytes24h) || (b.lastSeen - a.lastSeen));
+    }
 
     document.getElementById('devStatTotal').textContent = devices.length;
-    document.getElementById('devStatNew').textContent = devices.filter(d => d.isNew).length;
+    document.getElementById('devStatNew').textContent = devices.filter(d => d.active).length;
     document.getElementById('devStatBlocked').textContent = devices.filter(d => d.blocks > 0).length;
     document.getElementById('devStatDhcp').textContent = devices.filter(d => Boolean(d.mac)).length;
 
@@ -802,30 +952,48 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="empty-card">
           <h4>No hay equipos que mostrar</h4>
           <p>${devices.length === 0
-            ? 'Envia logs DHCP o de firewall desde tu MikroTik (o carga los datos de ejemplo desde Resumen).'
-            : 'Ningun equipo coincide con tu busqueda.'}</p>
+            ? 'Conecta la API de tu MikroTik (o carga los datos de ejemplo desde Resumen) para detectar equipos.'
+            : 'Ningún equipo coincide con tu búsqueda o filtro actual.'}</p>
         </div>
       `;
       return;
     }
 
-    devicesGrid.innerHTML = filtered.map(dev => `
+    const isFleetView = (typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : '') === 'all';
+    devicesGrid.innerHTML = filtered.map(dev => {
+      const sourceLabel = dev.dhcpServer
+        ? `DHCP: ${escapeHtmlSafe(dev.dhcpServer)}`
+        : dev.source === 'arp'
+          ? `ARP${dev.interface ? ' (' + escapeHtmlSafe(dev.interface) + ')' : ''}`
+          : dev.active ? 'Conexión API' : 'Detectado en Logs';
+      const totalTraffic = (dev.wanBytes24h || 0) + (dev.lanBytes24h || 0);
+      const wanPct = totalTraffic > 0 ? Math.round(((dev.wanBytes24h || 0) / totalTraffic) * 100) : 0;
+      const lanPct = totalTraffic > 0 ? 100 - wanPct : 0;
+      const wifiPill = dev.wifi && dev.wifi.signal !== null
+        ? `<span class="wifi-rssi-pill ${dev.wifi.signal >= -65 ? 'good' : dev.wifi.signal >= -78 ? 'mid' : 'weak'}">📶 ${dev.wifi.signal} dBm</span>`
+        : '';
+      const routerBadge = isFleetView && dev.sourceRouterName ? `<span class="router-chip">${escapeHtmlSafe(dev.sourceRouterName)}</span>` : '';
+      return `
       <article class="device-card" data-device-ip="${escapeHtmlSafe(dev.ip)}">
         <div class="device-card-top">
           <div class="device-identity">
             <div class="device-avatar">${dev.iconEmoji}</div>
             <div>
-              <div class="device-name">${escapeHtmlSafe(dev.displayName)}</div>
+              <div class="device-name">${escapeHtmlSafe(dev.displayName)}${routerBadge}</div>
               <div class="device-ip">${escapeHtmlSafe(dev.ip)}</div>
               ${dev.mac ? `<div class="device-mac">${escapeHtmlSafe(dev.mac)}</div>` : ''}
+              <div class="device-pills-row">
+                ${dev.vendor ? `<span class="vendor-pill">${escapeHtmlSafe(dev.vendor)}</span>` : ''}
+                ${wifiPill}
+              </div>
             </div>
           </div>
-          ${dev.isNew ? '<span class="badge-new-device">🆕 Nuevo</span>' : ''}
+          ${dev.active ? '<span class="badge-new-device" style="background:rgba(16,185,129,0.18);color:#34d399;border-color:rgba(16,185,129,0.35);">🟢 Online</span>' : (dev.isNew ? '<span class="badge-new-device">🆕 Nuevo</span>' : '')}
         </div>
         <div class="device-metrics-row">
           <div class="device-stat-box">
-            <span>Eventos</span>
-            <strong>${dev.events}</strong>
+            <span>Tráfico 24h</span>
+            <strong>${formatBytesShort(dev.bytes24h)}</strong>
           </div>
           <div class="device-stat-box ${dev.blocks > 0 ? 'danger' : ''}">
             <span>Bloqueos</span>
@@ -836,12 +1004,21 @@ document.addEventListener('DOMContentLoaded', () => {
             <strong>${Object.keys(dev.services).length}</strong>
           </div>
         </div>
+        ${totalTraffic > 0 ? `
+          <div class="wan-lan-bar-wrap" title="WAN: ${formatBytesShort(dev.wanBytes24h)} (${wanPct}%) · LAN: ${formatBytesShort(dev.lanBytes24h)} (${lanPct}%)">
+            <div class="wan-lan-bar">
+              <div class="wan-seg" style="width:${wanPct}%"></div>
+              <div class="lan-seg" style="width:${lanPct}%"></div>
+            </div>
+          </div>
+        ` : ''}
         <div class="device-card-footer">
-          <span>${dev.dhcpServer ? 'DHCP: ' + escapeHtmlSafe(dev.dhcpServer) : 'Detectado en Firewall'}</span>
+          <span>${sourceLabel}</span>
           <span>Visto ${formatRelativeTime(dev.lastSeen)}</span>
         </div>
       </article>
-    `).join('');
+    `;
+    }).join('');
   }
 
   devicesGrid.addEventListener('click', (e) => {
@@ -855,6 +1032,26 @@ document.addEventListener('DOMContentLoaded', () => {
   if (deviceSearchInput) {
     deviceSearchInput.addEventListener('input', (e) => {
       deviceSearchQuery = e.target.value;
+      renderDevicesTab();
+    });
+  }
+
+  const deviceFilterChipsEl = document.getElementById('deviceFilterChips');
+  if (deviceFilterChipsEl) {
+    deviceFilterChipsEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('.chip[data-dev-filter]');
+      if (!btn) return;
+      deviceFilterChipsEl.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      deviceFilterChip = btn.getAttribute('data-dev-filter') || 'all';
+      renderDevicesTab();
+    });
+  }
+
+  const deviceSortSelectEl = document.getElementById('deviceSortSelect');
+  if (deviceSortSelectEl) {
+    deviceSortSelectEl.addEventListener('change', (e) => {
+      deviceSortBy = e.target.value || 'traffic';
       renderDevicesTab();
     });
   }
@@ -875,6 +1072,35 @@ document.addEventListener('DOMContentLoaded', () => {
       .map(ip => `<span class="mono" style="font-size:0.75rem; background:rgba(255,255,255,0.06); padding:2px 7px; border-radius:6px;">${escapeHtmlSafe(ip)}</span>`)
       .join(' ') || '<span style="color:var(--text-muted)">Sin destinos salientes registrados</span>';
 
+    const totalTraffic = (dev.wanBytes24h || 0) + (dev.lanBytes24h || 0);
+    const wanPct = totalTraffic > 0 ? Math.round(((dev.wanBytes24h || 0) / totalTraffic) * 100) : 0;
+    const lanPct = totalTraffic > 0 ? 100 - wanPct : 0;
+
+    const liveConns = (window.__mikrotikSnapshot?.connections || [])
+      .filter(c => c.srcIp === dev.ip || c.dstIp === dev.ip)
+      .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0))
+      .slice(0, 15);
+
+    const liveConnsHtml = liveConns.length
+      ? `<div class="table-responsive" style="max-height:190px;overflow-y:auto;">
+          <table class="data-table" style="font-size:0.75rem;">
+            <thead><tr><th>Proto</th><th>Destino / Remoto</th><th>Volumen</th><th>Estado</th></tr></thead>
+            <tbody>
+              ${liveConns.map(c => {
+                const isOut = c.srcIp === dev.ip;
+                const peer = isOut ? `${c.dstIp}${c.dstPort ? ':' + c.dstPort : ''}` : `${c.srcIp}${c.srcPort ? ':' + c.srcPort : ''}`;
+                return `<tr>
+                  <td>${escapeHtmlSafe((c.protocol || '').toUpperCase())}</td>
+                  <td class="mono">${isOut ? '→' : '←'} ${escapeHtmlSafe(peer)}</td>
+                  <td>${formatBytesShort(c.totalBytes)}</td>
+                  <td>${escapeHtmlSafe(c.tcpState || '-')}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>`
+      : '<div class="muted" style="font-size:0.8rem;">Sin conexiones activas en este instante</div>';
+
     const recentLogsHtml = dev.logs.slice(0, 15).map(l => `
       <div class="device-mini-log">
         <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
@@ -885,21 +1111,55 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
     `).join('');
 
+    const dhcpInfoStr = dev.dhcpServer
+      ? `${dev.dhcpServer} (${dev.dhcpDynamic === false ? 'Estático' : 'Dinámico'}${dev.dhcpExpiresAfter ? ' · expira ' + dev.dhcpExpiresAfter : ''})`
+      : '--';
+
     sidePanelBody.innerHTML = `
       <div class="device-edit-form">
         <div class="sp-label">Personalizar Nombre e Icono</div>
         <input type="text" id="devEditName" class="form-input" maxlength="40" placeholder="Ej: Camara Salon" value="${escapeHtmlSafe(dev.displayName === dev.ip ? '' : dev.displayName)}">
         <select id="devEditIcon" class="form-input">${iconOptions}</select>
-        <button type="button" class="btn btn-primary" id="btnSaveDeviceAlias" data-key="${escapeHtmlSafe(dev.aliasKey)}">Guardar Alias del Equipo</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" id="btnSaveDeviceAlias" data-key="${escapeHtmlSafe(dev.aliasKey)}" style="flex:1;">Guardar Alias del Equipo</button>
+          <button type="button" class="btn btn-secondary" id="btnViewDeviceLogs">📜 Ver logs</button>
+        </div>
       </div>
 
       <div class="sp-field">
-        <span class="sp-label">Identificacion</span>
+        <span class="sp-label">Identificación y Consumo</span>
         <div class="sp-value mono">
           IP: ${escapeHtmlSafe(dev.ip)}<br/>
-          MAC: ${escapeHtmlSafe(dev.mac || 'No disponible (sin evento DHCP)')}<br/>
-          Hostname DHCP: ${escapeHtmlSafe(dev.hostname || '--')}
+          MAC: ${escapeHtmlSafe(dev.mac || 'No disponible')}${dev.vendor ? ' (' + escapeHtmlSafe(dev.vendor) + ')' : ''}<br/>
+          Hostname: ${escapeHtmlSafe(dev.hostname || '--')}<br/>
+          DHCP: ${escapeHtmlSafe(dhcpInfoStr)}<br/>
+          Tráfico 24h: ${formatBytesShort(dev.bytes24h)} (WAN: ${formatBytesShort(dev.wanBytes24h)} · LAN: ${formatBytesShort(dev.lanBytes24h)})
         </div>
+        ${totalTraffic > 0 ? `
+          <div class="wan-lan-bar-wrap" style="margin-top:6px;">
+            <div class="wan-lan-bar">
+              <div class="wan-seg" style="width:${wanPct}%"></div>
+              <div class="lan-seg" style="width:${lanPct}%"></div>
+            </div>
+            <div class="wan-lan-legend"><span>🌐 WAN ${wanPct}%</span><span>🏠 LAN ${lanPct}%</span></div>
+          </div>
+        ` : ''}
+      </div>
+
+      ${dev.wifi ? `
+        <div class="sp-field">
+          <span class="sp-label">Enlace Wi-Fi / Radio</span>
+          <div class="sp-value mono">
+            SSID: ${escapeHtmlSafe(dev.wifi.ssid || '--')} · Interfaz: ${escapeHtmlSafe(dev.wifi.interface || '--')}<br/>
+            Señal RSSI: ${dev.wifi.signal !== null ? dev.wifi.signal + ' dBm' : '--'} ${dev.wifi.band ? '· ' + escapeHtmlSafe(dev.wifi.band) : ''}<br/>
+            Velocidad: Tx ${escapeHtmlSafe(dev.wifi.txRate || '--')} / Rx ${escapeHtmlSafe(dev.wifi.rxRate || '--')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="sp-field">
+        <span class="sp-label">Conexiones Activas en Vivo (${liveConns.length})</span>
+        ${liveConnsHtml}
       </div>
 
       <div class="sp-field">
@@ -917,6 +1177,14 @@ document.addEventListener('DOMContentLoaded', () => {
         <div style="display:flex; flex-direction:column; gap:6px;">${recentLogsHtml}</div>
       </div>
     `;
+
+    const viewLogsBtn = document.getElementById('btnViewDeviceLogs');
+    if (viewLogsBtn) {
+      viewLogsBtn.addEventListener('click', () => {
+        closeSidePanel();
+        window.__filterLogsByText(dev.ip);
+      });
+    }
 
     const saveBtn = document.getElementById('btnSaveDeviceAlias');
     if (saveBtn) {
@@ -951,33 +1219,52 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // =========================================================================
-  // CONEXIONES & FLUJOS (OPCION 2.B)
+  // TRAFICO, DIRECCION DEL TRAFICO Y PATRONES (API + LOGS)
   // =========================================================================
   function renderFlowsTab() {
-    const flowLogs = logsStore.filter(l => Boolean(l.flow));
-    const total = flowLogs.length;
+    const snap = window.__mikrotikSnapshot;
+    const apiConns = Array.isArray(snap?.connections) ? snap.connections : [];
+    const flowLogs = getScopedLogs().filter(l => Boolean(l.flow));
 
     let inbound = 0, outbound = 0, lateral = 0;
-    const ifaces = {};
-    const actions = { drop: 0, accept: 0, alert: 0 };
     const services = {};
     const protos = { TCP: 0, UDP: 0, ICMP: 0, Otros: 0 };
 
+    if (apiConns.length > 0) {
+      inbound = snap.summary?.inboundCount || 0;
+      outbound = snap.summary?.outboundCount || 0;
+      lateral = snap.summary?.lateralCount || 0;
+      for (const c of apiConns) {
+        if (!snap.summary?.inboundCount && !snap.summary?.outboundCount && !snap.summary?.lateralCount) {
+          if (c.flowDirection === 'inbound') inbound++;
+          else if (c.flowDirection === 'outbound') outbound++;
+          else lateral++;
+        }
+        const proto = String(c.protocol || '').toUpperCase();
+        if (proto === 'TCP' || proto === 'UDP' || proto === 'ICMP') protos[proto]++;
+        else protos.Otros++;
+
+        const svc = c.dstPort ? getServiceName(c.dstPort) : (proto || 'Otro');
+        services[svc] = (services[svc] || 0) + 1;
+      }
+    }
+
     for (const l of flowLogs) {
       const f = l.flow;
-      if (f.direction === 'inbound') inbound++;
-      else if (f.direction === 'outbound') outbound++;
-      else lateral++;
+      if (apiConns.length === 0) {
+        if (f.direction === 'inbound') inbound++;
+        else if (f.direction === 'outbound') outbound++;
+        else lateral++;
 
-      ifaces[f.inIface] = (ifaces[f.inIface] || 0) + 1;
-      if (actions[f.action] !== undefined) actions[f.action]++;
+        if (f.proto === 'TCP' || f.proto === 'UDP' || f.proto === 'ICMP') protos[f.proto]++;
+        else protos.Otros++;
 
-      const svc = f.dstPort ? getServiceName(f.dstPort) : (f.proto || 'Otro');
-      services[svc] = (services[svc] || 0) + 1;
-
-      if (f.proto === 'TCP' || f.proto === 'UDP' || f.proto === 'ICMP') protos[f.proto]++;
-      else protos.Otros++;
+        const svc = f.dstPort ? getServiceName(f.dstPort) : (f.proto || 'Otro');
+        services[svc] = (services[svc] || 0) + 1;
+      }
     }
+
+    const total = inbound + outbound + lateral;
 
     // 1. Direccion del trafico
     const pct = (n) => total > 0 ? Math.round((n / total) * 100) : 0;
@@ -993,94 +1280,61 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('dirLateralPct').textContent = `${pct(lateral)}%`;
     document.getElementById('dirLateralBar').style.width = `${pct(lateral)}%`;
 
-    document.getElementById('flowTotalLabel').textContent = `${total} flujos analizados`;
-
-    // 2. Diagrama Visual de Flujos (3 columnas)
-    const flowBody = document.getElementById('flowDiagramBody');
-    if (total === 0) {
-      flowBody.innerHTML = '<div class="empty-placeholder" style="grid-column:1/-1;">Esperando logs con conexiones (IP origen &rarr; destino)...</div>';
-    } else {
-      const renderCol = (title, items, clsFn) => `
-        <div class="flow-col">
-          <div class="flow-col-title">${title}</div>
-          ${items.map(([label, count]) => {
-            const w = Math.max(6, Math.round((count / total) * 100));
-            return `
-              <div class="flow-item">
-                <div class="flow-item-top">
-                  <span>${escapeHtmlSafe(label)}</span>
-                  <strong class="mono">${count} (${pct(count)}%)</strong>
-                </div>
-                <div class="flow-item-bar"><div class="flow-item-fill ${clsFn ? clsFn(label) : ''}" style="width:${w}%"></div></div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      `;
-
-      const topIfaces = Object.entries(ifaces).sort((a, b) => b[1] - a[1]).slice(0, 6);
-      const actionItems = [
-        ['🛡️ Bloqueado (Drop)', actions.drop],
-        ['✅ Permitido (Accept)', actions.accept]
-      ].filter(x => x[1] > 0);
-      const topSvcs = Object.entries(services).sort((a, b) => b[1] - a[1]).slice(0, 6);
-
-      flowBody.innerHTML =
-        renderCol('1. Interfaz Origen', topIfaces) +
-        renderCol('2. Resultado', actionItems, (lbl) => lbl.includes('Bloqueado') ? 'drop' : lbl.includes('Alerta') ? 'alert' : 'accept') +
-        renderCol('3. Servicio / Puerto', topSvcs);
-    }
-
-    // 3. Grafica de Protocolos (Chart.js)
+    // 2. Grafica de Protocolos (Chart.js)
     const protoLabels = Object.keys(protos);
     const protoValues = Object.values(protos);
     const hasProto = protoValues.some(v => v > 0);
-    if (!protocolsChartInstance) {
-      const ctx = document.getElementById('protocolsChart').getContext('2d');
-      protocolsChartInstance = new Chart(ctx, {
-        type: 'doughnut',
-        data: {
-          labels: hasProto ? protoLabels : ['Sin datos'],
-          datasets: [{
-            data: hasProto ? protoValues : [1],
-            backgroundColor: ['#38bdf8', '#10b981', '#f59e0b', '#8b5cf6'],
-            borderColor: '#11192b',
-            borderWidth: 2
-          }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { position: 'right', labels: { color: '#cbd5e1', boxWidth: 12 } } }
-        }
-      });
-    } else {
-      protocolsChartInstance.data.labels = hasProto ? protoLabels : ['Sin datos'];
-      protocolsChartInstance.data.datasets[0].data = hasProto ? protoValues : [1];
-      protocolsChartInstance.update();
+    const protoCanvas = document.getElementById('protocolsChart');
+    if (protoCanvas) {
+      if (!protocolsChartInstance) {
+        const ctx = protoCanvas.getContext('2d');
+        protocolsChartInstance = new Chart(ctx, {
+          type: 'doughnut',
+          data: {
+            labels: hasProto ? protoLabels : ['Sin datos'],
+            datasets: [{
+              data: hasProto ? protoValues : [1],
+              backgroundColor: ['#38bdf8', '#10b981', '#f59e0b', '#8b5cf6'],
+              borderColor: '#11192b',
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'right', labels: { color: '#cbd5e1', boxWidth: 12 } } }
+          }
+        });
+      } else {
+        protocolsChartInstance.data.labels = hasProto ? protoLabels : ['Sin datos'];
+        protocolsChartInstance.data.datasets[0].data = hasProto ? protoValues : [1];
+        protocolsChartInstance.update();
+      }
     }
 
-    // 4. Lista de Top Servicios en Lenguaje Humano
+    // 3. Lista de Top Servicios en Lenguaje Humano
     const svcListEl = document.getElementById('topServicesList');
-    const topSvcEntries = Object.entries(services).sort((a, b) => b[1] - a[1]).slice(0, 8);
-    if (!topSvcEntries.length) {
-      svcListEl.innerHTML = '<div class="empty-placeholder">Sin datos de servicios todavia.</div>';
-    } else {
-      const maxVal = topSvcEntries[0][1] || 1;
-      svcListEl.innerHTML = topSvcEntries.map(([name, count]) => `
-        <div class="service-bar-row">
-          <div class="service-bar-top">
-            <span>${escapeHtmlSafe(name)}</span>
-            <strong class="mono">${count}</strong>
+    if (svcListEl) {
+      const topSvcEntries = Object.entries(services).sort((a, b) => b[1] - a[1]).slice(0, 8);
+      if (!topSvcEntries.length) {
+        svcListEl.innerHTML = '<div class="empty-placeholder">Sin datos de servicios todavía.</div>';
+      } else {
+        const maxVal = topSvcEntries[0][1] || 1;
+        svcListEl.innerHTML = topSvcEntries.map(([name, count]) => `
+          <div class="service-bar-row">
+            <div class="service-bar-top">
+              <span>${escapeHtmlSafe(name)}</span>
+              <strong class="mono">${count}</strong>
+            </div>
+            <div class="service-bar-track">
+              <div class="service-bar-fill" style="width:${Math.max(8, Math.round((count / maxVal) * 100))}%"></div>
+            </div>
           </div>
-          <div class="service-bar-track">
-            <div class="service-bar-fill" style="width:${Math.max(8, Math.round((count / maxVal) * 100))}%"></div>
-          </div>
-        </div>
-      `).join('');
+        `).join('');
+      }
     }
 
-    // 5. Mapa de Calor Horario (24h x 4 categorias)
+    // 4. Mapa de Calor Horario (24h x 4 categorias)
     renderHeatmap24h();
   }
 
@@ -1101,7 +1355,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ];
 
     let maxCell = 1;
-    for (const log of logsStore) {
+    for (const log of getScopedLogs()) {
       const diffHours = Math.floor((now - (log.timeMs || now)) / 3600000);
       if (diffHours < 0 || diffHours >= 24) continue;
       const idx = 23 - diffHours;
@@ -1144,42 +1398,47 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // =========================================================================
-  // RESUMEN, TOP IPS Y TELEMETRIA OPCIONAL
+  // RESUMEN, TOP IPS Y RADAR
   // =========================================================================
   function updateOverviewAndBadges() {
+    const snap = window.__mikrotikSnapshot;
+    const scopedLogs = getScopedLogs();
     const devicesCount = buildDevicesInventory().length;
     let flowsCount = 0;
     let firewallCount = 0;
     let warningsCount = 0;
-    for (const l of logsStore) {
+    for (const l of scopedLogs) {
       if (l.flow) flowsCount++;
       if (l.severity === 'firewall' || l.flow?.action === 'drop') firewallCount++;
       if (l.severity === 'warning' || l.severity === 'error' || l.severity === 'critical') warningsCount++;
     }
+    const blTotal = snap?.blacklist?.total || 0;
 
-    document.getElementById('statTotal').textContent = logsStore.length;
-    document.getElementById('statFirewall').textContent = firewallCount;
+    document.getElementById('statTotal').textContent = scopedLogs.length;
+    document.getElementById('statFirewall').textContent = firewallCount + blTotal;
     document.getElementById('statDevices').textContent = devicesCount;
     document.getElementById('statWarnings').textContent = warningsCount;
 
     document.getElementById('tabBadgeDevices').textContent = devicesCount;
-    document.getElementById('tabBadgeFlows').textContent = flowsCount;
-    document.getElementById('tabBadgeLogs').textContent = logsStore.length;
+    const tabTrafficBadge = document.getElementById('tabBadgeTraffic');
+    if (tabTrafficBadge && snap?.status !== 'connected') {
+      tabTrafficBadge.textContent = flowsCount;
+    }
+    document.getElementById('tabBadgeLogs').textContent = scopedLogs.length;
 
-    // Mostrar tarjeta de bienvenida si no hay logs y no se oculto
+    // Mostrar tarjeta de bienvenida si no hay API conectada ni logs y no se oculto
     if (welcomeCard) {
-      welcomeCard.classList.toggle('hidden', welcomeDismissed || logsStore.length > 0);
+      welcomeCard.classList.toggle('hidden', welcomeDismissed || scopedLogs.length > 0 || snap?.status === 'connected');
     }
 
     updateTopAttackers();
-    updateOptionalTelemetry();
   }
 
   let geoRefreshTimer = null;
 
   function updateTopAttackers() {
     const attackers = {};
-    for (const log of logsStore) {
+    for (const log of getScopedLogs()) {
       if (!log.flow || (log.flow.action !== 'drop' && log.flow.action !== 'alert')) continue;
       const srcIp = log.flow.srcIp;
       if (!srcIp) continue;
@@ -1193,6 +1452,22 @@ document.addEventListener('DOMContentLoaded', () => {
         };
       }
       attackers[srcIp].count++;
+    }
+
+    // Complementar con IPs bloqueadas en Address-List de MikroTik
+    const blItems = window.__mikrotikSnapshot?.blacklist?.items || [];
+    for (const item of blItems) {
+      const ip = String(item.address || '').split('/')[0].trim();
+      if (!ip || isPrivateIp(ip)) continue;
+      if (!attackers[ip]) {
+        attackers[ip] = {
+          srcIp: ip,
+          target: `Address-List: ${item.list || 'blacklist'}`,
+          count: 1,
+          isExternal: true,
+          isIds: false
+        };
+      }
     }
 
     const all = Object.values(attackers).sort((a, b) => b.count - a.count);
@@ -1301,79 +1576,34 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function updateOptionalTelemetry() {
-    let wanDrops = 0, wanIpChanges = 0, vlanBlocks = 0, mgmtDenied = 0;
-    let latestNetwatch = null, latestHealth = null, latestWanIp = null, latestSegTime = null;
-
-    for (const log of logsStore) {
-      const t = log.telemetry;
-      if (!t) continue;
-      if (t.type === 'netwatch_wan') {
-        if (!latestNetwatch) latestNetwatch = log;
-        if (t.status === 'down') wanDrops++;
-      } else if (t.type === 'mk_health' && !latestHealth) {
-        latestHealth = log;
-      } else if (t.type === 'wan_ip_change') {
-        if (!latestWanIp) latestWanIp = log;
-        wanIpChanges++;
-      } else if (t.type === 'vlan_block') {
-        vlanBlocks++;
-        if (!latestSegTime) latestSegTime = log.timestamp;
-      } else if (t.type === 'mgmt_denied') {
-        mgmtDenied++;
-        if (!latestSegTime) latestSegTime = log.timestamp;
-      }
-    }
-
-    if (latestNetwatch) {
-      const st = latestNetwatch.telemetry.status;
-      const pill = document.getElementById('telWanStatus');
-      pill.textContent = st === 'up' ? 'ONLINE' : st === 'down' ? 'CAIDO' : 'SIN DATOS';
-      pill.className = `tel-status-pill ${st === 'up' ? 'up' : st === 'down' ? 'down' : 'unknown'}`;
-      document.getElementById('telWanTarget').textContent = latestNetwatch.telemetry.target || '1.1.1.1';
-      document.getElementById('telWanDrops').textContent = wanDrops;
-      document.getElementById('telWanUpdated').textContent = formatTimestamp(latestNetwatch.timestamp);
-    }
-
-    if (latestHealth) {
-      const h = latestHealth.telemetry;
-      document.getElementById('telHealthCpu').textContent = h.cpu || '--';
-      document.getElementById('telHealthMem').textContent = h.freeMem || '--';
-      document.getElementById('telHealthDisk').textContent = h.freeDisk || '--';
-      document.getElementById('telHealthUptime').textContent = h.uptime || '--';
-      document.getElementById('telHealthBlacklist').textContent = `BL: ${h.blacklistCount ?? '--'}`;
-      document.getElementById('telHealthUpdated').textContent = formatTimestamp(latestHealth.timestamp);
-    }
-
-    if (latestWanIp) {
-      const w = latestWanIp.telemetry;
-      document.getElementById('telWanCurrentIp').textContent = w.newIp || '--';
-      document.getElementById('telWanOldIp').textContent = w.oldIp || '--';
-      document.getElementById('telWanIpChanges').textContent = `${wanIpChanges} cambios`;
-      document.getElementById('telWanIpUpdated').textContent = formatTimestamp(latestWanIp.timestamp);
-    }
-
-    document.getElementById('telVlanBlockCount').textContent = vlanBlocks;
-    document.getElementById('telMgmtDeniedCount').textContent = mgmtDenied;
-    if (latestSegTime) document.getElementById('telSegUpdated').textContent = formatTimestamp(latestSegTime);
-  }
-
   // =========================================================================
   // PESTANA 4: GRAFICAS Y TABLA DE LOGS EN VIVO
   // =========================================================================
   function updateLogsCharts() {
     const now = Date.now();
     const hoursLabels = [];
-    const hoursData = new Array(24).fill(0);
+    const seriesFirewall = new Array(24).fill(0);
+    const seriesDhcp = new Array(24).fill(0);
+    const seriesVpn = new Array(24).fill(0);
+    const seriesAlert = new Array(24).fill(0);
+    const seriesInfo = new Array(24).fill(0);
     for (let i = 23; i >= 0; i--) {
       const d = new Date(now - i * 3600000);
       hoursLabels.push(String(d.getHours()).padStart(2, '0') + ':00');
     }
 
     const portCounts = {};
-    for (const log of logsStore) {
+    for (const log of getScopedLogs()) {
       const diffHours = Math.floor((now - (log.timeMs || now)) / 3600000);
-      if (diffHours >= 0 && diffHours < 24) hoursData[23 - diffHours]++;
+      if (diffHours >= 0 && diffHours < 24) {
+        const idx = 23 - diffHours;
+        const sev = log.severity || 'info';
+        if (sev === 'firewall' || log.flow?.action === 'drop') seriesFirewall[idx]++;
+        else if (sev === 'dhcp' || log.dhcp) seriesDhcp[idx]++;
+        else if (sev === 'vpn') seriesVpn[idx]++;
+        else if (sev === 'warning' || sev === 'error' || sev === 'critical') seriesAlert[idx]++;
+        else seriesInfo[idx]++;
+      }
       if (log.flow && log.flow.dstPort && (log.flow.action === 'drop' || log.flow.action === 'alert')) {
         const p = String(log.flow.dstPort);
         portCounts[p] = (portCounts[p] || 0) + 1;
@@ -1384,34 +1614,39 @@ document.addEventListener('DOMContentLoaded', () => {
     const portLabels = topPorts.map(([p]) => getServiceName(p));
     const portData = topPorts.map(([, c]) => c);
 
+    const stackedDatasets = [
+      { label: 'Firewall', data: seriesFirewall, backgroundColor: 'rgba(239, 68, 68, 0.78)', borderRadius: 2 },
+      { label: 'DHCP', data: seriesDhcp, backgroundColor: 'rgba(16, 185, 129, 0.78)', borderRadius: 2 },
+      { label: 'VPN', data: seriesVpn, backgroundColor: 'rgba(139, 92, 246, 0.78)', borderRadius: 2 },
+      { label: 'Alertas/Err', data: seriesAlert, backgroundColor: 'rgba(245, 158, 11, 0.8)', borderRadius: 2 },
+      { label: 'Info', data: seriesInfo, backgroundColor: 'rgba(56, 189, 248, 0.55)', borderRadius: 2 }
+    ];
+
     if (!activityChartInstance) {
       const ctx = document.getElementById('activityChart').getContext('2d');
       activityChartInstance = new Chart(ctx, {
         type: 'bar',
         data: {
           labels: hoursLabels,
-          datasets: [{
-            label: 'Eventos por hora',
-            data: hoursData,
-            backgroundColor: 'rgba(0, 242, 254, 0.45)',
-            borderColor: '#00f2fe',
-            borderWidth: 1,
-            borderRadius: 4
-          }]
+          datasets: stackedDatasets
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           scales: {
-            y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#9ca3af' } },
-            x: { grid: { display: false }, ticks: { color: '#9ca3af', maxTicksLimit: 12 } }
+            y: { stacked: true, beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#9ca3af' } },
+            x: { stacked: true, grid: { display: false }, ticks: { color: '#9ca3af', maxTicksLimit: 12 } }
           },
-          plugins: { legend: { display: false } }
+          plugins: {
+            legend: { display: true, position: 'top', labels: { color: '#cbd5e1', boxWidth: 10, font: { size: 11 } } }
+          }
         }
       });
     } else {
       activityChartInstance.data.labels = hoursLabels;
-      activityChartInstance.data.datasets[0].data = hoursData;
+      activityChartInstance.data.datasets.forEach((ds, i) => {
+        if (stackedDatasets[i]) ds.data = stackedDatasets[i].data;
+      });
       activityChartInstance.update();
     }
 
@@ -1441,11 +1676,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function formatMessageWithIpChips(rawText) {
+    const escaped = escapeHtmlSafe(rawText);
+    return escaped.replace(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/g, (ip) => {
+      const octets = ip.split('.').map(Number);
+      if (octets.some(n => n < 0 || n > 255)) return ip;
+      return `<button type="button" class="inline-ip-chip" data-ip="${ip}" title="Filtrar logs por ${ip}">${ip}</button>`;
+    });
+  }
+
   function renderLogs() {
     const now = Date.now();
     const q = searchQuery.trim().toLowerCase();
 
-    const filtered = logsStore.filter(log => {
+    const filtered = getScopedLogs().filter(log => {
       if (activeFilter !== 'all') {
         if (log.severity !== activeFilter) return false;
       }
@@ -1479,12 +1723,24 @@ document.addEventListener('DOMContentLoaded', () => {
       return true;
     });
 
+    const countBanner = document.getElementById('logsCountBanner');
+    const loadMoreBtn = document.getElementById('btnLoadMoreLogs');
+    const shownCount = Math.min(filtered.length, logsDisplayLimit);
+    if (countBanner) {
+      countBanner.textContent = filtered.length === 0
+        ? '0 eventos encontrados'
+        : `Mostrando ${shownCount} de ${filtered.length} eventos`;
+    }
+    if (loadMoreBtn) {
+      loadMoreBtn.classList.toggle('hidden', shownCount >= filtered.length);
+    }
+
     if (!filtered.length) {
       logsTbody.innerHTML = '<tr class="empty-row"><td colspan="5">No hay eventos que coincidan con los filtros actuales.</td></tr>';
       return;
     }
 
-    logsTbody.innerHTML = filtered.slice(0, 400).map(log => {
+    logsTbody.innerHTML = filtered.slice(0, logsDisplayLimit).map(log => {
       const sev = escapeHtmlSafe(log.severity || 'info');
       const actionPill = log.flow?.action === 'drop'
         ? '<span class="action-pill deny">DROP</span>'
@@ -1497,7 +1753,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <td><strong style="color:#38bdf8">${escapeHtmlSafe(log.host || 'MikroTik')}</strong></td>
           <td style="color:#9ca3af">${escapeHtmlSafe(log.topics || 'info')}</td>
           <td><span class="badge badge-${sev}">${sev}</span></td>
-          <td>${actionPill}${escapeHtmlSafe(log.message || log.raw)}</td>
+          <td>${actionPill}${formatMessageWithIpChips(log.message || log.raw)}</td>
         </tr>
       `;
     }).join('');
@@ -1560,7 +1816,7 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
       ` : ''}
       <div class="sp-field">
-        <span class="sp-label">Linea Syslog Original</span>
+        <span class="sp-label">Registro Original</span>
         <div class="sp-value mono" style="font-size:0.74rem; color:var(--text-muted);">${escapeHtmlSafe(log.raw)}</div>
       </div>
     `;
@@ -1569,6 +1825,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   logsTbody.addEventListener('click', (e) => {
+    const ipChip = e.target.closest('.inline-ip-chip[data-ip]');
+    if (ipChip) {
+      e.stopPropagation();
+      window.__filterLogsByText(ipChip.getAttribute('data-ip'));
+      return;
+    }
     const tr = e.target.closest('tr[data-log-id]');
     if (!tr) return;
     const id = tr.getAttribute('data-log-id');
@@ -1594,7 +1856,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const seen = new Set();
       const now = Date.now();
       const ttlMs = (typeof radarArcTtlMinutes === 'number' && radarArcTtlMinutes > 0) ? radarArcTtlMinutes * 60000 : 0;
-      for (const l of logsStore) {
+      for (const l of getScopedLogs()) {
         if (l.flow && !isPrivateIp(l.flow.srcIp) && (l.flow.action === 'drop' || l.flow.action === 'alert') && !seen.has(l.flow.srcIp)) {
           let remainingMs;
           if (ttlMs > 0 && l.timeMs) {
@@ -1611,12 +1873,33 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     updateOverviewAndBadges();
     if (activeTab === 'devices') renderDevicesTab();
-    if (activeTab === 'flows') renderFlowsTab();
+    if (activeTab === 'traffic') renderFlowsTab();
     if (activeTab === 'logs') {
       updateLogsCharts();
       renderLogs();
     }
   }
+
+  window.__onActiveRouterChanged = () => {
+    clearRadarMarkers();
+    refreshAllViews(false);
+  };
+
+  window.__onDevicesDataUpdated = () => {
+    const blItems = window.__mikrotikSnapshot?.blacklist?.items || [];
+    let plotted = 0;
+    for (const item of blItems) {
+      if (plotted >= 30) break;
+      const ip = String(item.address || '').split('/')[0].trim();
+      if (ip && !isPrivateIp(ip) && !mapMarkers[ip]) {
+        plotIpOnMap(ip, 'warning', { drawArc: true });
+        plotted++;
+      }
+    }
+    updateOverviewAndBadges();
+    if (activeTab === 'devices') renderDevicesTab();
+    if (activeTab === 'traffic') renderFlowsTab();
+  };
 
   // =========================================================================
   // BIENVENIDA, DEMO PACK Y GUIA MIKROTIK
@@ -1665,67 +1948,50 @@ document.addEventListener('DOMContentLoaded', () => {
       detectedHostIp.textContent = isLocalhost ? `${rawHost || 'localhost'} (sustituye por tu IP LAN)` : serverIp;
     }
 
-    if (mode === 'scripts') {
-      guideDesc.textContent = 'Scripts opcionales para programar en System > Scheduler (cada 5-10 min). Envian la salud del router (MK-HEALTH: CPU, RAM, disco, uptime y listas negras) y detectan cambios de IP publica (WAN-IP-CHANGE) para mostrarlos en Telemetria Opcional.';
-      scriptSnippet.textContent = `# 1. Deteccion de cambio de IP publica (sustituye ether1-WAN por tu interfaz WAN)
-:global lastWanIp;
-:local wanIface "ether1-WAN";
-:local addrId [/ip address find where interface=$wanIface disabled=no invalid=no];
-:if ([:len $addrId] > 0) do={
-  :local curIp [/ip address get ($addrId->0) address];
-  :if ($curIp != $lastWanIp) do={
-    :log warning ("WAN-IP-CHANGE: old=" . $lastWanIp . " new=" . $curIp . " iface=" . $wanIface);
-    :set lastWanIp $curIp;
-  }
-}
+    if (mode === 'tls') {
+      guideDesc.textContent = 'Habilita la API cifrada (api-ssl en puerto 8729) creando una CA local (si no tienes una) y un certificado de servidor en el router, más el usuario de solo lectura (read,api).';
+      scriptSnippet.textContent = `# 1. Crear y firmar una CA local (si no tienes ya una CA en el router)
+/certificate add name=mikrovigia-ca common-name=mikrovigia-ca days-valid=3650 key-usage=key-cert-sign,crl-sign
+/certificate sign mikrovigia-ca
 
-# 2. Salud del router (CPU, RAM libre, Disco, Uptime y Blacklist)
-:local cpu [/system resource get cpu-load];
-:local freeMem ([/system resource get free-memory] / 1048576);
-:local freeHdd ([/system resource get free-hdd-space] / 1048576);
-:local up [/system resource get uptime];
-:local blCount [:len [/ip firewall address-list find where list~"BL-|bl_|BlackList|blacklist"]];
-:log info ("MK-HEALTH: cpu=" . $cpu . "% mem_free=" . $freeMem . "MiB hdd_free=" . $freeHdd . "MiB uptime=" . $up . " bl_total=" . $blCount);`;
-    } else if (mode === 'full') {
-      guideDesc.textContent = 'Ademas del perfil basico, registra conexiones nuevas (connection-state=new) para llenar al maximo las graficas de salidas y servicios sin sobrecargar el router.';
-      scriptSnippet.textContent = `/system logging action
-add name=mikrovigia target=remote remote=${serverIp} remote-port=514 bsd-syslog=yes syslog-facility=daemon
+# 2. Crear certificado de servidor para API-SSL y firmarlo con la CA
+/certificate add name=mikrovigia-api common-name=mikrotik-api days-valid=3650 key-usage=tls-server
+/certificate sign mikrovigia-api ca=mikrovigia-ca
 
-/system logging
-add action=mikrovigia topics=info
-add action=mikrovigia topics=warning
-add action=mikrovigia topics=error
-add action=mikrovigia topics=critical
-add action=mikrovigia topics=firewall
-add action=mikrovigia topics=dhcp
-add action=mikrovigia topics=account
-add action=mikrovigia topics=vpn
-add action=mikrovigia topics=system
+# 3. Habilitar API-SSL restringiendo acceso a la IP de MikroVigia
+/ip service enable api-ssl
+/ip service set api-ssl port=8729 certificate=mikrovigia-api address=${serverIp}/32
 
-# Opcional: registrar el inicio de nuevas conexiones salientes (sin saturar)
+# 4. Crear usuario dedicado de solo lectura (omitir si ya existe)
+/user group add name=mikrovigia policy=read,api
+/user add name=mikrovigia group=mikrovigia password="CAMBIA_ESTA_CLAVE"
+
+# 5. (Opcional) Deshabilitar la API sin cifrar tras comprobar la conexión por 8729
+# /ip service disable api`;
+    } else if (mode === 'firewall') {
+      guideDesc.textContent = 'Opcional: marca tus reglas de bloqueo (drop) con log=yes para que aparezcan en el Radar Mundial y en la pestaña Logs & Sistema mediante /log/print (sin necesidad de Syslog).';
+      scriptSnippet.textContent = `# Ejemplo: registrar intentos bloqueados desde la WAN en memoria del router
 /ip firewall filter
-add chain=forward connection-state=new action=passthrough log=yes log-prefix="NEW-CONN accept" comment="MikroVigia visibilidad conexiones"`;
-    } else {
-      guideDesc.textContent = 'Envia eventos del sistema, concesiones DHCP, accesos y reglas de firewall marcadas con log=yes. Carga minima en el router.';
-      scriptSnippet.textContent = `/system logging action
-add name=mikrovigia target=remote remote=${serverIp} remote-port=514 bsd-syslog=yes syslog-facility=daemon
+add chain=input in-interface-list=WAN action=drop log=yes log-prefix="WAN-DROP" comment="MikroVigia Radar Input"
+add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes log-prefix="WAN-DROP" comment="MikroVigia Radar Forward"
 
-/system logging
-add action=mikrovigia topics=info
-add action=mikrovigia topics=warning
-add action=mikrovigia topics=error
-add action=mikrovigia topics=critical
-add action=mikrovigia topics=firewall
-add action=mikrovigia topics=dhcp
-add action=mikrovigia topics=account
-add action=mikrovigia topics=vpn
-add action=mikrovigia topics=system`;
+# Opcional: ampliar el buffer de memoria local de logs a 1000 lineas (por defecto en MikroTik)
+/system logging action set memory memory-lines=1000`;
+    } else {
+      guideDesc.textContent = 'Habilita el servicio API estándar (puerto 8728) en tu red local y crea un usuario dedicado con permisos mínimos de solo lectura (read,api).';
+      scriptSnippet.textContent = `# 1. Habilitar API restringiendo acceso a la IP del servidor MikroVigia
+/ip service enable api
+/ip service set api port=8728 address=${serverIp}/32
+
+# 2. Crear grupo y usuario de solo lectura (sin acceso de escritura)
+/user group add name=mikrovigia policy=read,api
+/user add name=mikrovigia group=mikrovigia password="CAMBIA_ESTA_CLAVE"`;
     }
   }
 
   function openGuideModal() {
-    renderGuideScript('basic');
-    guideTabs.querySelectorAll('.guide-tab').forEach(b => b.classList.toggle('active', b.getAttribute('data-guide') === 'basic'));
+    renderGuideScript('api');
+    guideTabs.querySelectorAll('.guide-tab').forEach(b => b.classList.toggle('active', b.getAttribute('data-guide') === 'api'));
     guideModal.classList.add('active');
   }
 
@@ -1753,16 +2019,25 @@ add action=mikrovigia topics=system`;
   // =========================================================================
   // CONTROLES DE LOGS, MENU, AJUSTES, ALIAS, HISTORICO Y CSV
   // =========================================================================
-  searchInput.addEventListener('input', (e) => { searchQuery = e.target.value; renderLogs(); });
-  timeRangeSelect.addEventListener('change', (e) => { activeTimeRange = e.target.value; renderLogs(); });
+  searchInput.addEventListener('input', (e) => { searchQuery = e.target.value; logsDisplayLimit = 400; renderLogs(); });
+  timeRangeSelect.addEventListener('change', (e) => { activeTimeRange = e.target.value; logsDisplayLimit = 400; renderLogs(); });
 
   filterBadges.addEventListener('click', (e) => {
     if (!e.target.classList.contains('chip')) return;
     filterBadges.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
     e.target.classList.add('active');
     activeFilter = e.target.getAttribute('data-filter');
+    logsDisplayLimit = 400;
     renderLogs();
   });
+
+  const btnLoadMoreLogs = document.getElementById('btnLoadMoreLogs');
+  if (btnLoadMoreLogs) {
+    btnLoadMoreLogs.addEventListener('click', () => {
+      logsDisplayLimit += 400;
+      renderLogs();
+    });
+  }
 
   btnToggleStream.addEventListener('click', () => {
     isStreamPaused = !isStreamPaused;
@@ -1804,8 +2079,6 @@ add action=mikrovigia topics=system`;
 
   // Ajustes
   const settingsModal = document.getElementById('settingsModal');
-  const chkEnableRotation = document.getElementById('chkEnableRotation');
-  const timeRotation = document.getElementById('timeRotation');
   const inputHomeLabel = document.getElementById('inputHomeLabel');
   const inputHomeLat = document.getElementById('inputHomeLat');
   const inputHomeLng = document.getElementById('inputHomeLng');
@@ -1813,8 +2086,6 @@ add action=mikrovigia topics=system`;
 
   btnSettings.addEventListener('click', async () => {
     await loadSettings();
-    chkEnableRotation.checked = Boolean(appSettings.enableRotation);
-    timeRotation.value = appSettings.rotationTime || '23:59';
     inputHomeLabel.value = appSettings.homeCoords?.label || 'Mi Router';
     inputHomeLat.value = appSettings.homeCoords?.lat ?? 40.4168;
     inputHomeLng.value = appSettings.homeCoords?.lng ?? -3.7038;
@@ -1826,8 +2097,6 @@ add action=mikrovigia topics=system`;
   btnSaveSettings.addEventListener('click', async () => {
     btnSaveSettings.textContent = 'Guardando...';
     const payload = {
-      enableRotation: chkEnableRotation.checked,
-      rotationTime: timeRotation.value,
       homeCoords: {
         label: inputHomeLabel.value.trim() || 'Mi Router',
         lat: parseFloat(inputHomeLat.value),
@@ -1945,7 +2214,9 @@ add action=mikrovigia topics=system`;
     const includeDemo = chkHistDemo ? chkHistDemo.checked : false;
     histLogsTbody.innerHTML = '<tr><td colspan="5" class="empty-placeholder">Consultando MongoDB...</td></tr>';
     try {
+      const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : '';
       let url = `/api/history?page=${histPage}&limit=${HIST_LIMIT}&`;
+      if (rid && rid !== 'all') url += `routerId=${encodeURIComponent(rid)}&`;
       if (from) url += `from=${encodeURIComponent(from)}&`;
       if (to) url += `to=${encodeURIComponent(to)}&`;
       if (q) url += `q=${encodeURIComponent(q)}&`;
@@ -1993,9 +2264,10 @@ add action=mikrovigia topics=system`;
     return s.replace(/"/g, '""');
   }
   btnExportCsv.addEventListener('click', () => {
-    if (!logsStore.length) return;
+    const exportLogs = getScopedLogs();
+    if (!exportLogs.length) return;
     let csv = 'Fecha/Hora,Router,Topico,Nivel,Mensaje\n';
-    logsStore.forEach(l => {
+    exportLogs.forEach(l => {
       csv += `"${sanitizeCsvCell(l.timestamp)}","${sanitizeCsvCell(l.host)}","${sanitizeCsvCell(l.topics)}","${sanitizeCsvCell(l.severity)}","${sanitizeCsvCell(l.message)}"\n`;
     });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

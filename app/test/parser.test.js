@@ -5,6 +5,8 @@ const {
   classifyFlowDirection,
   extractFlowFromMessage,
   extractDhcpFromMessage,
+  parseMikroTikTime,
+  parseMikroTikApiLog,
   parseSyslogLine
 } = require('../lib/parser');
 
@@ -49,4 +51,50 @@ test('parseSyslogLine parsea línea syslog MikroTik completa', () => {
   assert.equal(parsed.severity, 'firewall');
   assert.equal(parsed.flow.action, 'drop');
   assert.equal(parsed.flow.dstPort, 8291);
+});
+
+test('parseMikroTikTime convierte formatos de tiempo de RouterOS', () => {
+  const isoYmd = parseMikroTikTime('2026-12-10 09:15:22');
+  assert.equal(Number.isNaN(new Date(isoYmd).getTime()), false);
+  assert.equal(isoYmd.startsWith('2026-12-10'), true);
+
+  const isoMmm = parseMikroTikTime('dec/05 14:30:00');
+  assert.equal(Number.isNaN(new Date(isoMmm).getTime()), false);
+
+  const isoHms = parseMikroTikTime('08:05:01');
+  assert.equal(Number.isNaN(new Date(isoHms).getTime()), false);
+});
+
+test('parseMikroTikApiLog parsea eventos de /log/print (firewall, dhcp, vpn)', () => {
+  const fw = parseMikroTikApiLog({
+    '.id': '*1F',
+    time: '2026-12-10 09:15:22',
+    topics: 'firewall,info',
+    message: 'WAN-DROP input: in:ether1 out:(unknown 0), proto TCP (SYN), 45.146.164.110:49821->192.168.88.1:8291, len 60'
+  }, 'MikroTik-Casa');
+  assert.equal(fw.host, 'MikroTik-Casa');
+  assert.equal(fw.routerId, '*1F');
+  assert.equal(fw.severity, 'firewall');
+  assert.equal(fw.flow.action, 'drop');
+  assert.equal(fw.flow.srcIp, '45.146.164.110');
+  assert.equal(fw.flow.dstPort, 8291);
+
+  const dhcp = parseMikroTikApiLog({
+    '.id': '*20',
+    time: '09:16:00',
+    topics: 'dhcp,info',
+    message: 'dhcp-lan assigned 192.168.88.15 for AA:BB:CC:11:22:01 Portatil-Salon'
+  }, 'MikroTik-Casa');
+  assert.equal(dhcp.severity, 'dhcp');
+  assert.equal(dhcp.dhcp.ip, '192.168.88.15');
+  assert.equal(dhcp.dhcp.mac, 'AA:BB:CC:11:22:01');
+  assert.equal(dhcp.dhcp.hostname, 'Portatil-Salon');
+
+  const vpn = parseMikroTikApiLog({
+    '.id': '*21',
+    time: 'dec/10 09:17:00',
+    topics: 'wireguard,info',
+    message: 'wg-casa: peer connected from 198.51.100.88:51820'
+  }, 'MikroTik-Casa');
+  assert.equal(vpn.severity, 'vpn');
 });

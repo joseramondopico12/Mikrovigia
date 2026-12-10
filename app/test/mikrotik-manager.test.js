@@ -1,0 +1,97 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const MikroTikManager = require('../lib/mikrotik-manager');
+
+test('MikroTikManager gestiona CRUD de routers y router por defecto', () => {
+  const mgr = new MikroTikManager();
+  assert.equal(mgr.listRouters().length, 0);
+  assert.equal(mgr.getDefaultRouterId(), 'default');
+
+  const svc1 = mgr.upsertRouter('casa', { name: 'Casa', host: '', port: 8729, useTls: true });
+  const svc2 = mgr.upsertRouter('oficina', { name: 'Oficina', host: '', port: 8729, useTls: true, enabled: false });
+
+  assert.equal(svc1.config.id, 'casa');
+  assert.equal(svc2.config.enabled, false);
+  assert.equal(mgr.listRouters().length, 2);
+  assert.equal(mgr.getDefaultRouterId(), 'casa');
+  assert.equal(mgr.getService('oficina').config.name, 'Oficina');
+  assert.equal(mgr.getService('inexistente'), null);
+
+  assert.equal(mgr.deleteRouter('oficina'), true);
+  assert.equal(mgr.deleteRouter('oficina'), false);
+  assert.equal(mgr.listRouters().length, 1);
+  mgr.stopAll();
+});
+
+test('MikroTikManager loadFromConfigs soporta doc legacy _id=default y envFallback', () => {
+  const mgr = new MikroTikManager();
+  mgr.loadFromConfigs([{ _id: 'default', host: '', name: 'Principal', port: 8729, useTls: true }], null);
+  assert.equal(mgr.listRouters().length, 1);
+  assert.equal(mgr.getService('default').config.name, 'Principal');
+
+  mgr.loadFromConfigs([], { host: '', port: 8728, user: 'mikrovigia', password: '' });
+  assert.equal(mgr.listRouters().length, 0);
+
+  const mgr2 = new MikroTikManager();
+  const s = mgr2.upsertRouter('default', { host: '', name: 'EnvRouter' });
+  assert.equal(s.getSnapshot().routerId, 'default');
+  mgr2.stopAll();
+});
+
+test('MikroTikManager getFleetSnapshot agrega dispositivos, interfaces, conexiones y blacklist', () => {
+  const mgr = new MikroTikManager();
+  const r1 = mgr.upsertRouter('r1', { name: 'Casa', host: '', port: 8729, useTls: true });
+  const r2 = mgr.upsertRouter('r2', { name: 'Oficina', host: '', port: 8729, useTls: true });
+
+  r1.state.status = 'connected';
+  r1.state.routerIdentity = 'RB5009-Casa';
+  r1.state.wanIp = '198.51.100.10';
+  r1.state.system = { 'cpu-load': '10', 'total-memory': '1000', 'free-memory': '400', 'total-hdd-space': '1000', 'free-hdd-space': '500', 'board-name': 'RB5009', version: '7.16' };
+  r1.state.devices = [{ ip: '192.168.88.10', active: true }];
+  r1.state.interfaces = [{ name: 'ether1', isWan: true, running: true, disabled: false, rxBps: 1000, txBps: 500 }];
+  r1.state.blacklist = { total: 3, items: [{ list: 'bl', address: '203.0.113.1' }] };
+  r1.state.summary = { internetBytes: 100, internalBytes: 50, internetConnections: 2, internalConnections: 1, inboundCount: 0, outboundCount: 2, lateralCount: 1, totalConnections: 3, topTalkers: [{ ip: '192.168.88.10', bytes: 100 }], topDestinations: [{ ip: '1.1.1.1', bytes: 100 }], protocols: { tcp: 150 } };
+
+  r2.state.status = 'connected';
+  r2.state.routerIdentity = 'hAP-Oficina';
+  r2.state.wanIp = '203.0.113.20';
+  r2.state.system = { 'cpu-load': '30', 'total-memory': '1000', 'free-memory': '600', 'total-hdd-space': '1000', 'free-hdd-space': '500', 'board-name': 'hAP ax3', version: '7.16' };
+  r2.state.devices = [{ ip: '10.10.0.20', active: true }];
+  r2.state.interfaces = [{ name: 'ether1', isWan: true, running: true, disabled: false, rxBps: 2000, txBps: 1500 }];
+  r2.state.blacklist = { total: 4, items: [{ list: 'bl', address: '198.51.100.99' }] };
+  r2.state.summary = { internetBytes: 200, internalBytes: 100, internetConnections: 4, internalConnections: 2, inboundCount: 1, outboundCount: 3, lateralCount: 2, totalConnections: 6, topTalkers: [{ ip: '10.10.0.20', bytes: 200 }], topDestinations: [{ ip: '1.1.1.1', bytes: 200 }], protocols: { tcp: 200, udp: 100 } };
+
+  const fleet = mgr.getFleetSnapshot();
+  assert.equal(fleet.mode, 'fleet');
+  assert.equal(fleet.routerId, 'all');
+  assert.equal(fleet.status, 'connected');
+  assert.equal(fleet.devices.length, 2);
+  assert.equal(fleet.devices[0].sourceRouterName, 'Casa');
+  assert.equal(fleet.devices[1].sourceRouterName, 'Oficina');
+  assert.equal(fleet.interfaces.length, 2);
+  assert.equal(fleet.blacklist.total, 7);
+  assert.equal(fleet.summary.totalConnections, 9);
+  assert.equal(fleet.summary.internetBytes, 300);
+  assert.equal(fleet.summary.topDestinations[0].ip, '1.1.1.1');
+  assert.equal(fleet.summary.topDestinations[0].bytes, 300);
+  assert.equal(fleet.system['cpu-load'], '20');
+
+  mgr.stopAll();
+});
+
+test('MikroTikService _processLogs preserva routerId (.id de RouterOS) y añade sourceRouterId', () => {
+  const mgr = new MikroTikManager();
+  const captured = [];
+  mgr.setOnLogs((logs) => captured.push(...logs));
+
+  const svc = mgr.upsertRouter('sede2', { name: 'Sede 2', host: '' });
+  svc._processLogs([{ '.id': '*1A', time: '10:00:00', topics: 'system,info', message: 'router rebooted' }], 'RB4011');
+
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].routerId, '*1A');
+  assert.equal(captured[0].sourceRouterId, 'sede2');
+  assert.equal(captured[0].sourceRouterName, 'Sede 2');
+  assert.equal(captured[0].host, 'Sede 2');
+  assert.ok(captured[0].id.startsWith('sede2:'));
+  mgr.stopAll();
+});

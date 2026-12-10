@@ -1,4 +1,4 @@
-# MikroVigia v1.3.3 - Interfaz Web y Motor Analitico Syslog
+# MikroVigia v2.0.0 - Interfaz Web y Motor Analitico API MikroTik
 FROM node:20.18.1-alpine
 
 WORKDIR /app
@@ -16,7 +16,6 @@ EXPOSE 8080
 
 ENV PORT=8080
 ENV DATA_DIR=/app/data
-ENV LOG_FILE=/var/log/syslog/router.log
 ENV TZ=Europe/Madrid
 
 CMD ["node", "server.js"]

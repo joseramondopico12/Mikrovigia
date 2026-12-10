@@ -1,0 +1,1134 @@
+(function () {
+  function formatBytes(bytes) {
+    const num = Number(bytes) || 0;
+    if (num < 1024) return `${num} B`;
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let val = num / 1024;
+    let idx = 0;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx++;
+    }
+    return `${val.toFixed(2)} ${units[idx]}`;
+  }
+
+  function formatCompactMemPair(usedBytes, totalBytes) {
+    const total = Number(totalBytes) || 0;
+    if (total <= 0) return '--';
+    const used = Math.max(0, Number(usedBytes) || 0);
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const pickUnit = (val) => {
+      if (val < 1024) return { v: val, u: 'B' };
+      let n = val / 1024;
+      let idx = 1;
+      while (n >= 1024 && idx < units.length - 1) {
+        n /= 1024;
+        idx++;
+      }
+      return { v: n, u: units[idx] };
+    };
+    const fmt = (n) => {
+      const rounded = n >= 100 ? Math.round(n) : Math.round(n * 10) / 10;
+      return String(rounded).replace(/\.0$/, '');
+    };
+    const t = pickUnit(total);
+    const u = pickUnit(used);
+    if (t.u === u.u || used === 0) {
+      const divisor = t.u === 'B' ? 1 : Math.pow(1024, units.indexOf(t.u));
+      return `${fmt(used / divisor)} / ${fmt(t.v)} ${t.u}`;
+    }
+    return `${fmt(u.v)} ${u.u} / ${fmt(t.v)} ${t.u}`;
+  }
+
+  function formatBps(bps) {
+    const num = Number(bps) || 0;
+    if (num < 1000) return `${num} bps`;
+    const units = ['Kbps', 'Mbps', 'Gbps'];
+    let val = num / 1000;
+    let idx = 0;
+    while (val >= 1000 && idx < units.length - 1) {
+      val /= 1000;
+      idx++;
+    }
+    return `${val.toFixed(2)} ${units[idx]}`;
+  }
+
+  let lastSnapshot = null;
+  let lastAllInterfaces = [];
+  let currentMonitoredInterfaces = [];
+  let lastWsSnapshotAt = 0;
+  let lastDeviceTrafficFetchAt = 0;
+  let routersList = [];
+  let defaultRouterId = 'default';
+  let activeRouterId = localStorage.getItem('mikrovigia_active_router') || '';
+  let lastFleetRefreshAt = 0;
+
+  function getActiveRouterId() {
+    if (activeRouterId) return activeRouterId;
+    return defaultRouterId || 'default';
+  }
+
+  function renderRouterSelector() {
+    const sel = document.getElementById('routerSelector');
+    const dot = document.getElementById('apiStatusDot');
+    const banner = document.getElementById('apiStatusBanner');
+    if (!sel) return;
+
+    const options = [];
+    const onlineCount = routersList.filter((r) => r.status === 'connected').length;
+    if (routersList.length >= 2) {
+      options.push(`<option value="all">🌐 Flota (${onlineCount}/${routersList.length} online)</option>`);
+    }
+    if (routersList.length === 0) {
+      options.push('<option value="default">API: Sin configurar</option>');
+    } else {
+      for (const r of routersList) {
+        const icon = r.status === 'connected' ? '🟢' : r.status === 'error' ? '🔴' : r.status === 'paused' ? '⏸️' : '⚪';
+        const suffix = r.boardName ? ` · ${r.boardName}` : (r.host ? ` · ${r.host}` : '');
+        options.push(`<option value="${escapeHtml(r.id)}">${icon} ${escapeHtml(r.displayName)}${escapeHtml(suffix)}</option>`);
+      }
+    }
+    sel.innerHTML = options.join('');
+
+    const cur = getActiveRouterId();
+    const validValues = new Set(Array.from(sel.options).map((o) => o.value));
+    if (validValues.has(cur)) {
+      sel.value = cur;
+    } else if (routersList.length > 0) {
+      activeRouterId = defaultRouterId || routersList[0].id;
+      sel.value = activeRouterId;
+    } else {
+      sel.value = 'default';
+    }
+
+    if (dot) {
+      dot.className = 'api-dot';
+      if (sel.value === 'all') {
+        if (onlineCount > 0) dot.classList.add('connected');
+        else if (routersList.some((r) => r.status === 'error')) dot.classList.add('error');
+        if (banner) banner.title = `Flota: ${onlineCount} de ${routersList.length} routers conectados`;
+      } else {
+        const activeRouter = routersList.find((r) => r.id === sel.value);
+        if (activeRouter?.status === 'connected') {
+          dot.classList.add('connected');
+          if (banner) banner.title = `${activeRouter.displayName} · RouterOS ${activeRouter.version || ''} · CPU ${activeRouter.cpuLoad ?? 0}%`;
+        } else if (activeRouter?.status === 'error') {
+          dot.classList.add('error');
+          if (banner) banner.title = activeRouter.lastError || 'Error de conexión';
+        } else if (banner) {
+          banner.title = 'Configura o gestiona tus routers MikroTik';
+        }
+      }
+    }
+
+    const ifaceBtn = document.getElementById('btnToggleIfaceSelector');
+    if (ifaceBtn) {
+      const isFleet = sel.value === 'all';
+      ifaceBtn.disabled = isFleet;
+      ifaceBtn.title = isFleet ? 'Selecciona un router concreto para configurar sus interfaces monitorizadas' : '';
+    }
+  }
+
+  function renderFleetCards() {
+    const section = document.getElementById('fleetOverviewSection');
+    const grid = document.getElementById('fleetCardsGrid');
+    const badge = document.getElementById('fleetSummaryBadge');
+    if (!section || !grid) return;
+
+    if (routersList.length < 2) {
+      section.classList.add('hidden');
+      return;
+    }
+    section.classList.remove('hidden');
+
+    const onlineCount = routersList.filter((r) => r.status === 'connected').length;
+    if (badge) badge.textContent = `${onlineCount}/${routersList.length} online`;
+
+    const cur = getActiveRouterId();
+    grid.innerHTML = routersList.map((r) => {
+      const statusClass = r.status === 'error' ? 'is-error' : r.status === 'paused' ? 'is-paused' : '';
+      const activeClass = cur === r.id ? 'active' : '';
+      const dotClass = r.status === 'connected' ? 'connected' : r.status === 'error' ? 'error' : '';
+      const wanBps = (r.wanRxBps || 0) + (r.wanTxBps || 0);
+      return `
+        <article class="fleet-card ${activeClass} ${statusClass}" data-router-id="${escapeHtml(r.id)}">
+          <div class="fleet-card-top">
+            <div class="fleet-card-name">
+              <span class="api-dot ${dotClass}"></span>
+              <span title="${escapeHtml(r.displayName)}">${escapeHtml(r.displayName)}</span>
+            </div>
+            <button type="button" class="fleet-card-edit-btn" data-edit-router="${escapeHtml(r.id)}" title="Editar ${escapeHtml(r.displayName)}">⚙️</button>
+          </div>
+          <div class="fleet-card-sub">
+            <span>${escapeHtml(r.boardName || r.host || '--')}</span>
+            <span class="mono">${escapeHtml(r.wanIp || (r.status === 'paused' ? 'Pausado' : r.status === 'error' ? 'Error' : '--'))}</span>
+          </div>
+          <div class="fleet-card-metrics">
+            <div class="fleet-metric-box">
+              <span>CPU / RAM</span>
+              <strong class="mono">${r.cpuLoad !== null ? `${r.cpuLoad}%` : '--'} · ${r.memUsedPct !== null ? `${r.memUsedPct}%` : '--'}</strong>
+            </div>
+            <div class="fleet-metric-box">
+              <span>Tráfico WAN</span>
+              <strong class="mono">${formatBps(wanBps)}</strong>
+            </div>
+            <div class="fleet-metric-box">
+              <span>Equipos</span>
+              <strong class="mono">${r.devicesCount || 0}</strong>
+            </div>
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  function formatDestLabel(ip) {
+    const clean = String(ip || '').trim();
+    if (!clean) return '--';
+    if (typeof window.__resolveDeviceInfo === 'function') {
+      const info = window.__resolveDeviceInfo(clean);
+      if (info && info.isLocal) {
+        return info.isAliased || info.displayName !== clean
+          ? `${info.iconEmoji} ${escapeHtml(info.displayName)} <span class="muted mono" style="font-size:0.75rem;">(${escapeHtml(clean)})</span>`
+          : `${info.iconEmoji} ${escapeHtml(clean)}`;
+      }
+    }
+    const geo = typeof window.__getGeoIpCached === 'function' ? window.__getGeoIpCached(clean) : null;
+    if (geo && !geo.pending && geo.emoji) {
+      return `${geo.emoji} ${escapeHtml(clean)}${geo.country && geo.country !== 'UNK' ? ` <span class="muted" style="font-size:0.75rem;">(${escapeHtml(geo.country)})</span>` : ''}`;
+    }
+    if (typeof window.__resolveGeoIp === 'function' && clean.includes('.')) {
+      window.__resolveGeoIp(clean).catch(() => {});
+    }
+    return escapeHtml(clean);
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function apiFetch(url, options = {}) {
+    const token = localStorage.getItem('mikrovigia_token') || '';
+    const headers = { ...(options.headers || {}) };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    const res = await fetch(url, { ...options, credentials: 'same-origin', headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function renderSnapshot(snap) {
+    if (!snap) return;
+    window.__mikrotikSnapshot = snap;
+
+    if (snap.mode === 'fleet' && Array.isArray(snap.routers)) {
+      routersList = snap.routers;
+      renderRouterSelector();
+      renderFleetCards();
+    } else if (snap.routerId) {
+      const idx = routersList.findIndex((r) => r.id === snap.routerId);
+      if (idx !== -1) {
+        const sys = snap.system || {};
+        const totalMem = Number(sys['total-memory']) || 0;
+        const freeMem = Number(sys['free-memory']) || 0;
+        const wanIfs = (snap.interfaces || []).filter((i) => i.isWan && !i.disabled);
+        routersList[idx] = {
+          ...routersList[idx],
+          status: snap.status,
+          lastError: snap.lastError || null,
+          lastUpdated: snap.lastUpdated || null,
+          routerIdentity: snap.routerIdentity || routersList[idx].routerIdentity,
+          displayName: snap.routerName || routersList[idx].displayName,
+          boardName: sys['board-name'] || routersList[idx].boardName,
+          version: sys.version || routersList[idx].version,
+          cpuLoad: sys['cpu-load'] !== undefined ? Number(sys['cpu-load']) || 0 : routersList[idx].cpuLoad,
+          memUsedPct: totalMem > 0 ? Math.round(((totalMem - freeMem) / totalMem) * 100) : routersList[idx].memUsedPct,
+          wanIp: snap.wanIp || routersList[idx].wanIp,
+          wanRxBps: wanIfs.reduce((a, i) => a + (i.rxBps || 0), 0),
+          wanTxBps: wanIfs.reduce((a, i) => a + (i.txBps || 0), 0),
+          devicesCount: Array.isArray(snap.devices) ? snap.devices.length : routersList[idx].devicesCount,
+        };
+        renderRouterSelector();
+        renderFleetCards();
+      }
+    }
+
+    const s = snap.summary || {};
+    const tabBadgeTraffic = document.getElementById('tabBadgeTraffic');
+    if (tabBadgeTraffic) tabBadgeTraffic.textContent = String(s.totalConnections || 0);
+
+    const elInet = document.getElementById('apiKpiInternetBytes');
+    const elInetC = document.getElementById('apiKpiInternetConns');
+    const elInt = document.getElementById('apiKpiInternalBytes');
+    const elIntC = document.getElementById('apiKpiInternalConns');
+    const elTot = document.getElementById('apiKpiTotalConns');
+    const elUpd = document.getElementById('apiKpiLastUpdated');
+
+    if (elInet) elInet.textContent = formatBytes(s.internetBytes);
+    if (elInetC) elInetC.textContent = `${s.internetConnections || 0} conexiones activas`;
+    if (elInt) elInt.textContent = formatBytes(s.internalBytes);
+    if (elIntC) elIntC.textContent = `${s.internalConnections || 0} conexiones activas`;
+    if (elTot) elTot.textContent = String(s.totalConnections || 0);
+    if (elUpd) elUpd.textContent = snap.lastUpdated ? `Actualizado: ${new Date(snap.lastUpdated).toLocaleTimeString()}` : 'Sin datos';
+
+    const nowTs = Date.now();
+    if (window.__loadDeviceTraffic && (nowTs - lastDeviceTrafficFetchAt >= 10000)) {
+      lastDeviceTrafficFetchAt = nowTs;
+      window.__loadDeviceTraffic();
+    }
+
+    const destEl = document.getElementById('apiTopDestinations');
+    if (destEl) {
+      destEl.innerHTML = (s.topDestinations || []).length
+        ? s.topDestinations.map((d) => `<div class="api-list-item"><span>${formatDestLabel(d.ip)}</span><strong>${formatBytes(d.bytes)}</strong></div>`).join('')
+        : '<div class="muted">Sin datos de destino</div>';
+    }
+
+    const ifBody = document.getElementById('apiInterfacesBody');
+    if (ifBody) {
+      lastSnapshot = snap;
+      if (Array.isArray(snap.monitoredInterfaces)) {
+        currentMonitoredInterfaces = snap.monitoredInterfaces;
+      }
+      const ifaces = snap.interfaces || [];
+      lastAllInterfaces = ifaces;
+
+      const hasFilter = currentMonitoredInterfaces.length > 0;
+      const monitoredSet = new Set(currentMonitoredInterfaces);
+      const monitoredIfaces = ifaces.filter((i) =>
+        i.monitored !== undefined ? i.monitored : (!hasFilter || monitoredSet.has(i.name))
+      );
+
+      const filterSummaryEl = document.getElementById('apiIfaceFilterSummary');
+      if (filterSummaryEl) {
+        filterSummaryEl.textContent = hasFilter
+          ? `Monitorizando ${monitoredIfaces.length} de ${ifaces.length} interfaces`
+          : `Monitorizando todas (${ifaces.length} interfaces · sin filtro)`;
+      }
+
+      const activeIfaces = monitoredIfaces.filter((i) => !i.disabled && i.running);
+      const downIfaces = monitoredIfaces.filter((i) => !i.disabled && !i.running);
+      const downWanCount = downIfaces.filter((i) => i.isWan).length;
+      const totalRxBps = monitoredIfaces.reduce((acc, i) => acc + (i.rxBps || 0), 0);
+      const totalTxBps = monitoredIfaces.reduce((acc, i) => acc + (i.txBps || 0), 0);
+
+      const elUp = document.getElementById('apiIfaceCountUp');
+      const elTotIf = document.getElementById('apiIfaceCountTotal');
+      const elDown = document.getElementById('apiIfaceCountDown');
+      const elDownWan = document.getElementById('apiIfaceDownWan');
+      const elTotBps = document.getElementById('apiIfaceTotalBps');
+      const elTotBpsSub = document.getElementById('apiIfaceTotalBpsSub');
+
+      if (elUp) elUp.textContent = String(activeIfaces.length);
+      if (elTotIf) {
+        elTotIf.textContent = hasFilter
+          ? `${monitoredIfaces.length} monitorizadas (${ifaces.length} totales)`
+          : `${ifaces.length} totales`;
+      }
+      if (elDown) {
+        elDown.textContent = String(downIfaces.length);
+        elDown.style.color = downIfaces.length > 0 ? '#ef4444' : '';
+      }
+      if (elDownWan) elDownWan.textContent = `${downWanCount} WAN afectadas`;
+      if (elTotBps) elTotBps.textContent = formatBps(totalRxBps + totalTxBps);
+      if (elTotBpsSub) elTotBpsSub.textContent = `Rx ${formatBps(totalRxBps)} · Tx ${formatBps(totalTxBps)}`;
+
+      const barsEl = document.getElementById('apiIfaceTrafficBars');
+      if (barsEl) {
+        const sorted = [...monitoredIfaces]
+          .filter((i) => !i.disabled)
+          .sort((a, b) => (b.rxBps + b.txBps) - (a.rxBps + a.txBps))
+          .slice(0, 6);
+        const maxBps = Math.max(1, ...sorted.map((i) => (i.rxBps || 0) + (i.txBps || 0)));
+        barsEl.innerHTML = sorted.length
+          ? sorted
+              .map((i) => {
+                const total = (i.rxBps || 0) + (i.txBps || 0);
+                const pct = Math.min(100, Math.round((total / maxBps) * 100));
+                return `<div style="margin-bottom:8px;">
+                  <div class="api-list-item" style="margin-bottom:4px;">
+                    <span><strong>${escapeHtml(i.name)}</strong> ${i.isWan ? '<span class="tab-badge">WAN</span>' : ''} ${i.running ? '' : '🔴'}</span>
+                    <strong>${formatBps(total)}</strong>
+                  </div>
+                  <div style="height:6px;background:rgba(148,163,184,0.2);border-radius:4px;overflow:hidden;">
+                    <div style="height:100%;width:${pct}%;background:${i.running ? '#38bdf8' : '#ef4444'};border-radius:4px;"></div>
+                  </div>
+                </div>`;
+              })
+              .join('')
+          : '<div class="muted">Sin interfaces activas monitorizadas</div>';
+      }
+
+      const eventsEl = document.getElementById('apiIfaceEventsList');
+      if (eventsEl) {
+        const evs = (snap.interfaceEvents || []).filter((ev) => !hasFilter || monitoredSet.has(ev.iface));
+        eventsEl.innerHTML = evs.length
+          ? evs
+              .slice(0, 10)
+              .map((ev) => {
+                const time = ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString() : '--:--:--';
+                const badge = ev.event === 'down' ? '🔴 Caída' : '🟢 Recuperada';
+                return `<div class="api-list-item">
+                  <span>${badge} · <strong>${escapeHtml(ev.iface)}</strong> ${ev.isWan ? '<span class="tab-badge">WAN</span>' : ''}</span>
+                  <span class="muted">${escapeHtml(time)}</span>
+                </div>`;
+              })
+              .join('')
+          : '<div class="muted">Sin cambios de estado registrados</div>';
+      }
+
+      const showUnmonitored = Boolean(document.getElementById('chkShowUnmonitoredIfaces')?.checked);
+      const tableIfaces = showUnmonitored ? ifaces : monitoredIfaces;
+
+      const isFleetView = getActiveRouterId() === 'all';
+      ifBody.innerHTML = tableIfaces.length
+        ? tableIfaces
+            .map((i) => {
+              const isMonitored = i.monitored !== undefined ? i.monitored : (!hasFilter || monitoredSet.has(i.name));
+              const rowStyle = !isMonitored ? ' style="opacity:0.55;"' : '';
+              const unmonBadge = !isMonitored ? ' <span class="muted" style="font-size:0.75rem;">(No monitorizada)</span>' : '';
+              const routerBadge = isFleetView && i.sourceRouterName ? `<span class="router-chip">${escapeHtml(i.sourceRouterName)}</span>` : '';
+              const errs = (i.rxErrors || 0) + (i.txErrors || 0);
+              const drops = (i.rxDrops || 0) + (i.txDrops || 0);
+              const downs = i.linkDowns || 0;
+              return `<tr${rowStyle}>
+                <td><strong>${escapeHtml(i.name)}</strong> ${i.isWan ? '<span class="tab-badge">WAN</span>' : ''}${routerBadge}${unmonBadge}</td>
+                <td>${escapeHtml(i.type)}</td>
+                <td>${i.disabled ? 'Deshabilitada' : i.running ? '🟢 Activa' : '🔴 Caída / Inactiva'}</td>
+                <td>${formatBps(i.rxBps)}</td>
+                <td>${formatBps(i.txBps)}</td>
+                <td>${formatBytes(i.rxBytes)}</td>
+                <td>${formatBytes(i.txBytes)}</td>
+                <td class="${errs > 0 ? 'metric-alert-cell' : 'muted'}">${i.rxErrors || 0} / ${i.txErrors || 0}</td>
+                <td class="${drops > 0 ? 'metric-alert-cell' : 'muted'}">${drops}</td>
+                <td class="${downs > 0 ? 'metric-warn-cell' : 'muted'}">${downs}</td>
+              </tr>`;
+            })
+            .join('')
+        : '<tr><td colspan="10" class="muted">Sin interfaces disponibles</td></tr>';
+    }
+
+    // Salud y Parametros del Router
+    const sys = snap.system || {};
+    const elCpu = document.getElementById('apiRouterCpu');
+    const elCpuSub = document.getElementById('apiRouterCpuSub');
+    const elCpuTile = document.getElementById('apiRouterCpuTile');
+    const elMem = document.getElementById('apiRouterMem');
+    const elMemSub = document.getElementById('apiRouterMemSub');
+    const elMemTile = document.getElementById('apiRouterMemTile');
+    const elDisk = document.getElementById('apiRouterDisk');
+    const elDiskSub = document.getElementById('apiRouterDiskSub');
+    const elDiskTile = document.getElementById('apiRouterDiskTile');
+    const elUp = document.getElementById('apiRouterUptime');
+    const elVer = document.getElementById('apiRouterVersion');
+    const elArch = document.getElementById('apiRouterArch');
+    const elBoard = document.getElementById('apiRouterBoard');
+    const elWanIp = document.getElementById('apiRouterWanIp');
+
+    const elWanBadge = document.getElementById('apiRouterWanBadge');
+    const elWanChanges = document.getElementById('apiRouterWanChanges');
+    const elWgBadge = document.getElementById('apiRouterWireguardBadge');
+    const elBlBadge = document.getElementById('apiRouterBlacklistBadge');
+
+    const hasCpu = sys['cpu-load'] !== undefined;
+    const cpuPct = hasCpu ? (Number(sys['cpu-load']) || 0) : null;
+    if (elCpu) elCpu.textContent = cpuPct !== null ? `${cpuPct}%` : '--';
+    if (elCpuSub) {
+      const cores = sys['cpu-count'] ? Number(sys['cpu-count']) : 0;
+      const freq = sys['cpu-frequency'] ? Number(sys['cpu-frequency']) : 0;
+      if (cores && freq) {
+        elCpuSub.textContent = `${cores}× ${freq} MHz`;
+      } else if (cores) {
+        elCpuSub.textContent = `${cores} núcleos`;
+      } else {
+        elCpuSub.textContent = hasCpu ? 'Carga actual' : '--';
+      }
+    }
+    if (elCpuTile) {
+      elCpuTile.title = hasCpu
+        ? `Carga CPU: ${cpuPct}%${sys.cpu ? ` · ${sys.cpu}` : ''}`
+        : 'Sin datos de CPU';
+    }
+
+    const totalMem = Number(sys['total-memory']) || 0;
+    const freeMem = sys['free-memory'] !== undefined ? Math.max(0, Number(sys['free-memory']) || 0) : null;
+    if (totalMem > 0 && freeMem !== null) {
+      const usedMem = Math.max(0, totalMem - freeMem);
+      const memUsedPct = Math.max(0, Math.min(100, Math.round((usedMem / totalMem) * 100)));
+      if (elMem) elMem.textContent = `${memUsedPct}%`;
+      if (elMemSub) elMemSub.textContent = formatCompactMemPair(usedMem, totalMem);
+      if (elMemTile) {
+        elMemTile.title = `Usada: ${formatBytes(usedMem)} · Libre: ${formatBytes(freeMem)} · Total: ${formatBytes(totalMem)}`;
+      }
+    } else {
+      if (elMem) elMem.textContent = '--';
+      if (elMemSub) elMemSub.textContent = '--';
+      if (elMemTile) elMemTile.title = '';
+    }
+
+    const totalDisk = Number(sys['total-hdd-space']) || 0;
+    const freeDisk = sys['free-hdd-space'] !== undefined ? Math.max(0, Number(sys['free-hdd-space']) || 0) : null;
+    if (totalDisk > 0 && freeDisk !== null) {
+      const usedDisk = Math.max(0, totalDisk - freeDisk);
+      const diskUsedPct = Math.max(0, Math.min(100, Math.round((usedDisk / totalDisk) * 100)));
+      if (elDisk) elDisk.textContent = `${diskUsedPct}%`;
+      if (elDiskSub) elDiskSub.textContent = formatCompactMemPair(usedDisk, totalDisk);
+      if (elDiskTile) {
+        elDiskTile.title = `Usado: ${formatBytes(usedDisk)} · Libre: ${formatBytes(freeDisk)} · Total: ${formatBytes(totalDisk)}`;
+      }
+    } else {
+      if (elDisk) elDisk.textContent = '--';
+      if (elDiskSub) elDiskSub.textContent = '--';
+      if (elDiskTile) elDiskTile.title = '';
+    }
+
+    if (elUp) elUp.textContent = sys.uptime || '--';
+    if (elVer) elVer.textContent = sys.version ? `RouterOS ${sys.version}` : '--';
+    if (elArch) elArch.textContent = sys['architecture-name'] || '--';
+    if (elBoard) elBoard.textContent = sys['board-name'] || '--';
+    if (elWanIp) elWanIp.textContent = snap.wanIp || 'Sin detectar';
+    if (elWanBadge) {
+      elWanBadge.textContent = snap.status === 'connected' ? 'ONLINE' : 'API';
+      elWanBadge.className = `tel-status-pill ${snap.status === 'connected' ? 'up' : snap.status === 'error' ? 'down' : 'unknown'}`;
+    }
+    if (elWanChanges) {
+      const changesCount = Array.isArray(snap.wanIpHistory) ? snap.wanIpHistory.length : 0;
+      elWanChanges.textContent = `${changesCount} cambios`;
+    }
+    if (elWgBadge) {
+      const wgCount = Array.isArray(snap.wireguardPeers) ? snap.wireguardPeers.length : 0;
+      elWgBadge.textContent = `WG: ${wgCount} peers`;
+    }
+    if (elBlBadge) {
+      const blTotal = snap.blacklist?.total || 0;
+      elBlBadge.textContent = `BL: ${blTotal} IPs`;
+    }
+
+    const nwEl = document.getElementById('apiRouterNetwatch');
+    if (nwEl) {
+      const nw = snap.netwatch || [];
+      nwEl.innerHTML = nw.length
+        ? nw.map((n) => `<div class="api-list-item"><span>${escapeHtml(n.host)} ${n.comment ? `(${escapeHtml(n.comment)})` : ''}</span><strong>${n.status === 'up' ? '🟢 UP' : n.status === 'down' ? '🔴 DOWN' : escapeHtml(n.status)}</strong></div>`).join('')
+        : '<div class="muted">Sin sondas Netwatch configuradas</div>';
+    }
+
+    const senEl = document.getElementById('apiRouterSensors');
+    if (senEl) {
+      const sen = snap.health || [];
+      senEl.innerHTML = sen.length
+        ? sen.map((h) => `<div class="api-list-item"><span>${escapeHtml(h.name)}</span><strong>${escapeHtml(h.value)} ${escapeHtml(h.type)}</strong></div>`).join('')
+        : '<div class="muted">Sin sensores disponibles</div>';
+    }
+
+    if (window.__onDevicesDataUpdated) {
+      window.__onDevicesDataUpdated();
+    }
+    if (window.__onVisualizationsUpdate) {
+      window.__onVisualizationsUpdate(snap);
+    }
+  }
+
+  function formatUptime(sec) {
+    const s = Number(sec) || 0;
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+
+  function renderVmMetrics(vm) {
+    if (!vm) return;
+    const elCpu = document.getElementById('vmCpuUsage');
+    const elCpuMeta = document.getElementById('vmCpuMeta');
+    const elRam = document.getElementById('vmRamUsage');
+    const elRamMeta = document.getElementById('vmRamMeta');
+    const elDisk = document.getElementById('vmDiskUsage');
+    const elDiskMeta = document.getElementById('vmDiskMeta');
+    const elUp = document.getElementById('vmUptime');
+    const elHost = document.getElementById('vmHostMeta');
+
+    if (elCpu) elCpu.textContent = `${vm.cpuUsagePercent ?? 0}%`;
+    if (elCpuMeta) elCpuMeta.textContent = `${vm.cpuCount || 0} núcleos · Load: ${(vm.loadAvg || []).join(', ')}`;
+    if (elRam) elRam.textContent = `${vm.memory?.usedPercent ?? 0}%`;
+    if (elRamMeta) elRamMeta.textContent = `${formatBytes(vm.memory?.usedBytes)} / ${formatBytes(vm.memory?.totalBytes)}`;
+    if (elDisk) elDisk.textContent = `${vm.disk?.usedPercent ?? 0}%`;
+    if (elDiskMeta) elDiskMeta.textContent = `${formatBytes(vm.disk?.usedBytes)} / ${formatBytes(vm.disk?.totalBytes)}`;
+    if (elUp) elUp.textContent = formatUptime(vm.uptimeSeconds);
+    if (elHost) elHost.textContent = `${vm.hostname || ''} · ${vm.platform || ''}`;
+  }
+
+  async function loadRouters() {
+    try {
+      const data = await apiFetch('/api/mikrotik/routers');
+      routersList = Array.isArray(data.routers) ? data.routers : [];
+      defaultRouterId = data.defaultRouterId || (routersList[0]?.id) || 'default';
+
+      if (activeRouterId === 'all' && routersList.length < 2) {
+        activeRouterId = defaultRouterId;
+      } else if (activeRouterId && activeRouterId !== 'all' && !routersList.some((r) => r.id === activeRouterId)) {
+        activeRouterId = defaultRouterId;
+      } else if (!activeRouterId) {
+        activeRouterId = defaultRouterId;
+      }
+      renderRouterSelector();
+      renderFleetCards();
+    } catch (_) {}
+  }
+
+  async function refreshSnapshot() {
+    try {
+      const rid = getActiveRouterId();
+      const [snap, vm] = await Promise.all([
+        apiFetch(`/api/mikrotik/snapshot?routerId=${encodeURIComponent(rid)}`),
+        apiFetch('/api/vm/metrics').catch(() => null),
+      ]);
+      renderSnapshot(snap);
+      renderVmMetrics(vm);
+    } catch (_) {}
+  }
+
+  function setActiveRouterId(nextId) {
+    const clean = String(nextId || '').trim() || defaultRouterId || 'default';
+    activeRouterId = clean;
+    localStorage.setItem('mikrovigia_active_router', activeRouterId);
+    renderRouterSelector();
+    renderFleetCards();
+    refreshSnapshot();
+    if (typeof window.__loadDeviceTraffic === 'function') window.__loadDeviceTraffic();
+    if (typeof window.__refreshMetricsHistory === 'function') window.__refreshMetricsHistory(true);
+    if (typeof window.__onActiveRouterChanged === 'function') window.__onActiveRouterChanged(activeRouterId);
+  }
+
+  window.__getActiveRouterId = getActiveRouterId;
+  window.__setActiveRouterId = setActiveRouterId;
+  window.__getRoutersList = () => routersList;
+  window.__onMikroTikFleet = (routers, defId) => {
+    if (Array.isArray(routers)) routersList = routers;
+    if (defId) defaultRouterId = defId;
+    if (activeRouterId === 'all' && routersList.length < 2) {
+      activeRouterId = defaultRouterId;
+    } else if (activeRouterId && activeRouterId !== 'all' && !routersList.some((r) => r.id === activeRouterId)) {
+      activeRouterId = defaultRouterId;
+    }
+    renderRouterSelector();
+    renderFleetCards();
+  };
+
+  function initApiV2() {
+    // Subtabs
+    document.querySelectorAll('.api-subtab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.api-subtab').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.api-subpanel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        const target = document.getElementById(`subpanel-${btn.getAttribute('data-subtab')}`);
+        if (target) target.classList.add('active');
+      });
+    });
+
+    // Refresh
+    document.getElementById('btnApiRefresh')?.addEventListener('click', refreshSnapshot);
+
+    // Config Modal (Multi-Router Manager)
+    const modal = document.getElementById('apiConfigModal');
+    const feedback = document.getElementById('apiConfigFeedback');
+    const cfgTlsEl = document.getElementById('cfgTls');
+    const cfgPortEl = document.getElementById('cfgPort');
+    const cfgHelpSnippet = document.getElementById('cfgHelpSnippet');
+    const routersManagerList = document.getElementById('routersManagerList');
+    const routerFormTitle = document.getElementById('routerFormTitle');
+    const btnDeleteRouter = document.getElementById('btnApiDeleteRouter');
+
+    function updateApiConfigHelp() {
+      if (!cfgHelpSnippet) return;
+      const rawHost = window.location.hostname || '';
+      const serverIp = (!rawHost || rawHost === 'localhost' || rawHost === '127.0.0.1') ? 'IP_SERVIDOR' : rawHost;
+      const useTls = cfgTlsEl?.value === 'true';
+      if (useTls) {
+        cfgHelpSnippet.textContent = `# 1. Crear y firmar CA local (si no tienes una)
+/certificate add name=mikrovigia-ca common-name=mikrovigia-ca days-valid=3650 key-usage=key-cert-sign,crl-sign
+/certificate sign mikrovigia-ca
+
+# 2. Crear y firmar certificado de servidor con la CA
+/certificate add name=mikrovigia-api common-name=mikrotik-api days-valid=3650 key-usage=tls-server
+/certificate sign mikrovigia-api ca=mikrovigia-ca
+
+# 3. Habilitar API-SSL y usuario (omitir usuario si ya existe)
+/ip service enable api-ssl
+/ip service set api-ssl port=8729 certificate=mikrovigia-api address=${serverIp}/32
+/user group add name=mikrovigia policy=read,api
+/user add name=mikrovigia group=mikrovigia password="TU_PASSWORD"`;
+      } else {
+        cfgHelpSnippet.textContent = `/ip service enable api
+/ip service set api port=8728 address=${serverIp}/32
+/user group add name=mikrovigia policy=read,api
+/user add name=mikrovigia group=mikrovigia password="TU_PASSWORD"`;
+      }
+    }
+
+    cfgTlsEl?.addEventListener('change', () => {
+      if (cfgPortEl) {
+        const curPort = String(cfgPortEl.value || '').trim();
+        if (cfgTlsEl.value === 'true' && (curPort === '' || curPort === '8728')) {
+          cfgPortEl.value = '8729';
+        } else if (cfgTlsEl.value === 'false' && (curPort === '' || curPort === '8729')) {
+          cfgPortEl.value = '8728';
+        }
+      }
+      updateApiConfigHelp();
+    });
+
+    function renderRoutersManagerList(selectedId) {
+      if (!routersManagerList) return;
+      if (!routersList.length) {
+        routersManagerList.innerHTML = '<div class="muted" style="font-size:0.82rem;">Sin routers configurados. Crea el primero.</div>';
+        return;
+      }
+      routersManagerList.innerHTML = routersList.map((r) => {
+        const icon = r.status === 'connected' ? '🟢' : r.status === 'error' ? '🔴' : r.status === 'paused' ? '⏸️' : '⚪';
+        const isActive = selectedId && selectedId === r.id ? 'active' : '';
+        return `
+          <button type="button" class="router-list-item ${isActive}" data-manager-router-id="${escapeHtml(r.id)}">
+            <div class="router-list-item-top">
+              <span>${icon}</span>
+              <span>${escapeHtml(r.displayName)}</span>
+            </div>
+            <div class="router-list-item-sub mono">${escapeHtml(r.host || '--')}:${r.port || 8728}${r.useTls ? ' (TLS)' : ''}</div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    async function populateRouterForm(targetId) {
+      const cfgRouterIdEl = document.getElementById('cfgRouterId');
+      const isNew = !targetId || targetId === '__new__';
+      renderRoutersManagerList(isNew ? '' : targetId);
+      if (feedback) feedback.textContent = '';
+
+      if (isNew) {
+        if (cfgRouterIdEl) cfgRouterIdEl.value = '';
+        if (routerFormTitle) routerFormTitle.textContent = 'Añadir nuevo router MikroTik';
+        document.getElementById('cfgName').value = '';
+        document.getElementById('cfgHost').value = '';
+        document.getElementById('cfgPort').value = 8729;
+        document.getElementById('cfgTls').value = 'true';
+        document.getElementById('cfgUser').value = 'mikrovigia';
+        document.getElementById('cfgPassword').value = '';
+        document.getElementById('cfgWan').value = 'ether1,pppoe-out1';
+        document.getElementById('cfgPollInterval').value = 5;
+        document.getElementById('cfgEnabled').value = 'true';
+        btnDeleteRouter?.classList.add('hidden');
+        updateApiConfigHelp();
+        return;
+      }
+
+      try {
+        const cfg = await apiFetch(`/api/mikrotik/config?routerId=${encodeURIComponent(targetId)}`);
+        if (cfgRouterIdEl) cfgRouterIdEl.value = cfg.id || targetId;
+        if (routerFormTitle) routerFormTitle.textContent = `Editar router: ${cfg.name || cfg.host || targetId}`;
+        document.getElementById('cfgName').value = cfg.name || '';
+        document.getElementById('cfgHost').value = cfg.host || '';
+        document.getElementById('cfgPort').value = cfg.port || (cfg.useTls ? 8729 : 8728);
+        document.getElementById('cfgTls').value = String(Boolean(cfg.useTls));
+        document.getElementById('cfgUser').value = cfg.user || 'mikrovigia';
+        document.getElementById('cfgPassword').value = '';
+        document.getElementById('cfgWan').value = (cfg.wanInterfaces || []).join(',');
+        document.getElementById('cfgPollInterval').value = Math.max(2, Math.round((cfg.pollIntervalMs || 5000) / 1000));
+        document.getElementById('cfgEnabled').value = String(cfg.enabled !== false);
+        if (routersList.some((r) => r.id === (cfg.id || targetId))) {
+          btnDeleteRouter?.classList.remove('hidden');
+        } else {
+          btnDeleteRouter?.classList.add('hidden');
+        }
+      } catch (_) {}
+      updateApiConfigHelp();
+    }
+
+    async function openApiConfigModal(editRouterId = null) {
+      await loadRouters();
+      let target = editRouterId;
+      if (!target) {
+        const cur = getActiveRouterId();
+        if (cur && cur !== 'all' && routersList.some((r) => r.id === cur)) {
+          target = cur;
+        } else if (routersList.length > 0) {
+          target = routersList[0].id;
+        } else {
+          target = '__new__';
+        }
+      }
+      await populateRouterForm(target);
+      modal?.classList.remove('hidden');
+    }
+
+    document.getElementById('routerSelector')?.addEventListener('change', (e) => {
+      setActiveRouterId(e.target.value);
+    });
+
+    document.getElementById('fleetCardsGrid')?.addEventListener('click', (e) => {
+      const editBtn = e.target.closest('.fleet-card-edit-btn[data-edit-router]');
+      if (editBtn) {
+        e.stopPropagation();
+        openApiConfigModal(editBtn.getAttribute('data-edit-router'));
+        return;
+      }
+      const card = e.target.closest('.fleet-card[data-router-id]');
+      if (card) {
+        setActiveRouterId(card.getAttribute('data-router-id'));
+      }
+    });
+
+    routersManagerList?.addEventListener('click', (e) => {
+      const item = e.target.closest('.router-list-item[data-manager-router-id]');
+      if (item) {
+        populateRouterForm(item.getAttribute('data-manager-router-id'));
+      }
+    });
+
+    document.getElementById('btnManageRouters')?.addEventListener('click', () => openApiConfigModal());
+    document.getElementById('btnApiConfigOpen')?.addEventListener('click', () => openApiConfigModal());
+    document.getElementById('btnWelcomeConfigApi')?.addEventListener('click', () => openApiConfigModal());
+    document.getElementById('btnFleetAddRouter')?.addEventListener('click', () => openApiConfigModal('__new__'));
+    document.getElementById('btnNewRouter')?.addEventListener('click', () => populateRouterForm('__new__'));
+
+    document.getElementById('btnApiConfigClose')?.addEventListener('click', () => modal?.classList.add('hidden'));
+    document.getElementById('btnApiConfigCloseIcon')?.addEventListener('click', () => modal?.classList.add('hidden'));
+
+    document.getElementById('btnApiTest')?.addEventListener('click', async () => {
+      if (feedback) feedback.textContent = 'Probando conexión...';
+      try {
+        const rid = document.getElementById('cfgRouterId')?.value || '';
+        const payload = {
+          host: document.getElementById('cfgHost').value,
+          port: Number(document.getElementById('cfgPort').value),
+          useTls: document.getElementById('cfgTls').value === 'true',
+          user: document.getElementById('cfgUser').value,
+          password: document.getElementById('cfgPassword').value,
+        };
+        const url = rid ? `/api/mikrotik/routers/${encodeURIComponent(rid)}/test` : '/api/mikrotik/test';
+        const res = await apiFetch(url, { method: 'POST', body: JSON.stringify(payload) });
+        if (feedback) feedback.textContent = `✅ Conectado a ${res.system?.['board-name'] || 'MikroTik'} (RouterOS ${res.system?.version || ''})`;
+      } catch (err) {
+        if (feedback) feedback.textContent = `❌ Error: ${err.message}`;
+      }
+    });
+
+    btnDeleteRouter?.addEventListener('click', async () => {
+      const rid = document.getElementById('cfgRouterId')?.value || '';
+      if (!rid) return;
+      const label = document.getElementById('cfgName')?.value || document.getElementById('cfgHost')?.value || rid;
+      if (!confirm(`¿Eliminar el router "${label}" de MikroVigia?`)) return;
+      try {
+        await apiFetch(`/api/mikrotik/routers/${encodeURIComponent(rid)}`, { method: 'DELETE' });
+        await loadRouters();
+        if (routersList.length > 0) {
+          await populateRouterForm(routersList[0].id);
+        } else {
+          await populateRouterForm('__new__');
+        }
+        refreshSnapshot();
+      } catch (err) {
+        if (feedback) feedback.textContent = `❌ Error eliminando: ${err.message}`;
+      }
+    });
+
+    document.getElementById('apiConfigForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const rid = document.getElementById('cfgRouterId')?.value || '';
+        const payload = {
+          name: document.getElementById('cfgName').value,
+          host: document.getElementById('cfgHost').value,
+          port: Number(document.getElementById('cfgPort').value),
+          useTls: document.getElementById('cfgTls').value === 'true',
+          user: document.getElementById('cfgUser').value,
+          password: document.getElementById('cfgPassword').value,
+          wanInterfaces: document.getElementById('cfgWan').value,
+          pollIntervalMs: Math.max(2, Number(document.getElementById('cfgPollInterval').value) || 5) * 1000,
+          enabled: document.getElementById('cfgEnabled').value === 'true',
+        };
+        if (rid) {
+          await apiFetch(`/api/mikrotik/routers/${encodeURIComponent(rid)}`, { method: 'PUT', body: JSON.stringify(payload) });
+          activeRouterId = rid;
+        } else {
+          const res = await apiFetch('/api/mikrotik/routers', { method: 'POST', body: JSON.stringify(payload) });
+          if (res?.router?.id) activeRouterId = res.router.id;
+        }
+        localStorage.setItem('mikrovigia_active_router', activeRouterId);
+        await loadRouters();
+        modal?.classList.add('hidden');
+        setTimeout(() => {
+          refreshSnapshot();
+          if (typeof window.__onActiveRouterChanged === 'function') window.__onActiveRouterChanged(activeRouterId);
+        }, 600);
+      } catch (err) {
+        if (feedback) feedback.textContent = `❌ Error guardando: ${err.message}`;
+      }
+    });
+
+    // Selector de Interfaces Activas
+    function renderIfaceSelectorGrid() {
+      const grid = document.getElementById('ifaceSelectorGrid');
+      const feedbackEl = document.getElementById('ifaceSelectorFeedback');
+      if (feedbackEl) feedbackEl.textContent = '';
+      if (!grid) return;
+      if (!lastAllInterfaces.length) {
+        grid.innerHTML = '<div class="muted">Esperando interfaces del router...</div>';
+        return;
+      }
+      const selectedSet = new Set(currentMonitoredInterfaces);
+      grid.innerHTML = lastAllInterfaces
+        .map((i) => {
+          const checked = selectedSet.has(i.name) ? 'checked' : '';
+          const statusIcon = i.disabled ? '⏸️' : i.running ? '🟢' : '🔴';
+          const wanBadge = i.isWan ? ' <span class="tab-badge">WAN</span>' : '';
+          return `<label style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid rgba(148,163,184,0.25);border-radius:6px;cursor:pointer;font-size:0.85rem;">
+            <input type="checkbox" class="iface-monitor-chk" value="${escapeHtml(i.name)}" ${checked} />
+            <span>${statusIcon} <strong>${escapeHtml(i.name)}</strong>${wanBadge} <span class="muted">(${escapeHtml(i.type)})</span></span>
+          </label>`;
+        })
+        .join('');
+    }
+
+    document.getElementById('btnToggleIfaceSelector')?.addEventListener('click', () => {
+      const panel = document.getElementById('ifaceSelectorPanel');
+      if (!panel) return;
+      const isOpening = panel.classList.contains('hidden');
+      panel.classList.toggle('hidden');
+      if (isOpening) renderIfaceSelectorGrid();
+    });
+
+    document.getElementById('btnIfaceSelectRunning')?.addEventListener('click', () => {
+      const runningSet = new Set(lastAllInterfaces.filter((i) => !i.disabled && i.running).map((i) => i.name));
+      document.querySelectorAll('.iface-monitor-chk').forEach((chk) => {
+        chk.checked = runningSet.has(chk.value);
+      });
+    });
+
+    document.getElementById('btnIfaceSelectAll')?.addEventListener('click', () => {
+      document.querySelectorAll('.iface-monitor-chk').forEach((chk) => {
+        chk.checked = true;
+      });
+    });
+
+    document.getElementById('btnIfaceSelectNone')?.addEventListener('click', () => {
+      document.querySelectorAll('.iface-monitor-chk').forEach((chk) => {
+        chk.checked = false;
+      });
+    });
+
+    document.getElementById('btnIfaceSaveSelection')?.addEventListener('click', async () => {
+      const feedbackEl = document.getElementById('ifaceSelectorFeedback');
+      const rid = getActiveRouterId();
+      if (!rid || rid === 'all') {
+        if (feedbackEl) feedbackEl.textContent = '⚠️ Selecciona un router específico para guardar interfaces.';
+        return;
+      }
+      const selected = Array.from(document.querySelectorAll('.iface-monitor-chk:checked')).map((chk) => chk.value);
+      if (feedbackEl) feedbackEl.textContent = 'Guardando selección...';
+      try {
+        await apiFetch('/api/mikrotik/config', {
+          method: 'POST',
+          body: JSON.stringify({ routerId: rid, monitoredInterfaces: selected }),
+        });
+        currentMonitoredInterfaces = selected;
+        if (feedbackEl) {
+          feedbackEl.textContent = selected.length
+            ? `✅ Guardado: monitorizando ${selected.length} interfaz(ces).`
+            : '✅ Guardado: sin filtro (monitorizando todas las interfaces).';
+        }
+        await refreshSnapshot();
+        setTimeout(() => {
+          document.getElementById('ifaceSelectorPanel')?.classList.add('hidden');
+        }, 700);
+      } catch (err) {
+        if (feedbackEl) feedbackEl.textContent = `❌ Error: ${err.message}`;
+      }
+    });
+
+    document.getElementById('chkShowUnmonitoredIfaces')?.addEventListener('change', () => {
+      if (lastSnapshot) renderSnapshot(lastSnapshot);
+    });
+
+    window.__onMikroTikUpdate = (snap) => {
+      if (!snap) return;
+      const cur = getActiveRouterId();
+      if (cur === 'all') {
+        const now = Date.now();
+        if (now - lastFleetRefreshAt >= 3000) {
+          lastFleetRefreshAt = now;
+          lastWsSnapshotAt = now;
+          refreshSnapshot();
+        }
+        return;
+      }
+      if (!snap.routerId || snap.routerId === cur) {
+        lastWsSnapshotAt = Date.now();
+        renderSnapshot(snap);
+      } else {
+        // Actualizar tarjeta de flota en segundo plano sin pisar el snapshot activo
+        const idx = routersList.findIndex((r) => r.id === snap.routerId);
+        if (idx !== -1) {
+          const sys = snap.system || {};
+          routersList[idx] = {
+            ...routersList[idx],
+            status: snap.status,
+            cpuLoad: sys['cpu-load'] !== undefined ? Number(sys['cpu-load']) || 0 : routersList[idx].cpuLoad,
+            wanIp: snap.wanIp || routersList[idx].wanIp,
+            devicesCount: Array.isArray(snap.devices) ? snap.devices.length : routersList[idx].devicesCount,
+          };
+          renderRouterSelector();
+          renderFleetCards();
+        }
+      }
+    };
+    window.__refreshApiSnapshot = () => {
+      loadRouters().then(refreshSnapshot);
+    };
+
+    loadRouters().then(refreshSnapshot);
+    setInterval(() => {
+      apiFetch('/api/vm/metrics').then(renderVmMetrics).catch(() => {});
+      if (Date.now() - lastWsSnapshotAt > 25000) {
+        refreshSnapshot();
+      }
+    }, 30000);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initApiV2);
+  } else {
+    initApiV2();
+  }
+})();
+
+// === Consumo acumulado por equipo (24h / Total Historico en MongoDB) ===
+(function initDeviceTraffic() {
+  let currentRange = '24h';
+  const btn24h = document.getElementById('btnTraffic24h');
+  const btnTotal = document.getElementById('btnTrafficTotal');
+  const btnReset = document.getElementById('btnTrafficReset');
+  const winEl = document.getElementById('apiDeviceTrafficWindow');
+  const listEl = document.getElementById('apiTopTalkers');
+
+  function formatBytesLocal(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1048576) return `${(n / 1024).toFixed(2)} KB`;
+    if (n < 1073741824) return `${(n / 1048576).toFixed(2)} MB`;
+    return `${(n / 1073741824).toFixed(2)} GB`;
+  }
+
+  function esc(str) {
+    return String(str || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  async function loadDeviceTraffic() {
+    if (!listEl) return;
+    try {
+      const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'default';
+      const res = await fetch(`/api/mikrotik/device-traffic?range=${currentRange}&routerId=${encodeURIComponent(rid)}`, { credentials: 'same-origin' });
+      if (!res.ok) {
+        if (res.status !== 401) {
+          listEl.innerHTML = `<div class="muted">Sin datos disponibles (HTTP ${res.status}).</div>`;
+        }
+        return;
+      }
+      const data = await res.json();
+      if (!data.success) {
+        listEl.innerHTML = `<div class="muted">${esc(data.error || 'Error al cargar consumo.')}</div>`;
+        return;
+      }
+
+      if (winEl) {
+        if (currentRange === '24h' && data.windowStart) {
+          winEl.textContent = `Últimas 24h (desde ${new Date(data.windowStart).toLocaleString()})`;
+        } else {
+          winEl.textContent = 'Total histórico acumulado';
+        }
+      }
+
+      const devices = data.devices || [];
+      window.__deviceTrafficMap = new Map(devices.map((d) => [d.ip, d]));
+      if (window.__onDevicesDataUpdated) {
+        window.__onDevicesDataUpdated();
+      }
+
+      if (!devices.length) {
+        listEl.innerHTML = '<div class="muted">Sin consumo registrado todavía</div>';
+        return;
+      }
+
+      listEl.innerHTML = devices.slice(0, 20).map((d) => {
+        const info = typeof window.__resolveDeviceInfo === 'function' ? window.__resolveDeviceInfo(d.ip) : null;
+        const label = info && (info.isAliased || info.displayName !== d.ip)
+          ? `${info.iconEmoji} <strong>${esc(info.displayName)}</strong> <span class="muted mono" style="font-size:0.75rem;">(${esc(d.ip)})</span>`
+          : `${info ? info.iconEmoji + ' ' : ''}<strong>${esc(d.ip)}</strong>`;
+        const routerBadge = rid === 'all' && d.routerName ? `<span class="router-chip">${esc(d.routerName)}</span>` : '';
+        return `
+        <div class="api-list-item api-talker-row" data-talker-ip="${esc(d.ip)}" style="cursor:pointer;" title="Clic para abrir ficha del equipo">
+          <div>
+            <div>${label}${routerBadge}</div>
+            <div class="muted" style="font-size:0.75rem;">WAN: ${formatBytesLocal(d.wanBytes)} · LAN: ${formatBytesLocal(d.lanBytes)}</div>
+          </div>
+          <strong>${formatBytesLocal(d.bytes)}</strong>
+        </div>
+      `;
+      }).join('');
+
+      listEl.querySelectorAll('.api-talker-row[data-talker-ip]').forEach((row) => {
+        row.addEventListener('click', () => {
+          const ip = row.getAttribute('data-talker-ip');
+          if (ip && typeof window.__openDeviceByIp === 'function') {
+            window.__openDeviceByIp(ip);
+          }
+        });
+      });
+    } catch (_) {}
+  }
+
+  if (btn24h && btnTotal) {
+    btn24h.addEventListener('click', () => {
+      currentRange = '24h';
+      btn24h.classList.add('active');
+      btnTotal.classList.remove('active');
+      loadDeviceTraffic();
+    });
+    btnTotal.addEventListener('click', () => {
+      currentRange = 'total';
+      btnTotal.classList.add('active');
+      btn24h.classList.remove('active');
+      loadDeviceTraffic();
+    });
+  }
+
+  if (btnReset) {
+    btnReset.addEventListener('click', async () => {
+      const scope = currentRange === 'total' ? 'all' : '24h';
+      const msg = scope === 'all'
+        ? '¿Vaciar TODOS los contadores históricos y de 24h?'
+        : '¿Reiniciar los contadores de las últimas 24h? (El total histórico se conservará)';
+      if (!confirm(msg)) return;
+      try {
+        const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'default';
+        const res = await fetch('/api/mikrotik/device-traffic/reset', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope, routerId: rid }),
+        });
+        if (res.ok) loadDeviceTraffic();
+      } catch (_) {}
+    });
+  }
+
+  window.__loadDeviceTraffic = loadDeviceTraffic;
+  loadDeviceTraffic();
+})();

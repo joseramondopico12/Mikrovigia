@@ -968,6 +968,38 @@ body {
   list-style: none;
 }
 
+.telemetry-collapsible.router-health-top {
+  border-top: 2px solid rgba(56, 189, 248, 0.45);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.92), var(--bg-card));
+}
+
+.telemetry-summary::-webkit-details-marker {
+  display: none;
+}
+
+.telemetry-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.telemetry-summary-icon {
+  color: var(--primary-cyan);
+  flex-shrink: 0;
+}
+
+.telemetry-chevron {
+  display: inline-block;
+  font-size: 0.85rem;
+  color: var(--primary-cyan);
+  transition: transform 0.2s ease;
+  transform: rotate(-90deg);
+}
+
+.telemetry-collapsible[open] .telemetry-chevron {
+  transform: rotate(0deg);
+}
+
 .telemetry-summary-hint {
   font-size: 0.76rem;
   color: var(--text-muted);
@@ -991,6 +1023,14 @@ body {
   gap: 10px;
 }
 
+.telemetry-card.router-health-primary {
+  border-color: rgba(56, 189, 248, 0.34);
+  background:
+    radial-gradient(circle at top right, rgba(56, 189, 248, 0.1), transparent 58%),
+    linear-gradient(145deg, rgba(15, 23, 42, 0.92), rgba(6, 11, 22, 0.72));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
 .tel-card-top {
   display: flex;
   justify-content: space-between;
@@ -998,9 +1038,39 @@ body {
   gap: 8px;
 }
 
+.tel-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tel-title-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: var(--primary-cyan);
+  flex-shrink: 0;
+}
+
 .tel-title {
-  font-size: 0.84rem;
+  font-size: 0.86rem;
   font-weight: 600;
+  color: var(--text-main);
+}
+
+.tel-arch-pill {
+  font-family: 'JetBrains Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  color: #bae6fd;
 }
 
 .tel-status-pill,
@@ -1026,21 +1096,60 @@ body {
 
 .tel-health-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
-.tel-health-stats div {
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 8px;
-  padding: 6px;
-  text-align: center;
+.tel-health-stats > .health-stat-tile {
+  background: rgba(15, 23, 42, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 9px 9px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  text-align: left;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.tel-health-stats > .health-stat-tile:hover {
+  border-color: rgba(56, 189, 248, 0.28);
+  background: rgba(15, 23, 42, 0.78);
 }
 
 .tel-k {
   display: block;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--text-muted);
+}
+
+.health-stat-val {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+}
+
+.health-stat-val.level-warn {
+  color: #fcd34d;
+}
+
+.health-stat-val.level-crit {
+  color: #fca5a5;
+}
+
+.health-stat-sub {
+  font-size: 0.66rem;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .tel-iiot-split {
@@ -1073,6 +1182,40 @@ body {
   justify-content: space-between;
   font-size: 0.74rem;
   color: var(--text-muted);
+}
+
+.router-health-footer {
+  margin-top: auto;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.router-uptime-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.router-uptime-wrap svg {
+  color: var(--primary-blue);
+  flex-shrink: 0;
+}
+
+.router-uptime-wrap strong {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.router-version-pill {
+  font-size: 0.69rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
 }
 
 /* ========================================================================= */
@@ -1996,5 +2139,776 @@ body {
   .table-container {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ============================================================================
+   MikroVigia v2 - Analisis API
+   ============================================================================ */
+.api-status-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 0.75rem;
+  flex-wrap: wrap;
+}
+.api-status-left { display: flex; align-items: center; gap: 0.75rem; }
+.api-dot {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #64748b; display: inline-block; flex-shrink: 0;
+}
+.api-dot.connected { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+.api-dot.error { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+.api-status-sub { font-size: 0.85rem; opacity: 0.75; }
+.api-status-actions { display: flex; gap: 0.5rem; }
+
+.api-subtabs {
+  display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap;
+}
+.api-subtab {
+  padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(255,255,255,0.03); color: inherit; cursor: pointer; font-weight: 500;
+}
+.api-subtab.active {
+  background: rgba(56, 189, 248, 0.18); border-color: #38bdf8; color: #38bdf8;
+}
+.api-subpanel { display: none; }
+.api-subpanel.active { display: block; }
+
+.api-two-col {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem; margin-top: 1rem;
+}
+.api-list { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem; }
+.api-list-item {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 0.5rem 0.75rem; border-radius: 8px; background: rgba(255,255,255,0.03);
+  font-size: 0.9rem;
+}
+
+.api-views-header {
+  display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;
+}
+
+.api-form { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; }
+.api-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.65rem; }
+.api-form input, .api-form select {
+  width: 100%; padding: 0.5rem 0.65rem; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.15); background: rgba(15, 23, 42, 0.7); color: inherit;
+}
+.api-form-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+.hidden { display: none !important; }
+
+/* Panel cards & data tables for API v2 */
+.panel-card {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 1.15rem 1.25rem;
+  backdrop-filter: blur(10px);
+}
+.panel-card h3 {
+  margin: 0 0 0.75rem 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  text-align: left;
+}
+.data-table thead th {
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  font-weight: 600;
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+.data-table tbody td {
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  vertical-align: middle;
+}
+.data-table tbody tr:hover {
+  background: rgba(56, 189, 248, 0.06);
+}
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.modal {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+  display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 1rem;
+}
+.modal-content {
+  width: 100%; max-width: 520px; background: #0f172a; border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 14px; padding: 1.25rem;
+}
+
+/* === KPI Grid & Cards (Analisis API v2) === */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.kpi-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.kpi-card:hover {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.kpi-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kpi-value {
+  font-size: 1.55rem;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.2;
+}
+
+.kpi-sub {
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+/* ============================================================================
+   MikroVigia v2.0 - Mejoras Visuales (Salud, Equipos, VPN, Wi-Fi)
+   ============================================================================ */
+.health-bar-track {
+  width: 100%;
+  height: 6px;
+  padding: 0;
+  background: rgba(148, 163, 184, 0.14);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 2px;
+}
+.health-bar-fill {
+  height: 100%;
+  padding: 0;
+  border-radius: 999px;
+  transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease;
+  background: #10b981;
+}
+.health-bar-fill.has-value {
+  min-width: 5px;
+}
+.health-bar-fill.level-ok {
+  background: linear-gradient(90deg, #10b981, #38bdf8);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.28);
+}
+.health-bar-fill.level-warn {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.32);
+}
+.health-bar-fill.level-crit {
+  background: linear-gradient(90deg, #ef4444, #fb7185);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.35);
+}
+
+.router-sparklines-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.sparkline-box {
+  background: rgba(6, 10, 20, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 7px 9px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.sparkline-header,
+.sparkline-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sparkline-box canvas {
+  width: 100%;
+  height: 42px;
+  display: block;
+}
+.sparkline-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.spark-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  display: inline-block;
+}
+.spark-live-dot.cpu {
+  background: #00f2fe;
+  box-shadow: 0 0 6px rgba(0, 242, 254, 0.8);
+}
+.spark-live-dot.wan {
+  background: #a78bfa;
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.8);
+}
+.sparkline-val {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+.sparkline-meta {
+  font-size: 0.64rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tel-link-btn {
+  cursor: pointer;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #7dd3fc;
+  border-radius: 99px;
+  padding: 2px 9px;
+  font-size: 0.76rem;
+  font-family: inherit;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.tel-link-btn:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: #38bdf8;
+}
+.tel-badge-danger.tel-link-btn {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+.tel-badge-danger.tel-link-btn:hover {
+  background: rgba(239, 68, 68, 0.28);
+}
+
+.wg-mini-list {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+}
+
+/* Equipos: filtros, fabricante, Wi-Fi RSSI y barra WAN/LAN */
+.devices-controls-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.device-filter-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.device-sort-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.device-pills-row {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.vendor-pill {
+  font-size: 0.68rem;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.wifi-rssi-pill {
+  font-size: 0.68rem;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid transparent;
+}
+.wifi-rssi-pill.good { background: rgba(16, 185, 129, 0.16); color: #34d399; border-color: rgba(16, 185, 129, 0.3); }
+.wifi-rssi-pill.mid { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border-color: rgba(245, 158, 11, 0.3); }
+.wifi-rssi-pill.weak { background: rgba(239, 68, 68, 0.16); color: #f87171; border-color: rgba(239, 68, 68, 0.3); }
+
+.wan-lan-bar-wrap {
+  margin-top: 8px;
+}
+.wan-lan-bar {
+  display: flex;
+  height: 5px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.12);
+}
+.wan-lan-bar .wan-seg { background: #38bdf8; }
+.wan-lan-bar .lan-seg { background: #10b981; }
+.wan-lan-legend {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+/* Grafica historica de interfaces & Conexiones en vivo */
+.iface-history-header,
+.live-conn-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.iface-history-controls,
+.live-conn-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.iface-range-pills {
+  display: flex;
+  gap: 4px;
+}
+.iface-range-pills .btn.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+.iface-history-canvas-wrap {
+  position: relative;
+  height: 290px;
+  margin-top: 10px;
+}
+
+.metric-alert-cell { color: #f87171; font-weight: 600; }
+.metric-warn-cell { color: #fbbf24; font-weight: 600; }
+
+.dir-pill {
+  font-size: 0.76rem;
+  padding: 2px 8px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.dir-pill.inbound { background: rgba(239, 68, 68, 0.14); color: #fca5a5; }
+.dir-pill.outbound { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; }
+.dir-pill.lateral { background: rgba(245, 158, 11, 0.14); color: #fcd34d; }
+
+/* Wi-Fi RSSI Bars, DHCP Pools & Simple Queues */
+.rssi-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rssi-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.rssi-b {
+  width: 3px;
+  border-radius: 1px;
+  background: rgba(148, 163, 184, 0.25);
+}
+.rssi-b.b1 { height: 4px; }
+.rssi-b.b2 { height: 7px; }
+.rssi-b.b3 { height: 10px; }
+.rssi-b.b4 { height: 14px; }
+.sig-excellent .rssi-b.on { background: #10b981; }
+.sig-excellent strong { color: #34d399; }
+.sig-good .rssi-b.on { background: #38bdf8; }
+.sig-good strong { color: #7dd3fc; }
+.sig-mid .rssi-b.on { background: #f59e0b; }
+.sig-mid strong { color: #fbbf24; }
+.sig-weak .rssi-b.on { background: #ef4444; }
+.sig-weak strong { color: #f87171; }
+
+.pool-row {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+/* Logs: status bar & IP chips */
+.logs-status-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 0.82rem;
+}
+.inline-ip-chip {
+  display: inline-block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.78em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #7dd3fc;
+  cursor: pointer;
+  margin: 0 1px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.inline-ip-chip:hover {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: #38bdf8;
+}
+
+@media (min-width: 1200px) {
+  .router-health-top .telemetry-grid {
+    grid-template-columns: 1.45fr 1fr 1fr 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .iface-history-canvas-wrap { height: 230px; }
+}
+
+@media (max-width: 420px) {
+  .router-sparklines-row { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .devices-controls-bar { flex-direction: column; align-items: stretch; }
+  .live-conn-filters { width: 100%; }
+  .live-conn-filters input,
+  .live-conn-filters select { flex: 1; min-width: 120px; }
+}
+
+/* === Multi-Router Switcher, Fleet & Manager === */
+.router-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border-card);
+  border-radius: 20px;
+  padding: 4px 8px 4px 12px;
+}
+
+.router-select {
+  background: transparent;
+  color: #e2e8f0;
+  border: none;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  max-width: 240px;
+}
+
+.router-select option {
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+.router-manage-btn {
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.8rem;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.router-manage-btn:hover {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 0.8rem;
+}
+
+.fleet-overview {
+  margin-bottom: 14px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+
+.fleet-overview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.fleet-overview-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fleet-overview-title-wrap h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.fleet-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.fleet-card {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 11px;
+  padding: 11px 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fleet-card:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(15, 23, 42, 0.72);
+  transform: translateY(-1px);
+}
+
+.fleet-card.active {
+  border-color: #38bdf8;
+  background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.12), rgba(15, 23, 42, 0.8));
+}
+
+.fleet-card.is-error {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.fleet-card.is-paused {
+  opacity: 0.72;
+}
+
+.fleet-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fleet-card-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 0.92rem;
+  min-width: 0;
+}
+
+.fleet-card-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fleet-card-sub {
+  font-size: 0.76rem;
+  color: #94a3b8;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fleet-card-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.fleet-metric-box {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 6px;
+  padding: 5px 7px;
+}
+
+.fleet-metric-box span {
+  display: block;
+  color: #94a3b8;
+  font-size: 0.7rem;
+}
+
+.fleet-metric-box strong {
+  font-size: 0.82rem;
+}
+
+.fleet-card-edit-btn {
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #94a3b8;
+  border-radius: 6px;
+  padding: 2px 6px;
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.fleet-card-edit-btn:hover {
+  color: #e2e8f0;
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.modal-routers {
+  max-width: 820px !important;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.routers-manager-layout {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.routers-list-col {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.routers-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.routers-manager-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.router-list-item {
+  width: 100%;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.router-list-item:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.router-list-item.active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.router-list-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.router-list-item-sub {
+  font-size: 0.74rem;
+  color: #94a3b8;
+}
+
+.router-form-title {
+  margin: 0 0 4px 0;
+  font-size: 0.96rem;
+  color: #7dd3fc;
+}
+
+.router-chip {
+  display: inline-block;
+  font-size: 0.7rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #7dd3fc;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+@media (max-width: 768px) {
+  .routers-manager-layout {
+    grid-template-columns: 1fr;
+  }
+  .router-select {
+    max-width: 170px;
   }
 }

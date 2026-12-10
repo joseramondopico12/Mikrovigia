@@ -1,0 +1,119 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const mikrotikService = require('../lib/mikrotik-service');
+
+const {
+  MikroTikService,
+  parseRouterOsDurationSeconds,
+  parseRouterOsRatePair,
+  estimatePoolSize,
+  isIpInRanges,
+} = mikrotikService;
+
+test('parseRouterOsDurationSeconds convierte duraciones RouterOS correctamente', () => {
+  assert.equal(parseRouterOsDurationSeconds('45s'), 45);
+  assert.equal(parseRouterOsDurationSeconds('2m10s'), 130);
+  assert.equal(parseRouterOsDurationSeconds('1h5m'), 3900);
+  assert.equal(parseRouterOsDurationSeconds('1w2d3h4m5s'), 604800 + 172800 + 10800 + 240 + 5);
+  assert.equal(parseRouterOsDurationSeconds('never'), null);
+  assert.equal(parseRouterOsDurationSeconds(''), null);
+});
+
+test('parseRouterOsRatePair parsea tasas con sufijos k/M/G', () => {
+  assert.deepEqual(parseRouterOsRatePair('100M/300M'), { upload: 100000000, download: 300000000 });
+  assert.deepEqual(parseRouterOsRatePair('12345/67890'), { upload: 12345, download: 67890 });
+  assert.deepEqual(parseRouterOsRatePair('1.5G/500k'), { upload: 1500000000, download: 500000 });
+  assert.deepEqual(parseRouterOsRatePair(''), { upload: 0, download: 0 });
+});
+
+test('estimatePoolSize e isIpInRanges calculan rangos IPv4 con seguridad', () => {
+  assert.equal(estimatePoolSize('192.168.88.10-192.168.88.254'), 245);
+  assert.equal(estimatePoolSize('10.0.0.10-10.0.0.20,10.0.0.30-10.0.0.35'), 17);
+  assert.equal(estimatePoolSize('2001:db8::/64'), 0);
+  assert.equal(estimatePoolSize('invalid-range'), 0);
+
+  assert.equal(isIpInRanges('192.168.88.50', '192.168.88.10-192.168.88.254'), true);
+  assert.equal(isIpInRanges('192.168.88.5', '192.168.88.10-192.168.88.254'), false);
+  assert.equal(isIpInRanges('10.0.1.5', '10.0.1.0/24'), true);
+});
+
+test('_buildDeviceInventory enriquece equipos con Wi-Fi y flags DHCP estatico/dinamico', () => {
+  const svc = new MikroTikService();
+  const leases = [
+    {
+      address: '192.168.88.20',
+      'mac-address': 'aa:bb:cc:11:22:33',
+      'host-name': 'iPhone-Test',
+      server: 'dhcp-lan',
+      status: 'bound',
+      dynamic: 'true',
+      'expires-after': '9m30s',
+    },
+    {
+      address: '192.168.88.50',
+      'mac-address': '00:11:32:aa:bb:cc',
+      'host-name': 'NAS-Synology',
+      server: 'dhcp-lan',
+      status: 'bound',
+      dynamic: 'false',
+    },
+  ];
+  const wifi = svc._normalizeWirelessClients(
+    [{ 'mac-address': 'AA:BB:CC:11:22:33', interface: 'wifi1', ssid: 'Casa-5G', signal: '-58', band: '5ghz-ax' }],
+    []
+  );
+  const devices = svc._buildDeviceInventory(leases, [], [], wifi);
+  const iphone = devices.find((d) => d.ip === '192.168.88.20');
+  const nas = devices.find((d) => d.ip === '192.168.88.50');
+
+  assert.equal(iphone.dhcpDynamic, true);
+  assert.equal(iphone.dhcpExpiresAfter, '9m30s');
+  assert.equal(iphone.wifi.ssid, 'Casa-5G');
+  assert.equal(iphone.wifi.signal, -58);
+  assert.equal(nas.dhcpDynamic, false);
+  assert.equal(nas.wifi, null);
+});
+
+test('_buildIpPools, _buildDnsTopDomains y _buildFirewallNat construyen vistas correctamente', () => {
+  const svc = new MikroTikService();
+  const pools = svc._buildIpPools(
+    [{ name: 'dhcp_pool0', ranges: '192.168.88.10-192.168.88.20' }],
+    [
+      { 'active-address': '192.168.88.10', status: 'bound' },
+      { 'active-address': '192.168.88.15', status: 'bound' },
+      { 'active-address': '192.168.88.99', status: 'bound' },
+    ]
+  );
+  assert.equal(pools[0].totalIps, 11);
+  assert.equal(pools[0].usedIps, 2);
+  assert.equal(pools[0].usedPct, 18);
+
+  const dns = svc._buildDnsTopDomains([
+    { name: 'api.github.com', type: 'A', data: '140.82.121.6' },
+    { name: 'API.GITHUB.COM', type: 'A', data: '140.82.121.6' },
+    { name: 'dns.google', type: 'A', data: '8.8.8.8' },
+  ]);
+  assert.equal(dns[0].name, 'api.github.com');
+  assert.equal(dns[0].count, 2);
+
+  const nat = svc._buildFirewallNat([
+    { chain: 'dstnat', action: 'dst-nat', protocol: 'tcp', 'dst-port': '443', 'to-addresses': '192.168.88.50', 'to-ports': '443', packets: '10', bytes: '1024' },
+    { chain: 'srcnat', action: 'masquerade', packets: '50', bytes: '5000' },
+  ]);
+  assert.equal(nat[0].isPortForward, true);
+  assert.equal(nat[1].isPortForward, false);
+});
+
+test('getMetricsHistory filtra muestras por ventana temporal', () => {
+  const svc = new MikroTikService();
+  const now = Date.now();
+  svc._metricsHistory = [
+    { ts: now - 40 * 60 * 1000, cpuLoad: 5 },
+    { ts: now - 5 * 60 * 1000, cpuLoad: 15 },
+    { ts: now - 1 * 60 * 1000, cpuLoad: 25 },
+  ];
+  const recent = svc.getMetricsHistory(15 * 60 * 1000);
+  assert.equal(recent.length, 2);
+  assert.equal(recent[0].cpuLoad, 15);
+  assert.equal(recent[1].cpuLoad, 25);
+});

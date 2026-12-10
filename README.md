@@ -1,38 +1,22 @@
-# MikroVigia
+# MikroVigia v2.0
 
 ![MikroVigia Banner](docs/img/mikrovigia_banner.jpg)
 
-**MikroVigia** es un centro visual de Syslog, inventario de equipos y analisis de conexiones disenado para **MikroTik RouterOS (v6 / v7)**.
+**MikroVigia v2.0** es un centro visual de monitorización, inventario de equipos, análisis de tráfico y visor de logs diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8728` / `8729` TLS)**.
 
-Permite desplegar en minutos un servidor Syslog centralizado con Docker Compose en redes domesticas, laboratorios o pequenas oficinas, mostrando de forma clara que equipos hay en la red, que conexiones entran o salen y que bloquea el firewall del router, sin tocar la API de MikroTik ni depender de plataformas pesadas.
+Permite desplegar en minutos un panel completo con Docker Compose en redes domésticas, laboratorios u oficinas, **sin servidores Syslog ni scripts `.rsc` en el router**: basta con habilitar el servicio `api` (o `api-ssl`) con un usuario dedicado de solo lectura (`read,api`).
 
-> *Nota: MikroVigia es un proyecto open-source independiente compatible con MikroTik RouterOS y no tiene afiliacion oficial con MikroTik.*
-
----
-
-## Caracteristicas principales
-
-- **Navegacion en 4 pestanas:**
-  1. **Resumen & Radar:** Tarjeta de primeros pasos para principiantes, boton de datos de ejemplo, 4 metricas clave, mapa mundial GeoIP de intentos externos, Top IPs bloqueadas (*Todas / Externas / Internas*) y telemetria opcional plegable.
-  2. **Equipos de la Red:** Inventario automatico generado desde logs **DHCP** e IPs internas vistas en firewall, etiqueta de equipos nuevos (< 24h), buscador y ficha individual para asignar alias e icono.
-  3. **Conexiones & Flujos:** Desglose de trafico **Entrante / Saliente / Lateral**, diagrama visual de 3 columnas (`Interfaz Origen -> Resultado -> Servicio`), grafica de protocolos, servicios en lenguaje humano y mapa de calor de 24 horas.
-  4. **Logs en Vivo:** Streaming en tiempo real por WebSockets, graficas de actividad y puertos, filtros por categoria/tiempo, explicacion en lenguaje sencillo al abrir cada evento, exportacion CSV y buscador historico en MongoDB (retencion automatica de 90 dias).
-- **100% Pasivo (Solo Lectura):** Recibe eventos por Syslog (`UDP/TCP 514`) sin requerir credenciales ni acceso a la API del router.
-- **HTTPS integrado con Caddy:** Acceso cifrado en el puerto `8443` y redireccion automatica desde HTTP (`8080`).
+> *Nota: MikroVigia es un proyecto open-source independiente compatible con MikroTik RouterOS y no tiene afiliación oficial con MikroTik.*
 
 ---
 
-## Vista Previa del Panel
+## Novedades de la versión 2.0
 
-### 1. Resumen & Radar Mundial
-Vista principal con tarjeta de primeros pasos para principiantes, 4 metricas clave, mapa mundial GeoIP con haces animados y Top IPs bloqueadas con acciones rapidas.
-
-![Resumen y Radar](docs/img/mikrovigia_radar.jpg)
-
-### 2. Equipos de la Red & Conexiones
-Inventario automatico de dispositivos (IP, MAC, alias editable) y desglose visual de trafico Entrante / Saliente / Lateral con mapa de calor horario de 24 horas.
-
-![Equipos y Flujos](docs/img/mikrovigia_devices_flows.jpg)
+- **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8728` o `8729` TLS) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, address-lists y `/log/print`.
+- **Navegación unificada en 4 pestañas:** *Resumen & Radar*, *Equipos de la Red*, *Tráfico & Interfaces* y *Logs & Sistema*.
+- **Configuración desde la interfaz web:** Posibilidad de ajustar conexión al router, interfaces monitorizadas e intervalo de refresco directamente desde el panel.
+- **Reverse Proxy HTTPS integrado:** Caddy (`mikrovigia-proxy`) con TLS local en el puerto `8443` y redirección automática desde HTTP (`8080`).
+- **Persistencia en MongoDB con TTL de 90 días:** Historial de tráfico por equipo, logs históricos, caché GeoIP (7 días) y métricas de disponibilidad.
 
 ---
 
@@ -40,30 +24,55 @@ Inventario automatico de dispositivos (IP, MAC, alias editable) y desglose visua
 
 ```mermaid
 flowchart LR
-    MK["Router MikroTik"] -->|"Syslog UDP/TCP 514"| SYSLOG["mikrovigia-syslog"]
-    SYSLOG --> UI["mikrovigia-ui (red interna)"]
+    MK["Router MikroTik"] <-->|"RouterOS API (8728 / 8729 TLS)"| UI["mikrovigia-ui (Node.js)"]
     UI --> DB[("mikrovigia-db (MongoDB TTL 90d)")]
     CLIENT["Navegador"] -->|"HTTPS :8443 (HTTP :8080 redir)"| PROXY["mikrovigia-proxy (Caddy)"]
     PROXY --> UI
 ```
 
-| Servicio | Imagen | Puerto Host | Descripcion |
+| Servicio | Imagen | Puerto Host | Descripción |
 | :--- | :--- | :---: | :--- |
-| `mikrovigia-proxy` | `caddy:2.8.4-alpine` | `8443` (HTTPS), `8080` (HTTP) | Reverse proxy TLS local y redireccion HTTPS |
-| `mikrovigia-ui` | Node.js 20 Alpine | *Solo red interna* | Interfaz web, API REST y WebSockets |
-| `mikrovigia-syslog` | `balabit/syslog-ng:4.8.0` | `514/udp`, `514/tcp` | Receptor Syslog-ng con archivado diario |
-| `mikrovigia-db` | `mongo:6.0.19` | *Solo red interna* | Persistencia historica (TTL 90d) y cache GeoIP (7d) |
+| `mikrovigia-proxy` | `caddy:2.8.4-alpine` | `8443` (HTTPS), `8080` (HTTP) | Reverse proxy TLS local y redirección HTTPS |
+| `mikrovigia-ui` | Node.js 20 Alpine | *Solo red interna* | Motor de polling API MikroTik, WebSockets e interfaz web |
+| `mikrovigia-db` | `mongo:6.0.19` | *Solo red interna* | Persistencia histórica (TTL 90d), tráfico por equipo y caché GeoIP (7d) |
 
 ---
 
-## Instalacion rapida
+## Manual de Uso: Las 4 Pestañas
+
+### 1. Resumen & Radar
+![Radar GeoIP MikroVigia](docs/img/mikrovigia_radar.jpg)
+- **Salud del router vía API:** CPU, RAM, disco, uptime, sensores de temperatura/voltaje, IP WAN pública con historial de cambios, estado de **Netwatch**, túneles **WireGuard** y **address-lists**.
+- **Métricas clave:** Resumen instantáneo del estado de la red y eventos recientes.
+- **Mapa mundial GeoIP:** Visualización geográfica de intentos externos detectados en los logs y **Top IPs bloqueadas** filtrables por *Todas / Externas / Internas*.
+
+### 2. Equipos de la Red
+![Equipos y Flujos MikroVigia](docs/img/mikrovigia_devices_flows.jpg)
+- **Inventario automático unificado:** Combina **DHCP Leases**, **tabla ARP**, **conexiones activas** y logs, enriquecido con detección de fabricante por MAC (OUI).
+- **Estado y consumo:** Indicador de estado online/offline, consumo de tráfico (24h), buscador rápido y ficha individual para asignar **alias** e **icono** personalizado a cada dispositivo.
+
+### 3. Tráfico & Interfaces
+- **Análisis WAN vs LAN en tiempo real:** Clasificación por dirección del tráfico (*Entrante / Saliente / Lateral*).
+- **Consumo acumulado por equipo:** Estadísticas persistidas en MongoDB (24h / Histórico).
+- **Tráfico por interfaz (`bps`):** Selector de interfaces monitorizadas e historial de caídas **UP/DOWN**.
+- **Distribución de protocolos y mapa de calor 24h:** Identificación visual de picos de actividad.
+
+### 4. Logs & Sistema
+- **Streaming en tiempo real:** Lectura de `/log/print` vía WebSockets con selector de intervalo de refresco.
+- **Gráficas y filtros avanzados:** Actividad por severidad/tópico, puertos bloqueados, buscador histórico en MongoDB (retención 90 días) y **exportación CSV** protegida.
+- **Estado del host:** Métricas de la VM o contenedor donde se ejecuta MikroVigia.
+
+---
+
+## Instalación rápida
 
 ### Requisitos
 - **Docker Engine 24+** y **Docker Compose v2+**
-- Puertos libres: `8443` (HTTPS), `8080` (HTTP) y `514` (`UDP/TCP` para Syslog)
+- Puertos libres: `8443` (HTTPS) y `8080` (HTTP)
+- Conectividad de red desde el host Docker hacia el puerto API (`8728` o `8729`) de tu router MikroTik
 
 ### 1. Configurar variables de entorno
-Copia `.env.example` a `.env` y define una contrasena segura:
+Copia `.env.example` a `.env` y define una contraseña segura (`MIKROVIGIA_ADMIN_PASSWORD`) y las credenciales de MongoDB:
 
 ```bash
 cp .env.example .env
@@ -75,7 +84,7 @@ En Windows PowerShell:
 Copy-Item .env.example .env
 ```
 
-Edita `.env` y ajusta `MIKROVIGIA_ADMIN_PASSWORD` (y opcionalmente `MIKROVIGIA_HTTPS_PORT`, `MIKROVIGIA_HTTP_PORT`, `MIKROVIGIA_HOME_LAT`, `MIKROVIGIA_HOME_LNG`).
+*(Opcionalmente puedes preconfigurar `MIKROTIK_HOST`, `MIKROTIK_USER` y `MIKROTIK_PASSWORD` en `.env`, o hacerlo directamente desde la interfaz web tras el primer arranque).*
 
 ### 2. Arrancar MikroVigia
 
@@ -94,49 +103,53 @@ https://localhost:8443
 
 ---
 
-## Configuracion en MikroTik RouterOS
+## Configuración en MikroTik RouterOS
 
-Ejecuta estos comandos en la terminal de **WinBox** o **SSH**, sustituyendo `IP_DEL_SERVIDOR` por la IP local del equipo donde corre Docker:
+Ejecuta estos comandos en la terminal de **WinBox** o **SSH**, sustituyendo `IP_DEL_SERVIDOR` por la IP del equipo donde corre Docker y cambiando la contraseña:
 
 ```routeros
-/system logging action
-add name=mikrovigia target=remote remote=IP_DEL_SERVIDOR remote-port=514 bsd-syslog=yes syslog-facility=daemon
+/ip service enable api
+/ip service set api port=8728 address=IP_DEL_SERVIDOR/32
 
-/system logging
-add action=mikrovigia topics=info
-add action=mikrovigia topics=warning
-add action=mikrovigia topics=error
-add action=mikrovigia topics=critical
-add action=mikrovigia topics=firewall
-add action=mikrovigia topics=dhcp
-add action=mikrovigia topics=account
-add action=mikrovigia topics=vpn
-add action=mikrovigia topics=system
+/user group add name=mikrovigia policy=read,api
+/user add name=mikrovigia group=mikrovigia password="CAMBIA_ESTA_CLAVE"
 ```
 
-> **Consejo:** En el boton **Primeros Pasos** / **Guia MikroTik** dentro de la propia web tienes tambien el *Perfil Visibilidad Completa* (con `connection-state=new`) y la pestana **Scripts de Estado** (`WAN-IP-CHANGE` y `MK-HEALTH`).
+> **Consejo:** En el botón **Primeros Pasos** / **Guía de Comandos RouterOS** dentro de la propia web tienes también la configuración para **API-SSL cifrada (`8729`)** y reglas opcionales de firewall con `log=yes` para alimentar el Radar Mundial desde `/log/print`.
 
-### Scripts `.rsc` listos para importar (`script/`)
-Si prefieres descargar o importar los scripts por separado, los tienes en la carpeta [`script/`](script/):
-- `script/mikrovigia-syslog-basic.rsc`: Configuracion basica de Syslog (carga minima).
-- `script/mikrovigia-syslog-full.rsc`: Syslog + registro de nuevas conexiones (`connection-state=new`).
-- `script/mikrovigia-wan-ip-change.rsc`: Detecta cambios de IP publica en tu interfaz WAN y emite `WAN-IP-CHANGE` para la tarjeta de IP Publica.
-- `script/mikrovigia-mk-health.rsc`: Envia `MK-HEALTH` (CPU, RAM libre, disco, uptime y total de IPs en listas negras) para la tarjeta de Salud del Router.
+---
+
+## Variables de Entorno Principales (`.env`)
+
+| Variable | Por defecto | Descripción |
+| :--- | :--- | :--- |
+| `MIKROVIGIA_HTTPS_PORT` | `8443` | Puerto HTTPS expuesto por Caddy |
+| `MIKROVIGIA_HTTP_PORT` | `8080` | Puerto HTTP (redirección automática a HTTPS) |
+| `MIKROVIGIA_ADMIN_PASSWORD` | *(obligatoria)* | Contraseña de acceso al panel web |
+| `MIKROTIK_HOST` | *(vacío)* | IP o hostname del router MikroTik |
+| `MIKROTIK_PORT` | `8728` | Puerto API (`8728` normal, `8729` TLS) |
+| `MIKROTIK_TLS` | `false` | Activar `true` si usas `api-ssl` (`8729`) |
+| `MIKROTIK_USER` | `mikrovigia` | Usuario de solo lectura en RouterOS |
+| `MIKROTIK_PASSWORD` | *(vacío)* | Contraseña del usuario RouterOS |
+| `MIKROTIK_WAN_INTERFACES` | `ether1,pppoe-out1` | Interfaces consideradas WAN |
+| `MIKROTIK_POLL_MS` | `5000` | Intervalo base de polling en milisegundos |
+| `MIKROVIGIA_HOME_LAT` / `LNG` | `40.4168` / `-3.7038` | Coordenadas base del radar GeoIP |
+| `TZ` | `Europe/Madrid` | Zona horaria de los contenedores |
 
 ---
 
 ## Seguridad implementada
 
-- **Sin credenciales del router:** Operacion 100% pasiva sobre Syslog.
-- **Cifrado en transito:** Reverse proxy Caddy con TLS local en `:8443` y cabecera `Strict-Transport-Security`.
-- **Autenticacion y sesiones:** Verificacion en tiempo constante (`crypto.timingSafeEqual`), bloqueo temporal contra fuerza bruta en `/api/login` y cierre de sesion con revocacion de token (`POST /api/logout`).
-- **Cabeceras HTTP defensivas:** `Content-Security-Policy` sin scripts inline, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y ocultacion de `X-Powered-By`.
-- **Proteccion contra XSS y CSV Injection:** Sanitizacion estricta de todos los campos procedentes de Syslog (incluidos hostnames DHCP e interfaces) y saneado en exportaciones CSV.
-- **Contenedores endurecidos:** `no-new-privileges:true`, `cap_drop: ALL`, ejecucion de la app Node.js como usuario no-root (`node`), limites de CPU/RAM y rotacion de logs Docker.
+- **Permisos mínimos en RouterOS:** Usuario dedicado de solo lectura (`policy=read,api`) y restricción de IP origen en `/ip service`.
+- **Cifrado en tránsito:** Reverse proxy Caddy con TLS local en `:8443` y cabecera `Strict-Transport-Security`, más soporte opcional para `api-ssl` (`8729`) hacia el router.
+- **Autenticación y sesiones:** Verificación en tiempo constante (`crypto.timingSafeEqual`), bloqueo temporal contra fuerza bruta en `/api/login` y cierre de sesión con revocación de token (`POST /api/logout`).
+- **Cabeceras HTTP defensivas:** `Content-Security-Policy` sin scripts inline, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y ocultación de `X-Powered-By`.
+- **Protección contra XSS y CSV Injection:** Sanitización estricta de todos los campos procedentes del router y saneado en exportaciones CSV.
+- **Contenedores endurecidos:** `no-new-privileges:true`, `cap_drop: ALL`, ejecución de la app Node.js como usuario no-root (`node`), límites de CPU/RAM y rotación de logs Docker.
 
 ---
 
-## Comandos utiles
+## Comandos útiles
 
 ```bash
 # Ver estado de los contenedores
@@ -153,4 +166,4 @@ docker compose down
 
 ## Licencia
 
-Distribuido bajo licencia **MIT**. Consulta [LICENSE](LICENSE) para mas informacion.
+Distribuido bajo licencia **MIT**. Consulta [LICENSE](LICENSE) para más información.
