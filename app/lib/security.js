@@ -306,15 +306,26 @@ function createTlsAskValidator({ allowedHostsEnv = '', corsOriginsEnv = '', maxD
 
   const dynamicApproved = new Set();
 
-  return function isAllowedTlsHost(rawDomain) {
+  return function isAllowedTlsHost(rawDomain, requesterIp = '') {
     if (typeof rawDomain !== 'string') return false;
     const domain = rawDomain.trim().toLowerCase().replace(/\.+$/, '');
     if (!domain || domain.length > 253 || /[\s\x00-\x1f\x7f\/@?#:]/.test(domain)) {
       return false;
     }
 
+    const cleanRequester = typeof requesterIp === 'string'
+      ? requesterIp.trim().replace(/^::ffff:/i, '').toLowerCase()
+      : '';
+
     if (explicitHosts.length > 0) {
-      return domain === 'localhost' || domain === '127.0.0.1' || explicitHosts.includes(domain);
+      if (domain === 'localhost' || domain === '127.0.0.1' || explicitHosts.includes(domain)) {
+        return true;
+      }
+      // Cuando el navegador accede por IP literal (sin SNI), Caddy solicita el cert usando su propia IP interna
+      if (cleanRequester && domain === cleanRequester && isStrictLanIpv4(cleanRequester)) {
+        return true;
+      }
+      return false;
     }
 
     if (domain === 'localhost' || domain === '127.0.0.1' || corsHostnames.has(domain)) {

@@ -310,7 +310,8 @@ const isAllowedTlsHost = createTlsAskValidator({
 
 app.get('/api/tls-ask', (req, res) => {
   const domain = asQueryString(req.query.domain, 253).toLowerCase();
-  if (!isAllowedTlsHost(domain)) {
+  const requesterIp = req.socket?.remoteAddress || '';
+  if (!isAllowedTlsHost(domain, requesterIp)) {
     return res.status(403).send('Forbidden');
   }
   return res.status(200).send('OK');

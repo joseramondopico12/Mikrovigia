@@ -142,6 +142,8 @@ test('createTlsAskValidator bloquea 0.0.0.0/multicast y respeta MIKROVIGIA_ALLOW
   assert.equal(strictValidator('panel.mihogar.lan'), true);
   assert.equal(strictValidator('10.0.0.5'), true);
   assert.equal(strictValidator('192.168.88.10'), false);
+  assert.equal(strictValidator('172.19.0.3', '::ffff:172.19.0.3'), true);
+  assert.equal(strictValidator('172.19.0.4', '::ffff:172.19.0.3'), false);
 });
 
 test('createAdminPasswordVerifier valida con scrypt tanto password plano como ADMIN_PASSWORD_HASH', () => {
