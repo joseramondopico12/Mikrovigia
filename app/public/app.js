@@ -285,10 +285,14 @@ document.addEventListener('DOMContentLoaded', () => {
       ws.close();
       ws = null;
     }
+    if (typeof window.__stopApiV2 === 'function') {
+      window.__stopApiV2();
+    }
     isAuthenticated = false;
     if (mainApp) mainApp.style.display = 'none';
     if (loginModal) loginModal.classList.add('active');
   }
+  window.__showLoginScreen = showLoginScreen;
 
   async function verifyStoredSession() {
     try {
@@ -330,6 +334,9 @@ document.addEventListener('DOMContentLoaded', () => {
       ws.close();
       ws = null;
     }
+    if (typeof window.__stopApiV2 === 'function') {
+      window.__stopApiV2();
+    }
     isAuthenticated = false;
     mainApp.style.display = 'none';
     loginModal.classList.add('active');
@@ -349,7 +356,11 @@ document.addEventListener('DOMContentLoaded', () => {
     initWorldMap();
     switchTab(activeTab);
     await fetchInitialLogs();
-    if (window.__refreshApiSnapshot) window.__refreshApiSnapshot();
+    if (typeof window.__startApiV2 === 'function') {
+      window.__startApiV2();
+    } else if (window.__refreshApiSnapshot) {
+      window.__refreshApiSnapshot();
+    }
     connectWebSocket();
   }
 
@@ -1949,24 +1960,24 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (mode === 'tls') {
-      guideDesc.textContent = 'Habilita la API cifrada (api-ssl en puerto 8729) creando una CA local (si no tienes una) y un certificado de servidor en el router, más el usuario de solo lectura (read,api).';
+      guideDesc.textContent = 'Habilita la API cifrada (api-ssl en puerto 8729, recomendado) creando una CA local y certificado de servidor en el router, más el usuario dedicado de solo lectura (read,api) restringido por IP.';
       scriptSnippet.textContent = `# 1. Crear y firmar una CA local (si no tienes ya una CA en el router)
 /certificate add name=mikrovigia-ca common-name=mikrovigia-ca days-valid=3650 key-usage=key-cert-sign,crl-sign
 /certificate sign mikrovigia-ca
 
-# 2. Crear certificado de servidor para API-SSL y firmarlo con la CA
-/certificate add name=mikrovigia-api common-name=mikrotik-api days-valid=3650 key-usage=tls-server
+# 2. Crear certificado de servidor para API-SSL (sustituye IP_DEL_ROUTER por la IP de tu MikroTik)
+/certificate add name=mikrovigia-api common-name=mikrotik-api subject-alt-name=IP:IP_DEL_ROUTER days-valid=3650 key-usage=tls-server
 /certificate sign mikrovigia-api ca=mikrovigia-ca
 
-# 3. Habilitar API-SSL restringiendo acceso a la IP de MikroVigia
+# 3. Habilitar API-SSL (TLS 1.2+) restringiendo acceso a la IP de MikroVigia
 /ip service enable api-ssl
-/ip service set api-ssl port=8729 certificate=mikrovigia-api address=${serverIp}/32
+/ip service set api-ssl port=8729 certificate=mikrovigia-api tls-version=only-1.2 address=${serverIp}/32
 
-# 4. Crear usuario dedicado de solo lectura (omitir si ya existe)
+# 4. Crear usuario dedicado de solo lectura restringido a la IP de MikroVigia
 /user group add name=mikrovigia policy=read,api
-/user add name=mikrovigia group=mikrovigia password="CAMBIA_ESTA_CLAVE"
+/user add name=mikrovigia group=mikrovigia address=${serverIp}/32 password="CAMBIA_ESTA_CLAVE"
 
-# 5. (Opcional) Deshabilitar la API sin cifrar tras comprobar la conexión por 8729
+# 5. (Recomendado) Deshabilitar la API sin cifrar tras comprobar la conexión por 8729
 # /ip service disable api`;
     } else if (mode === 'firewall') {
       guideDesc.textContent = 'Opcional: marca tus reglas de bloqueo (drop) con log=yes para que aparezcan en el Radar Mundial y en la pestaña Logs & Sistema mediante /log/print (sin necesidad de Syslog).';
@@ -1978,20 +1989,20 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
 # Opcional: ampliar el buffer de memoria local de logs a 1000 lineas (por defecto en MikroTik)
 /system logging action set memory memory-lines=1000`;
     } else {
-      guideDesc.textContent = 'Habilita el servicio API estándar (puerto 8728) en tu red local y crea un usuario dedicado con permisos mínimos de solo lectura (read,api).';
+      guideDesc.textContent = 'Habilita el servicio API estándar (puerto 8728, sin cifrar) solo si tu red LAN es de total confianza. Se recomienda usar API-SSL (8729).';
       scriptSnippet.textContent = `# 1. Habilitar API restringiendo acceso a la IP del servidor MikroVigia
 /ip service enable api
 /ip service set api port=8728 address=${serverIp}/32
 
-# 2. Crear grupo y usuario de solo lectura (sin acceso de escritura)
+# 2. Crear grupo y usuario de solo lectura restringido por IP
 /user group add name=mikrovigia policy=read,api
-/user add name=mikrovigia group=mikrovigia password="CAMBIA_ESTA_CLAVE"`;
+/user add name=mikrovigia group=mikrovigia address=${serverIp}/32 password="CAMBIA_ESTA_CLAVE"`;
     }
   }
 
   function openGuideModal() {
-    renderGuideScript('api');
-    guideTabs.querySelectorAll('.guide-tab').forEach(b => b.classList.toggle('active', b.getAttribute('data-guide') === 'api'));
+    renderGuideScript('tls');
+    guideTabs.querySelectorAll('.guide-tab').forEach(b => b.classList.toggle('active', b.getAttribute('data-guide') === 'tls'));
     guideModal.classList.add('active');
   }
 

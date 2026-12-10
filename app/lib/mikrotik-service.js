@@ -1,5 +1,8 @@
 const MikroTikAPI = require('./mikrotik-api');
 const { isPrivateOrReservedIpv4, parseMikroTikApiLog } = require('./parser');
+const { validateMikroTikTarget, normalizeFingerprint } = require('./security');
+
+const VALID_TLS_MODES = new Set(['tofu', 'strict', 'pin', 'insecure']);
 
 function isPrivateIp(ipWithPort) {
   if (!ipWithPort) return false;
@@ -136,6 +139,8 @@ class MikroTikService {
   constructor(initialConfig = null) {
     if (initialConfig && typeof initialConfig === 'object') {
       const useTls = Boolean(initialConfig.useTls);
+      const envVerify = VALID_TLS_MODES.has(process.env.MIKROTIK_TLS_VERIFY) ? process.env.MIKROTIK_TLS_VERIFY : 'tofu';
+      const tlsVerifyMode = VALID_TLS_MODES.has(initialConfig.tlsVerifyMode) ? initialConfig.tlsVerifyMode : envVerify;
       this.config = {
         id: String(initialConfig.id || initialConfig._id || 'default').trim() || 'default',
         name: String(initialConfig.name || '').trim().slice(0, 48),
@@ -144,6 +149,9 @@ class MikroTikService {
         user: String(initialConfig.user || 'admin').trim() || 'admin',
         password: String(initialConfig.password || ''),
         useTls,
+        tlsVerifyMode,
+        tlsFingerprint: normalizeFingerprint(initialConfig.tlsFingerprint || process.env.MIKROTIK_TLS_FINGERPRINT || ''),
+        tlsCaCert: String(initialConfig.tlsCaCert || process.env.MIKROTIK_TLS_CA_CERT || '').trim().slice(0, 16384),
         wanInterfaces: initialConfig.wanInterfaces !== undefined
           ? normalizeInterfaceList(initialConfig.wanInterfaces)
           : ['ether1', 'pppoe-out1'],
@@ -154,14 +162,19 @@ class MikroTikService {
         enabled: initialConfig.enabled !== false,
       };
     } else {
+      const useTls = String(process.env.MIKROTIK_TLS || 'true').toLowerCase() === 'true';
+      const envVerify = VALID_TLS_MODES.has(process.env.MIKROTIK_TLS_VERIFY) ? process.env.MIKROTIK_TLS_VERIFY : 'tofu';
       this.config = {
         id: 'default',
         name: '',
         host: process.env.MIKROTIK_HOST || '',
-        port: Number(process.env.MIKROTIK_PORT) || 8728,
+        port: Number(process.env.MIKROTIK_PORT) || (useTls ? 8729 : 8728),
         user: process.env.MIKROTIK_USER || 'admin',
         password: process.env.MIKROTIK_PASSWORD || '',
-        useTls: String(process.env.MIKROTIK_TLS || 'false').toLowerCase() === 'true',
+        useTls,
+        tlsVerifyMode: envVerify,
+        tlsFingerprint: normalizeFingerprint(process.env.MIKROTIK_TLS_FINGERPRINT || ''),
+        tlsCaCert: String(process.env.MIKROTIK_TLS_CA_CERT || '').trim().slice(0, 16384),
         wanInterfaces: normalizeInterfaceList(process.env.MIKROTIK_WAN_INTERFACES || 'ether1,pppoe-out1'),
         monitoredInterfaces: normalizeInterfaceList(process.env.MIKROTIK_MONITORED_INTERFACES || ''),
         pollIntervalMs: Math.max(2000, Number(process.env.MIKROTIK_POLL_MS) || 5000),
@@ -242,6 +255,7 @@ class MikroTikService {
     this._onTrafficDeltas = null;
     this._metricsHistory = [];
     this._onMetricsSample = null;
+    this._onConfigAutoUpdate = null;
     this._lastMetricsPersistAt = 0;
   }
 
@@ -259,6 +273,10 @@ class MikroTikService {
 
   setOnMetricsSample(cb) {
     this._onMetricsSample = cb;
+  }
+
+  setOnConfigAutoUpdate(cb) {
+    this._onConfigAutoUpdate = cb;
   }
 
   getMetricsHistory(rangeMs = 15 * 60 * 1000) {
@@ -284,6 +302,9 @@ class MikroTikService {
       user: this.config.user,
       hasPassword: Boolean(this.config.password),
       useTls: this.config.useTls,
+      tlsVerifyMode: this.config.tlsVerifyMode,
+      tlsFingerprint: this.config.tlsFingerprint,
+      hasCaCert: Boolean(this.config.tlsCaCert),
       wanInterfaces: this.config.wanInterfaces,
       monitoredInterfaces: this.config.monitoredInterfaces,
       pollIntervalMs: this.config.pollIntervalMs,
@@ -291,8 +312,31 @@ class MikroTikService {
     };
   }
 
-  updateConfig(newCfg) {
+  updateConfig(newCfg = {}) {
+    const nextUseTls = newCfg.useTls !== undefined ? Boolean(newCfg.useTls) : this.config.useTls;
+    const nextHost = newCfg.host !== undefined ? String(newCfg.host).trim() : this.config.host;
+    const nextPort = newCfg.port !== undefined ? (Number(newCfg.port) || (nextUseTls ? 8729 : 8728)) : this.config.port;
+    const nextUser = newCfg.user !== undefined ? (String(newCfg.user).trim() || 'admin') : this.config.user;
+    const hasNewPassword = typeof newCfg.password === 'string' && newCfg.password.length > 0;
+    const sensitiveChanged =
+      nextHost !== this.config.host ||
+      nextPort !== this.config.port ||
+      nextUser !== this.config.user ||
+      (this.config.useTls && !nextUseTls);
+
+    if (sensitiveChanged && this.config.host && this.config.password && !hasNewPassword) {
+      throw new Error('Por seguridad, debes introducir de nuevo la contrasena al cambiar host, puerto, usuario o desactivar TLS.');
+    }
+
+    if (nextHost) {
+      const targetCheck = validateMikroTikTarget(nextHost, nextPort);
+      if (!targetCheck.valid) {
+        throw new Error(targetCheck.error);
+      }
+    }
+
     let connChanged = false;
+    const hostOrPortChanged = nextHost !== this.config.host || nextPort !== this.config.port;
     if (newCfg.name !== undefined) {
       this.config.name = String(newCfg.name || '').trim().slice(0, 48);
     }
@@ -300,29 +344,45 @@ class MikroTikService {
       this.config.enabled = Boolean(newCfg.enabled);
     }
     if (newCfg.host !== undefined) {
-      const next = String(newCfg.host).trim();
-      if (next !== this.config.host) connChanged = true;
-      this.config.host = next;
+      if (nextHost !== this.config.host) connChanged = true;
+      this.config.host = nextHost;
     }
     if (newCfg.port !== undefined) {
-      const next = Number(newCfg.port) || 8728;
-      if (next !== this.config.port) connChanged = true;
-      this.config.port = next;
+      if (nextPort !== this.config.port) connChanged = true;
+      this.config.port = nextPort;
     }
     if (newCfg.user !== undefined) {
-      const next = String(newCfg.user).trim();
-      if (next !== this.config.user) connChanged = true;
-      this.config.user = next;
+      if (nextUser !== this.config.user) connChanged = true;
+      this.config.user = nextUser;
     }
-    if (newCfg.password !== undefined && newCfg.password !== '') {
-      const next = String(newCfg.password);
-      if (next !== this.config.password) connChanged = true;
-      this.config.password = next;
+    if (hasNewPassword) {
+      if (newCfg.password !== this.config.password) connChanged = true;
+      this.config.password = newCfg.password;
     }
     if (newCfg.useTls !== undefined) {
-      const next = Boolean(newCfg.useTls);
-      if (next !== this.config.useTls) connChanged = true;
-      this.config.useTls = next;
+      if (nextUseTls !== this.config.useTls) connChanged = true;
+      this.config.useTls = nextUseTls;
+    }
+    if (newCfg.tlsVerifyMode !== undefined) {
+      const mode = String(newCfg.tlsVerifyMode || '').trim().toLowerCase();
+      const nextMode = VALID_TLS_MODES.has(mode) ? mode : 'tofu';
+      if (nextMode !== this.config.tlsVerifyMode) connChanged = true;
+      this.config.tlsVerifyMode = nextMode;
+    }
+    if (newCfg.resetTlsFingerprint === true) {
+      if (this.config.tlsFingerprint) connChanged = true;
+      this.config.tlsFingerprint = '';
+    } else if (newCfg.tlsFingerprint !== undefined) {
+      const nextFp = normalizeFingerprint(String(newCfg.tlsFingerprint || ''));
+      if (nextFp !== this.config.tlsFingerprint) connChanged = true;
+      this.config.tlsFingerprint = nextFp;
+    } else if (hostOrPortChanged && this.config.tlsVerifyMode === 'tofu') {
+      this.config.tlsFingerprint = '';
+    }
+    if (newCfg.tlsCaCert !== undefined) {
+      const nextCa = String(newCfg.tlsCaCert || '').trim().slice(0, 16384);
+      if (nextCa !== this.config.tlsCaCert) connChanged = true;
+      this.config.tlsCaCert = nextCa;
     }
     if (newCfg.wanInterfaces !== undefined) {
       this.config.wanInterfaces = normalizeInterfaceList(newCfg.wanInterfaces);
@@ -372,21 +432,60 @@ class MikroTikService {
   }
 
   async testConnection(overrideCfg = null) {
-    const cfg = overrideCfg
-      ? {
-          host: overrideCfg.host ?? this.config.host,
-          port: Number(overrideCfg.port ?? this.config.port) || 8728,
-          user: overrideCfg.user ?? this.config.user,
-          password: overrideCfg.password || this.config.password,
-          useTls: overrideCfg.useTls !== undefined ? Boolean(overrideCfg.useTls) : this.config.useTls,
-        }
-      : this.config;
+    let cfg;
+    if (overrideCfg) {
+      const nextUseTls = overrideCfg.useTls !== undefined ? Boolean(overrideCfg.useTls) : this.config.useTls;
+      const nextHost = overrideCfg.host !== undefined ? String(overrideCfg.host).trim() : this.config.host;
+      const nextPort = Number(overrideCfg.port ?? this.config.port) || (nextUseTls ? 8729 : 8728);
+      const nextUser = overrideCfg.user !== undefined ? (String(overrideCfg.user).trim() || 'admin') : this.config.user;
+      const hasOverridePwd = typeof overrideCfg.password === 'string' && overrideCfg.password.length > 0;
+      const sensitiveChanged =
+        nextHost !== this.config.host ||
+        nextPort !== this.config.port ||
+        nextUser !== this.config.user ||
+        (this.config.useTls && !nextUseTls);
+
+      if (sensitiveChanged && this.config.password && !hasOverridePwd) {
+        throw new Error('Por seguridad, debes introducir la contrasena para probar un destino, usuario o modo TLS distinto.');
+      }
+
+      const mode = overrideCfg.tlsVerifyMode !== undefined
+        ? String(overrideCfg.tlsVerifyMode || '').trim().toLowerCase()
+        : this.config.tlsVerifyMode;
+      const tlsVerifyMode = VALID_TLS_MODES.has(mode) ? mode : this.config.tlsVerifyMode;
+      const tlsFingerprint = overrideCfg.resetTlsFingerprint === true
+        ? ''
+        : (overrideCfg.tlsFingerprint !== undefined
+            ? normalizeFingerprint(String(overrideCfg.tlsFingerprint || ''))
+            : (nextHost !== this.config.host || nextPort !== this.config.port ? '' : this.config.tlsFingerprint));
+      const tlsCaCert = overrideCfg.tlsCaCert !== undefined
+        ? String(overrideCfg.tlsCaCert || '').trim().slice(0, 16384)
+        : this.config.tlsCaCert;
+
+      cfg = {
+        host: nextHost,
+        port: nextPort,
+        user: nextUser,
+        password: hasOverridePwd ? overrideCfg.password : this.config.password,
+        useTls: nextUseTls,
+        tlsVerifyMode,
+        tlsFingerprint,
+        tlsCaCert,
+      };
+    } else {
+      cfg = { ...this.config };
+    }
+
+    const targetCheck = validateMikroTikTarget(cfg.host, cfg.port);
+    if (!targetCheck.valid) {
+      throw new Error(targetCheck.error);
+    }
 
     const client = new MikroTikAPI(cfg);
     try {
       await client.connect();
       const sys = await client.getSystemResource();
-      return { ok: true, system: sys };
+      return { ok: true, system: sys, tlsFingerprint: client.peerFingerprint || null };
     } finally {
       client.close();
     }
@@ -426,7 +525,21 @@ class MikroTikService {
       return this._client;
     }
     this._closeClient();
-    const client = new MikroTikAPI(this.config);
+    const targetCheck = validateMikroTikTarget(this.config.host, this.config.port);
+    if (!targetCheck.valid) {
+      throw new Error(targetCheck.error);
+    }
+    const client = new MikroTikAPI({
+      ...this.config,
+      onFingerprintLearned: (fp) => {
+        if (fp && fp !== this.config.tlsFingerprint) {
+          this.config.tlsFingerprint = fp;
+          if (this._onConfigAutoUpdate) {
+            Promise.resolve(this._onConfigAutoUpdate(this)).catch(() => {});
+          }
+        }
+      },
+    });
     await client.connect();
     this._client = client;
     this._pollTick = 0;
@@ -1193,13 +1306,18 @@ class MikroTikService {
   }
 
   filterConnections(filters = {}) {
-    const { direction, srcIp, dstIp, protocol, port } = filters;
+    const direction = typeof filters.direction === 'string' ? filters.direction.trim() : '';
+    const srcIp = typeof filters.srcIp === 'string' ? filters.srcIp.trim() : '';
+    const dstIp = typeof filters.dstIp === 'string' ? filters.dstIp.trim() : '';
+    const protocol = typeof filters.protocol === 'string' ? filters.protocol.trim().toLowerCase() : '';
+    const port = typeof filters.port === 'string' || typeof filters.port === 'number' ? String(filters.port).trim() : '';
+
     const filtered = this.state.connections.filter((c) => {
       if (direction && direction !== 'all' && c.direction !== direction) return false;
-      if (protocol && protocol !== 'all' && c.protocol !== protocol.toLowerCase()) return false;
-      if (srcIp && !c.srcIp.includes(srcIp.trim())) return false;
-      if (dstIp && !c.dstIp.includes(dstIp.trim())) return false;
-      if (port && c.srcPort !== String(port).trim() && c.dstPort !== String(port).trim()) return false;
+      if (protocol && protocol !== 'all' && c.protocol !== protocol) return false;
+      if (srcIp && !c.srcIp.includes(srcIp)) return false;
+      if (dstIp && !c.dstIp.includes(dstIp)) return false;
+      if (port && c.srcPort !== port && c.dstPort !== port) return false;
       return true;
     });
 

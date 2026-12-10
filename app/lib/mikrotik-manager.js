@@ -70,6 +70,7 @@ class MikroTikManager {
     this._onTrafficDeltas = null;
     this._onMetricsSample = null;
     this._onFleetChange = null;
+    this._onConfigAutoUpdate = null;
   }
 
   static generateId() {
@@ -96,6 +97,10 @@ class MikroTikManager {
     this._onFleetChange = cb;
   }
 
+  setOnConfigAutoUpdate(cb) {
+    this._onConfigAutoUpdate = cb;
+  }
+
   _wireServiceCallbacks(svc) {
     svc.setOnUpdate((snap) => {
       if (this._onUpdate) this._onUpdate(snap);
@@ -108,6 +113,9 @@ class MikroTikManager {
     });
     svc.setOnMetricsSample((sample) => {
       if (this._onMetricsSample) this._onMetricsSample(sample);
+    });
+    svc.setOnConfigAutoUpdate((updatedSvc) => {
+      if (this._onConfigAutoUpdate) this._onConfigAutoUpdate(updatedSvc);
     });
   }
 
@@ -245,12 +253,16 @@ class MikroTikManager {
     if (existing) {
       return existing.testConnection(cfg);
     }
+    const useTls = Boolean(cfg.useTls);
     const tempSvc = new MikroTikService({
       host: cfg.host || '',
-      port: Number(cfg.port) || (cfg.useTls ? 8729 : 8728),
+      port: Number(cfg.port) || (useTls ? 8729 : 8728),
       user: cfg.user || 'admin',
       password: cfg.password || '',
-      useTls: Boolean(cfg.useTls),
+      useTls,
+      tlsVerifyMode: cfg.tlsVerifyMode,
+      tlsFingerprint: cfg.resetTlsFingerprint === true ? '' : cfg.tlsFingerprint,
+      tlsCaCert: cfg.tlsCaCert,
     });
     return tempSvc.testConnection();
   }
@@ -533,10 +545,15 @@ class MikroTikManager {
 
   filterConnections(routerId, filters = {}) {
     if (routerId === 'all') {
-      const { direction, srcIp, dstIp, protocol, port } = filters;
+      const direction = typeof filters.direction === 'string' ? filters.direction.trim() : '';
+      const srcIp = typeof filters.srcIp === 'string' ? filters.srcIp.trim() : '';
+      const dstIp = typeof filters.dstIp === 'string' ? filters.dstIp.trim() : '';
+      const protocol = typeof filters.protocol === 'string' ? filters.protocol.trim().toLowerCase() : '';
+      const port = typeof filters.port === 'string' || typeof filters.port === 'number' ? String(filters.port).trim() : '';
+
       const merged = [];
       for (const svc of this.services.values()) {
-        const res = svc.filterConnections(filters);
+        const res = svc.filterConnections({ direction, srcIp, dstIp, protocol, port });
         const rname = svc.config.name || svc.state.routerIdentity || svc.config.id;
         for (const c of res.connections) {
           merged.push({ ...c, sourceRouterId: svc.config.id, sourceRouterName: rname });
@@ -545,10 +562,10 @@ class MikroTikManager {
       const sorted = merged
         .filter((c) => {
           if (direction && direction !== 'all' && c.direction !== direction) return false;
-          if (protocol && protocol !== 'all' && c.protocol !== protocol.toLowerCase()) return false;
-          if (srcIp && !c.srcIp.includes(srcIp.trim())) return false;
-          if (dstIp && !c.dstIp.includes(dstIp.trim())) return false;
-          if (port && c.srcPort !== String(port).trim() && c.dstPort !== String(port).trim()) return false;
+          if (protocol && protocol !== 'all' && c.protocol !== protocol) return false;
+          if (srcIp && !c.srcIp.includes(srcIp)) return false;
+          if (dstIp && !c.dstIp.includes(dstIp)) return false;
+          if (port && c.srcPort !== port && c.dstPort !== port) return false;
           return true;
         })
         .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0));

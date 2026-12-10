@@ -1,19 +1,42 @@
 const net = require('net');
 const tls = require('tls');
 const crypto = require('crypto');
+const { formatCertFingerprint, normalizeFingerprint } = require('./security');
+
+const VALID_TLS_VERIFY_MODES = new Set(['tofu', 'strict', 'pin', 'insecure']);
 
 /**
  * Lightweight, zero-dependency MikroTik RouterOS Binary API client (ports 8728 / 8729).
  * Supports RouterOS v6.43+ and v7+ plaintext login, as well as legacy MD5 challenge.
  */
 class MikroTikAPI {
-  constructor({ host, port = 8728, user = 'admin', password = '', useTls = false, timeout = 8000 }) {
+  constructor({
+    host,
+    port = 8728,
+    user = 'admin',
+    password = '',
+    useTls = false,
+    timeout = 8000,
+    tlsVerifyMode = 'tofu',
+    tlsFingerprint = '',
+    tlsCaCert = '',
+    onFingerprintLearned = null,
+    maxBufferBytes = 16 * 1024 * 1024,
+    maxWordBytes = 4 * 1024 * 1024,
+  }) {
     this.host = host;
     this.port = Number(port) || (useTls ? 8729 : 8728);
     this.user = user;
     this.password = password || '';
     this.useTls = Boolean(useTls);
     this.timeout = timeout;
+    this.tlsVerifyMode = VALID_TLS_VERIFY_MODES.has(tlsVerifyMode) ? tlsVerifyMode : 'tofu';
+    this.tlsFingerprint = normalizeFingerprint(tlsFingerprint || '');
+    this.tlsCaCert = typeof tlsCaCert === 'string' ? tlsCaCert.trim() : '';
+    this.onFingerprintLearned = typeof onFingerprintLearned === 'function' ? onFingerprintLearned : null;
+    this.maxBufferBytes = Number(maxBufferBytes) > 0 ? Number(maxBufferBytes) : 16 * 1024 * 1024;
+    this.maxWordBytes = Number(maxWordBytes) > 0 ? Number(maxWordBytes) : 4 * 1024 * 1024;
+    this.peerFingerprint = null;
     this.socket = null;
     this.buffer = Buffer.alloc(0);
     this.connected = false;
@@ -80,10 +103,14 @@ class MikroTikAPI {
         offset = 4;
       } else if (first === 0xf0) {
         if (this.buffer.length < 5) break;
-        len = (this.buffer[1] << 24) | (this.buffer[2] << 16) | (this.buffer[3] << 8) | this.buffer[4];
+        len = this.buffer.readUInt32BE(1);
         offset = 5;
       } else {
         throw new Error(`Invalid RouterOS API length byte: 0x${first.toString(16)}`);
+      }
+
+      if (len > this.maxWordBytes) {
+        throw new Error(`RouterOS API word size (${len}) exceeds maximum (${this.maxWordBytes})`);
       }
 
       if (this.buffer.length < offset + len) break;
@@ -110,20 +137,64 @@ class MikroTikAPI {
 
       const onConnect = () => {
         this.socket.removeListener('error', onError);
+        if (this.useTls) {
+          const cert = typeof this.socket.getPeerCertificate === 'function'
+            ? this.socket.getPeerCertificate(false)
+            : null;
+          const peerFp = formatCertFingerprint(cert);
+          this.peerFingerprint = peerFp || null;
+
+          if (this.tlsVerifyMode !== 'insecure') {
+            if (!peerFp) {
+              this.close();
+              reject(new Error('El router no presento un certificado TLS valido'));
+              return;
+            }
+            if (this.tlsFingerprint) {
+              const expectedBuf = Buffer.from(this.tlsFingerprint, 'utf8');
+              const actualBuf = Buffer.from(peerFp, 'utf8');
+              if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+                this.close();
+                reject(new Error(`Huella TLS inesperada (posible MitM o certificado cambiado). Esperada: ${this.tlsFingerprint}, Recibida: ${peerFp}`));
+                return;
+              }
+            } else if (this.tlsVerifyMode === 'pin') {
+              this.close();
+              reject(new Error('Modo pin TLS activo pero no hay huella SHA-256 configurada'));
+              return;
+            } else if (this.tlsVerifyMode === 'tofu' && !this.tlsCaCert) {
+              this.tlsFingerprint = peerFp;
+              if (this.onFingerprintLearned) {
+                try {
+                  this.onFingerprintLearned(peerFp, {
+                    subject: cert?.subject?.CN || '',
+                    validTo: cert?.valid_to || '',
+                  });
+                } catch (_) {}
+              }
+            }
+          }
+        }
         this.connected = true;
         resolve();
       };
 
       if (this.useTls) {
-        this.socket = tls.connect(
-          {
-            host: this.host,
-            port: this.port,
-            rejectUnauthorized: false,
-            timeout: this.timeout,
-          },
-          onConnect
-        );
+        const tlsOpts = {
+          host: this.host,
+          port: this.port,
+          minVersion: 'TLSv1.2',
+          timeout: this.timeout,
+        };
+        if (this.tlsCaCert) {
+          tlsOpts.ca = this.tlsCaCert;
+          tlsOpts.rejectUnauthorized = true;
+        } else if (this.tlsVerifyMode === 'strict') {
+          tlsOpts.rejectUnauthorized = true;
+        } else {
+          tlsOpts.rejectUnauthorized = false;
+        }
+        this.socket = tls.connect(tlsOpts, onConnect);
       } else {
         this.socket = net.createConnection(
           {
@@ -158,6 +229,13 @@ class MikroTikAPI {
   }
 
   _onData(chunk) {
+    if (this.buffer.length + chunk.length > this.maxBufferBytes) {
+      const p = this._pending;
+      this._pending = null;
+      this.close();
+      if (p) p.reject(new Error('RouterOS API response exceeds maximum buffer size'));
+      return;
+    }
     this.buffer = Buffer.concat([this.buffer, chunk]);
     if (!this._pending) return;
 
@@ -167,7 +245,8 @@ class MikroTikAPI {
     } catch (err) {
       const p = this._pending;
       this._pending = null;
-      p.reject(err);
+      this.close();
+      if (p) p.reject(err);
       return;
     }
 
@@ -206,8 +285,10 @@ class MikroTikAPI {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this._pending) {
+          const p = this._pending;
           this._pending = null;
-          reject(new Error(`RouterOS API command timeout: ${words[0]}`));
+          p.reject(new Error(`RouterOS API command timeout: ${words[0]}`));
+          this.close();
         }
       }, this.timeout);
 
@@ -313,6 +394,9 @@ class MikroTikAPI {
   }
 
   async getInterfaceTraffic(ifaceName) {
+    if (typeof ifaceName !== 'string' || !ifaceName.trim() || /[\x00-\x1f\x7f]/.test(ifaceName)) {
+      throw new Error('Invalid interface name');
+    }
     const res = await this.command('/interface/monitor-traffic', [
       `=interface=${ifaceName}`,
       '=once=',

@@ -12,10 +12,10 @@
 	handle /healthz {
 		respond "OK" 200
 	}
-	redir https://{host}:8443{uri} 308
+	redir https://{host}:{$MIKROVIGIA_HTTPS_PORT:8443}{uri} 308
 }
 
-# MikroVigia v1.2 (HTTPS + WSS con TLS local)
+# MikroVigia v2.1 (HTTPS + WSS con TLS local)
 :8443 {
 	tls internal {
 		on_demand
@@ -23,9 +23,14 @@
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
 	handle /api/tls-ask {
+		respond "Forbidden" 403
+	}
+	handle /api/health {
 		respond "Forbidden" 403
 	}
 	reverse_proxy mikrovigia-ui:8080 {

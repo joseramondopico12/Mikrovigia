@@ -204,19 +204,21 @@
   }
 
   function escapeHtml(str) {
-    return String(str || '')
+    return String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   async function apiFetch(url, options = {}) {
-    const token = localStorage.getItem('mikrovigia_token') || '';
     const headers = { ...(options.headers || {}) };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
     if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
     const res = await fetch(url, { ...options, credentials: 'same-origin', headers });
+    if (res.status === 401 && typeof window.__showLoginScreen === 'function') {
+      window.__showLoginScreen();
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
@@ -641,10 +643,25 @@
     const feedback = document.getElementById('apiConfigFeedback');
     const cfgTlsEl = document.getElementById('cfgTls');
     const cfgPortEl = document.getElementById('cfgPort');
+    const cfgTlsWarningEl = document.getElementById('cfgTlsWarning');
+    const cfgTlsVerifyModeEl = document.getElementById('cfgTlsVerifyMode');
+    const cfgTlsFingerprintEl = document.getElementById('cfgTlsFingerprint');
+    const btnResetTlsFingerprint = document.getElementById('btnResetTlsFingerprint');
     const cfgHelpSnippet = document.getElementById('cfgHelpSnippet');
     const routersManagerList = document.getElementById('routersManagerList');
     const routerFormTitle = document.getElementById('routerFormTitle');
     const btnDeleteRouter = document.getElementById('btnApiDeleteRouter');
+    let resetTlsFingerprintPending = false;
+
+    function updateTlsUiState() {
+      const useTls = cfgTlsEl?.value === 'true';
+      if (cfgTlsWarningEl) {
+        cfgTlsWarningEl.classList.toggle('hidden', useTls);
+      }
+      if (cfgTlsVerifyModeEl) cfgTlsVerifyModeEl.disabled = !useTls;
+      if (cfgTlsFingerprintEl) cfgTlsFingerprintEl.disabled = !useTls;
+      if (btnResetTlsFingerprint) btnResetTlsFingerprint.disabled = !useTls;
+    }
 
     function updateApiConfigHelp() {
       if (!cfgHelpSnippet) return;
@@ -656,21 +673,22 @@
 /certificate add name=mikrovigia-ca common-name=mikrovigia-ca days-valid=3650 key-usage=key-cert-sign,crl-sign
 /certificate sign mikrovigia-ca
 
-# 2. Crear y firmar certificado de servidor con la CA
-/certificate add name=mikrovigia-api common-name=mikrotik-api days-valid=3650 key-usage=tls-server
+# 2. Crear certificado de servidor para API-SSL (cambia IP_DEL_ROUTER)
+/certificate add name=mikrovigia-api common-name=mikrotik-api subject-alt-name=IP:IP_DEL_ROUTER days-valid=3650 key-usage=tls-server
 /certificate sign mikrovigia-api ca=mikrovigia-ca
 
-# 3. Habilitar API-SSL y usuario (omitir usuario si ya existe)
+# 3. Habilitar API-SSL TLS 1.2+ y usuario restringido por IP
 /ip service enable api-ssl
-/ip service set api-ssl port=8729 certificate=mikrovigia-api address=${serverIp}/32
+/ip service set api-ssl port=8729 certificate=mikrovigia-api tls-version=only-1.2 address=${serverIp}/32
 /user group add name=mikrovigia policy=read,api
-/user add name=mikrovigia group=mikrovigia password="TU_PASSWORD"`;
+/user add name=mikrovigia group=mikrovigia address=${serverIp}/32 password="TU_PASSWORD"`;
       } else {
         cfgHelpSnippet.textContent = `/ip service enable api
 /ip service set api port=8728 address=${serverIp}/32
 /user group add name=mikrovigia policy=read,api
-/user add name=mikrovigia group=mikrovigia password="TU_PASSWORD"`;
+/user add name=mikrovigia group=mikrovigia address=${serverIp}/32 password="TU_PASSWORD"`;
       }
+      updateTlsUiState();
     }
 
     cfgTlsEl?.addEventListener('change', () => {
@@ -683,6 +701,12 @@
         }
       }
       updateApiConfigHelp();
+    });
+
+    btnResetTlsFingerprint?.addEventListener('click', () => {
+      resetTlsFingerprintPending = true;
+      if (cfgTlsFingerprintEl) cfgTlsFingerprintEl.value = '';
+      if (feedback) feedback.textContent = 'Huella TLS marcada para resetear al probar o guardar.';
     });
 
     function renderRoutersManagerList(selectedId) {
@@ -709,6 +733,7 @@
     async function populateRouterForm(targetId) {
       const cfgRouterIdEl = document.getElementById('cfgRouterId');
       const isNew = !targetId || targetId === '__new__';
+      resetTlsFingerprintPending = false;
       renderRoutersManagerList(isNew ? '' : targetId);
       if (feedback) feedback.textContent = '';
 
@@ -719,6 +744,8 @@
         document.getElementById('cfgHost').value = '';
         document.getElementById('cfgPort').value = 8729;
         document.getElementById('cfgTls').value = 'true';
+        if (cfgTlsVerifyModeEl) cfgTlsVerifyModeEl.value = 'tofu';
+        if (cfgTlsFingerprintEl) cfgTlsFingerprintEl.value = '';
         document.getElementById('cfgUser').value = 'mikrovigia';
         document.getElementById('cfgPassword').value = '';
         document.getElementById('cfgWan').value = 'ether1,pppoe-out1';
@@ -737,6 +764,8 @@
         document.getElementById('cfgHost').value = cfg.host || '';
         document.getElementById('cfgPort').value = cfg.port || (cfg.useTls ? 8729 : 8728);
         document.getElementById('cfgTls').value = String(Boolean(cfg.useTls));
+        if (cfgTlsVerifyModeEl) cfgTlsVerifyModeEl.value = cfg.tlsVerifyMode || 'tofu';
+        if (cfgTlsFingerprintEl) cfgTlsFingerprintEl.value = cfg.tlsFingerprint || '';
         document.getElementById('cfgUser').value = cfg.user || 'mikrovigia';
         document.getElementById('cfgPassword').value = '';
         document.getElementById('cfgWan').value = (cfg.wanInterfaces || []).join(',');
@@ -809,12 +838,19 @@
           host: document.getElementById('cfgHost').value,
           port: Number(document.getElementById('cfgPort').value),
           useTls: document.getElementById('cfgTls').value === 'true',
+          tlsVerifyMode: cfgTlsVerifyModeEl?.value || 'tofu',
+          tlsFingerprint: cfgTlsFingerprintEl?.value || '',
+          resetTlsFingerprint: resetTlsFingerprintPending,
           user: document.getElementById('cfgUser').value,
           password: document.getElementById('cfgPassword').value,
         };
         const url = rid ? `/api/mikrotik/routers/${encodeURIComponent(rid)}/test` : '/api/mikrotik/test';
         const res = await apiFetch(url, { method: 'POST', body: JSON.stringify(payload) });
-        if (feedback) feedback.textContent = `✅ Conectado a ${res.system?.['board-name'] || 'MikroTik'} (RouterOS ${res.system?.version || ''})`;
+        if (res.tlsFingerprint && cfgTlsFingerprintEl && !cfgTlsFingerprintEl.value) {
+          cfgTlsFingerprintEl.value = res.tlsFingerprint;
+        }
+        const fpNote = res.tlsFingerprint ? ` · TLS SHA-256: ${res.tlsFingerprint.slice(0, 17)}...` : '';
+        if (feedback) feedback.textContent = `✅ Conectado a ${res.system?.['board-name'] || 'MikroTik'} (RouterOS ${res.system?.version || ''})${fpNote}`;
       } catch (err) {
         if (feedback) feedback.textContent = `❌ Error: ${err.message}`;
       }
@@ -848,6 +884,9 @@
           host: document.getElementById('cfgHost').value,
           port: Number(document.getElementById('cfgPort').value),
           useTls: document.getElementById('cfgTls').value === 'true',
+          tlsVerifyMode: cfgTlsVerifyModeEl?.value || 'tofu',
+          tlsFingerprint: cfgTlsFingerprintEl?.value || '',
+          resetTlsFingerprint: resetTlsFingerprintPending,
           user: document.getElementById('cfgUser').value,
           password: document.getElementById('cfgPassword').value,
           wanInterfaces: document.getElementById('cfgWan').value,
@@ -861,6 +900,7 @@
           const res = await apiFetch('/api/mikrotik/routers', { method: 'POST', body: JSON.stringify(payload) });
           if (res?.router?.id) activeRouterId = res.router.id;
         }
+        resetTlsFingerprintPending = false;
         localStorage.setItem('mikrovigia_active_router', activeRouterId);
         await loadRouters();
         modal?.classList.add('hidden');
@@ -989,17 +1029,36 @@
         }
       }
     };
+    let apiV2Started = false;
+    let apiV2Timer = null;
+
     window.__refreshApiSnapshot = () => {
       loadRouters().then(refreshSnapshot);
     };
 
-    loadRouters().then(refreshSnapshot);
-    setInterval(() => {
-      apiFetch('/api/vm/metrics').then(renderVmMetrics).catch(() => {});
-      if (Date.now() - lastWsSnapshotAt > 25000) {
-        refreshSnapshot();
+    window.__startApiV2 = () => {
+      loadRouters().then(refreshSnapshot);
+      if (typeof window.__loadDeviceTraffic === 'function') {
+        window.__loadDeviceTraffic();
       }
-    }, 30000);
+      if (!apiV2Started) {
+        apiV2Started = true;
+        apiV2Timer = setInterval(() => {
+          apiFetch('/api/vm/metrics').then(renderVmMetrics).catch(() => {});
+          if (Date.now() - lastWsSnapshotAt > 25000) {
+            refreshSnapshot();
+          }
+        }, 30000);
+      }
+    };
+
+    window.__stopApiV2 = () => {
+      apiV2Started = false;
+      if (apiV2Timer) {
+        clearInterval(apiV2Timer);
+        apiV2Timer = null;
+      }
+    };
   }
 
   if (document.readyState === 'loading') {
@@ -1130,5 +1189,4 @@
   }
 
   window.__loadDeviceTraffic = loadDeviceTraffic;
-  loadDeviceTraffic();
 })();

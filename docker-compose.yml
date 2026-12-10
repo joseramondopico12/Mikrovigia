@@ -28,6 +28,7 @@ services:
       - "${MIKROVIGIA_HTTP_PORT:-8080}:8080"
     environment:
       - TZ=${TZ:-Europe/Madrid}
+      - MIKROVIGIA_HTTPS_PORT=${MIKROVIGIA_HTTPS_PORT:-8443}
     volumes:
       - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
       - mikrovigia_caddy_data:/data
@@ -43,20 +44,23 @@ services:
         condition: service_healthy
     logging: *default-logging
     networks:
-      mikrovigia_net:
+      mikrovigia_frontend:
         aliases:
           - proxy
 
   # ---------------------------------------------------------------------------
-  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v2.0.0 - Modo API MikroTik)
+  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v2.1.0 - API MikroTik Hardened)
   # ---------------------------------------------------------------------------
   mikrovigia-ui:
     build:
       context: ./app
       dockerfile: Dockerfile
-    image: mikrovigia_ui:2.0.0
+    image: mikrovigia_ui:2.1.0
     container_name: mikrovigia-ui
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -67,16 +71,21 @@ services:
       - PORT=8080
       - NODE_OPTIONS=--max-old-space-size=384
       - DATA_DIR=/app/data
-      - MONGO_URL=${MONGO_MIKROVIGIA_URL:-mongodb://mikrovigia-db:27017/mikrovigia}
+      - MONGO_URL=${MONGO_MIKROVIGIA_URL:?MONGO_MIKROVIGIA_URL is required in .env}
       - ADMIN_PASSWORD=${MIKROVIGIA_ADMIN_PASSWORD:?MIKROVIGIA_ADMIN_PASSWORD is required in .env}
+      - MIKROVIGIA_ENCRYPTION_KEY=${MIKROVIGIA_ENCRYPTION_KEY:?MIKROVIGIA_ENCRYPTION_KEY is required in .env}
+      - MIKROVIGIA_ALLOWED_HOSTS=${MIKROVIGIA_ALLOWED_HOSTS:-}
+      - MIKROTIK_ALLOWED_CIDRS=${MIKROTIK_ALLOWED_CIDRS:-}
       - MIKROTIK_HOST=${MIKROTIK_HOST:-}
-      - MIKROTIK_PORT=${MIKROTIK_PORT:-8728}
-      - MIKROTIK_TLS=${MIKROTIK_TLS:-false}
-      - MIKROTIK_USER=${MIKROTIK_USER:-admin}
+      - MIKROTIK_PORT=${MIKROTIK_PORT:-8729}
+      - MIKROTIK_TLS=${MIKROTIK_TLS:-true}
+      - MIKROTIK_TLS_VERIFY=${MIKROTIK_TLS_VERIFY:-tofu}
+      - MIKROTIK_USER=${MIKROTIK_USER:-mikrovigia}
       - MIKROTIK_PASSWORD=${MIKROTIK_PASSWORD:-}
       - MIKROTIK_WAN_INTERFACES=${MIKROTIK_WAN_INTERFACES:-ether1,pppoe-out1}
       - MIKROTIK_MONITORED_INTERFACES=${MIKROTIK_MONITORED_INTERFACES:-}
       - MIKROTIK_POLL_MS=${MIKROTIK_POLL_MS:-5000}
+      - GEOIP_EXTERNAL_ENABLED=${GEOIP_EXTERNAL_ENABLED:-true}
       - HOME_LAT=${MIKROVIGIA_HOME_LAT:-40.4168}
       - HOME_LNG=${MIKROVIGIA_HOME_LNG:--3.7038}
       - HOME_LABEL=${MIKROVIGIA_HOME_LABEL:-Mi Router}
@@ -95,12 +104,13 @@ services:
       start_period: 15s
     logging: *default-logging
     networks:
-      mikrovigia_net:
+      mikrovigia_frontend:
         aliases:
           - mikrovigia
+      mikrovigia_backend:
 
   # ---------------------------------------------------------------------------
-  # 3. BASE DE DATOS HISTORICA (MongoDB 6.0 - Red interna con TTL 90 dias)
+  # 3. BASE DE DATOS HISTORICA (MongoDB 6.0 - Red interna aislada con TTL 90d)
   # ---------------------------------------------------------------------------
   mikrovigia-db:
     image: mongo:6.0.19
@@ -111,18 +121,17 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:
-      - SETUID
-      - SETGID
-      - CHOWN
     mem_limit: 512m
     cpus: 1.0
     environment:
       - TZ=${TZ:-Europe/Madrid}
-      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME}
-      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD}
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME:?MONGO_INITDB_ROOT_USERNAME is required in .env}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD:?MONGO_INITDB_ROOT_PASSWORD is required in .env}
+      - MONGO_APP_USERNAME=${MONGO_APP_USERNAME:-mikrovigia_app}
+      - MONGO_APP_PASSWORD=${MONGO_APP_PASSWORD:?MONGO_APP_PASSWORD is required in .env}
     volumes:
       - mikrovigia_mongo_data:/data/db
+      - ./mongo/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
       interval: 10s
@@ -131,7 +140,7 @@ services:
       start_period: 15s
     logging: *default-logging
     networks:
-      mikrovigia_net:
+      mikrovigia_backend:
         aliases:
           - db
 
@@ -146,5 +155,8 @@ volumes:
     driver: local
 
 networks:
-  mikrovigia_net:
+  mikrovigia_frontend:
     driver: bridge
+  mikrovigia_backend:
+    driver: bridge
+    internal: true

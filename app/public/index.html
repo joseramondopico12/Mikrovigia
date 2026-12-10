@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v2.0 — Centro de Monitorización MikroTik API</title>
+  <title>MikroVigia v2.1 — Centro de Monitorización MikroTik API</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -42,7 +42,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v2.0</span></h1>
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">v2.1</span></h1>
           <p class="subtitle">Equipos, Tráfico, Radar y Logs vía API MikroTik</p>
         </div>
       </div>
@@ -134,7 +134,7 @@
       <div class="welcome-card" id="welcomeCard">
         <div class="welcome-top">
           <div>
-            <h3>👋 Bienvenido a MikroVigia v2.0 — Conecta tu MikroTik por API</h3>
+            <h3>👋 Bienvenido a MikroVigia v2.1 — Conecta tu MikroTik por API</h3>
             <p>Observa equipos conectados, tráfico por interfaz en tiempo real, conexiones activas, bloqueos del firewall y salud del router sin necesidad de Syslog ni scripts externos.</p>
           </div>
           <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida">&times;</button>
@@ -1027,7 +1027,7 @@
     </section>
 
     <footer class="footer">
-      <span>MikroVigia v2.0 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8728 / 8729</span>
+      <span>MikroVigia v2.1 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
     </footer>
   </div>
 
@@ -1062,13 +1062,32 @@
             </div>
             <div class="api-form-grid">
               <label>Puerto API
-                <input type="number" id="cfgPort" value="8728" required />
+                <input type="number" id="cfgPort" value="8729" required />
               </label>
               <label>Usar TLS (8729)
                 <select id="cfgTls">
-                  <option value="false">No (8728)</option>
-                  <option value="true">Sí (8729)</option>
+                  <option value="true" selected>Sí (8729 · Recomendado)</option>
+                  <option value="false">No (8728 · Sin cifrar)</option>
                 </select>
+              </label>
+            </div>
+            <div id="cfgTlsWarning" class="muted hidden" style="font-size:0.8rem;color:#f59e0b;margin-bottom:0.35rem;">
+              ⚠️ Sin TLS, la contraseña de RouterOS viaja sin cifrar por la red. Usa API-SSL (8729) siempre que sea posible.
+            </div>
+            <div class="api-form-grid">
+              <label>Verificación TLS
+                <select id="cfgTlsVerifyMode">
+                  <option value="tofu" selected>TOFU (Aprender huella en 1ª conexión)</option>
+                  <option value="pin">Pinning estricto (Exigir huella SHA-256)</option>
+                  <option value="strict">CA Pública / Sistema (Strict)</option>
+                  <option value="insecure">Sin verificar certificado (No recomendado)</option>
+                </select>
+              </label>
+              <label>Huella TLS SHA-256
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input type="text" id="cfgTlsFingerprint" placeholder="Aprendida automáticamente (TOFU)" style="flex:1;font-family:monospace;font-size:0.78rem;" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnResetTlsFingerprint" title="Olvidar huella TLS guardada">🔄</button>
+                </div>
               </label>
             </div>
             <div class="api-form-grid">
@@ -1139,8 +1158,8 @@
         <p>Elige el modo de conexión y pega los comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu router MikroTik:</p>
 
         <div class="guide-tabs" id="guideTabs">
-          <button type="button" class="guide-tab active" data-guide="api">🟢 API Estándar (8728)</button>
-          <button type="button" class="guide-tab" data-guide="tls">🔐 API-SSL Segura (8729)</button>
+          <button type="button" class="guide-tab active" data-guide="tls">🔐 API-SSL Segura (8729)</button>
+          <button type="button" class="guide-tab" data-guide="api">🟡 API Estándar (8728)</button>
           <button type="button" class="guide-tab" data-guide="firewall">🛡️ Logs Firewall para Radar</button>
         </div>
 

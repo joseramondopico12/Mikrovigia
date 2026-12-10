@@ -9,17 +9,32 @@ const { MongoClient } = require('mongodb');
 const { version: APP_VERSION } = require('./package.json');
 const MikroTikManager = require('./lib/mikrotik-manager');
 const { getVmMetrics } = require('./lib/vm-metrics');
+const {
+  initEncryptionKey,
+  encryptSecret,
+  decryptSecret,
+  isEncryptedSecret,
+  validateMikroTikTarget,
+  createAdminPasswordVerifier,
+  createTlsAskValidator,
+  asQueryString,
+  auditLog,
+} = require('./lib/security');
 
 const mikrotikManager = new MikroTikManager();
+const ENV_USE_TLS = String(process.env.MIKROTIK_TLS || 'true').toLowerCase() === 'true';
 const ENV_FALLBACK_ROUTER = process.env.MIKROTIK_HOST
   ? {
       id: 'default',
       name: '',
       host: process.env.MIKROTIK_HOST || '',
-      port: Number(process.env.MIKROTIK_PORT) || 8728,
+      port: Number(process.env.MIKROTIK_PORT) || (ENV_USE_TLS ? 8729 : 8728),
       user: process.env.MIKROTIK_USER || 'admin',
       password: process.env.MIKROTIK_PASSWORD || '',
-      useTls: String(process.env.MIKROTIK_TLS || 'false').toLowerCase() === 'true',
+      useTls: ENV_USE_TLS,
+      tlsVerifyMode: process.env.MIKROTIK_TLS_VERIFY || 'tofu',
+      tlsFingerprint: process.env.MIKROTIK_TLS_FINGERPRINT || '',
+      tlsCaCert: process.env.MIKROTIK_TLS_CA_CERT || '',
       wanInterfaces: process.env.MIKROTIK_WAN_INTERFACES || 'ether1,pppoe-out1',
       monitoredInterfaces: process.env.MIKROTIK_MONITORED_INTERFACES || '',
       pollIntervalMs: Number(process.env.MIKROTIK_POLL_MS) || 5000,
@@ -41,6 +56,43 @@ const PORT = process.env.PORT || 8080;
 const DATA_DIR = process.env.DATA_DIR || '/app/data';
 const MONGO_URL = process.env.MONGO_URL || 'mongodb://mikrovigia-db:27017/mikrovigia';
 const SETTINGS_FILE = path.join(DATA_DIR, 'mikrovigia-settings.json');
+
+let verifyAdminPassword;
+try {
+  verifyAdminPassword = createAdminPasswordVerifier({
+    password: process.env.ADMIN_PASSWORD,
+    passwordHash: process.env.ADMIN_PASSWORD_HASH,
+  });
+  initEncryptionKey({
+    encryptionKey: process.env.MIKROVIGIA_ENCRYPTION_KEY,
+    adminPassword: process.env.ADMIN_PASSWORD,
+  });
+} catch (err) {
+  console.error(`[SEGURIDAD] ${err.message}`);
+  process.exit(1);
+}
+
+if (
+  process.env.ALLOW_UNAUTHENTICATED_MONGO !== 'true' &&
+  (MONGO_URL.includes('cambia-esta-clave-mongo') || !MONGO_URL.includes('@'))
+) {
+  console.error('[SEGURIDAD] MONGO_URL invalida: requiere credenciales reales y distintas del ejemplo.');
+  process.exit(1);
+}
+
+function serializeRouterConfigForDb(cfg, createdAt = null) {
+  const now = new Date();
+  const doc = {
+    ...cfg,
+    _id: cfg.id,
+    password: encryptSecret(cfg.password, cfg.id),
+    updatedAt: now,
+  };
+  if (createdAt) {
+    doc.createdAt = createdAt;
+  }
+  return doc;
+}
 
 const DEFAULT_HOME_LAT = Number.isFinite(parseFloat(process.env.HOME_LAT)) ? parseFloat(process.env.HOME_LAT) : 40.4168;
 const DEFAULT_HOME_LNG = Number.isFinite(parseFloat(process.env.HOME_LNG)) ? parseFloat(process.env.HOME_LNG) : -3.7038;
@@ -133,7 +185,25 @@ MongoClient.connect(MONGO_URL)
     // Cargar configuraciones de MikroTik API desde MongoDB (o fallback .env)
     try {
       const savedDocs = await mikrotikConfigCollection.find({}).sort({ createdAt: 1, _id: 1 }).toArray();
-      mikrotikManager.loadFromConfigs(savedDocs, ENV_FALLBACK_ROUTER);
+      const decryptedDocs = [];
+      for (const doc of savedDocs) {
+        const rid = String(doc.id || doc._id || '').trim();
+        const rawPwd = doc.password;
+        let plainPwd = '';
+        try {
+          plainPwd = decryptSecret(rawPwd, rid);
+        } catch (decErr) {
+          console.error(`[SEGURIDAD] No se pudo descifrar la contrasena del router ${rid}:`, decErr.message);
+        }
+        if (typeof rawPwd === 'string' && rawPwd.length > 0 && !isEncryptedSecret(rawPwd)) {
+          mikrotikConfigCollection.updateOne(
+            { _id: doc._id },
+            { $set: { password: encryptSecret(rawPwd, rid), updatedAt: new Date() } }
+          ).catch(() => {});
+        }
+        decryptedDocs.push({ ...doc, password: plainPwd });
+      }
+      mikrotikManager.loadFromConfigs(decryptedDocs, ENV_FALLBACK_ROUTER);
     } catch (err) {
       console.error('Error cargando config MikroTik API:', err.message);
       if (ENV_FALLBACK_ROUTER) {
@@ -159,7 +229,7 @@ const CSP_POLICY = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com",
-  "connect-src 'self' ws: wss:",
+  "connect-src 'self' wss:",
   "frame-ancestors 'self'",
   "base-uri 'self'",
   "form-action 'self'"
@@ -232,51 +302,30 @@ app.use(express.static(path.join(__dirname, 'public'), {
   dotfiles: 'deny'
 }));
 
-// Healthcheck estandarizado
+// Healthcheck y validacion de certificados Caddy
+const isAllowedTlsHost = createTlsAskValidator({
+  allowedHostsEnv: process.env.MIKROVIGIA_ALLOWED_HOSTS,
+  corsOriginsEnv: process.env.CORS_ALLOWED_ORIGINS,
+});
+
 app.get('/api/tls-ask', (req, res) => {
-  const domain = String(req.query.domain || '').trim().toLowerCase();
-  if (!domain) return res.status(403).send('Forbidden');
-  if (domain === 'localhost' || domain === '127.0.0.1' || domain.endsWith('.local') || domain.endsWith('.lan')) {
-    return res.status(200).send('OK');
+  const domain = asQueryString(req.query.domain, 253).toLowerCase();
+  if (!isAllowedTlsHost(domain)) {
+    return res.status(403).send('Forbidden');
   }
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(domain) && isPrivateOrReservedIpv4(domain)) {
-    return res.status(200).send('OK');
-  }
-  const allowed = (process.env.CORS_ALLOWED_ORIGINS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  const isAllowedDomain = allowed.some(o => {
-    try {
-      return new URL(o).hostname.toLowerCase() === domain;
-    } catch (e) {
-      return o === domain;
-    }
-  });
-  if (isAllowedDomain) {
-    return res.status(200).send('OK');
-  }
-  return res.status(403).send('Forbidden');
+  return res.status(200).send('OK');
 });
 
 app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'ok',
-    service: 'mikrovigia_ui',
-    version: APP_VERSION,
-    uptime: Math.floor(process.uptime()),
-    timestamp: new Date().toISOString()
-  });
+  res.json({ status: 'ok' });
 });
 
 // =============================================================================
 // AUTENTICACION Y PROTECCION ANTI-FUERZA BRUTA
 // =============================================================================
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
-if (!ADMIN_PASSWORD || ADMIN_PASSWORD === 'cambia-esta-clave-segura' || ADMIN_PASSWORD.length < 8) {
-  console.error('[SEGURIDAD] ADMIN_PASSWORD invalida o no definida (minimo 8 caracteres y distinta del ejemplo).');
-  process.exit(1);
-}
-
 const activeTokens = new Map(); // token -> expiresAt
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_ACTIVE_SESSIONS = 50;
 const tokenCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [t, exp] of activeTokens.entries()) {
@@ -336,13 +385,6 @@ function recordFailedLogin(ip) {
     record.count = 0;
   }
   loginAttemptsMap.set(ip, record);
-}
-
-function verifyAdminPassword(inputPassword) {
-  if (typeof inputPassword !== 'string') return false;
-  const inputHash = crypto.createHash('sha256').update(inputPassword, 'utf8').digest();
-  const adminHash = crypto.createHash('sha256').update(ADMIN_PASSWORD, 'utf8').digest();
-  return crypto.timingSafeEqual(inputHash, adminHash);
 }
 
 function isValidToken(token) {
@@ -419,6 +461,37 @@ function requireAdminAuth(req, res, next) {
   next();
 }
 
+function isTrustedRequestOrigin(req) {
+  const origin = req.headers.origin;
+  if (origin) {
+    if (ALLOWED_ORIGINS.length > 0 && ALLOWED_ORIGINS.includes(origin)) return true;
+    try {
+      const u = new URL(origin);
+      const reqHost = (req.headers.host || '').split(',')[0].trim();
+      if (reqHost && u.host === reqHost) return true;
+    } catch (_) {}
+    return false;
+  }
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (secFetchSite) {
+    return secFetchSite === 'same-origin' || secFetchSite === 'none';
+  }
+  return true;
+}
+
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS' || req.path === '/login') {
+    return next();
+  }
+  const cookies = parseCookieHeader(req.headers['cookie']);
+  const hasSessionCookie = Boolean(cookies.mikrovigia_session);
+  const hasExplicitHeaderAuth = Boolean(req.headers['x-api-key'] || req.headers['authorization'] || req.headers['x-auth-token']);
+  if (hasSessionCookie && !hasExplicitHeaderAuth && !isTrustedRequestOrigin(req)) {
+    return res.status(403).json({ success: false, error: 'Origen no permitido para esta operacion.' });
+  }
+  next();
+});
+
 app.get('/api/auth/me', requireAdminAuth, (req, res) => {
   res.json({ success: true, authenticated: true });
 });
@@ -427,37 +500,56 @@ app.post('/api/login', (req, res) => {
   const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
   const limit = checkLoginRateLimit(clientIp);
   if (!limit.allowed) {
+    auditLog('login_lockout', { ip: clientIp });
     return res.status(429).json({ success: false, error: limit.error });
   }
 
   const { password } = req.body || {};
   if (verifyAdminPassword(password)) {
     loginAttemptsMap.delete(clientIp);
-    const sessionToken = crypto.randomBytes(32).toString('hex');
-    activeTokens.set(sessionToken, Date.now() + TOKEN_TTL_MS);
-
-    if (activeTokens.size > 200) {
-      const now = Date.now();
-      for (const [t, exp] of activeTokens.entries()) {
-        if (now > exp) activeTokens.delete(t);
-      }
+    const now = Date.now();
+    for (const [t, exp] of activeTokens.entries()) {
+      if (now > exp) activeTokens.delete(t);
     }
+    while (activeTokens.size >= MAX_ACTIVE_SESSIONS) {
+      const oldestToken = activeTokens.keys().next().value;
+      if (!oldestToken) break;
+      activeTokens.delete(oldestToken);
+    }
+
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+    activeTokens.set(sessionToken, now + TOKEN_TTL_MS);
     setSessionCookie(req, res, sessionToken);
+    auditLog('login_success', { ip: clientIp });
     return res.json({ success: true });
   }
 
   recordFailedLogin(clientIp);
+  auditLog('login_failed', { ip: clientIp });
   return res.status(401).json({ success: false, error: 'Contrasena incorrecta.' });
 });
 
 app.post('/api/logout', requireAdminAuth, (req, res) => {
   const token = extractAuthToken(req);
-  if (token) activeTokens.delete(token);
+  if (token) {
+    activeTokens.delete(token);
+    wss.clients.forEach((client) => {
+      if (client.sessionToken === token) {
+        try {
+          if (client.readyState === WebSocket.OPEN) {
+            client.send(JSON.stringify({ type: 'auth_error', message: 'Sesion cerrada' }));
+          }
+          client.close(4001, 'Session revoked');
+        } catch (_) {}
+      }
+    });
+  }
   clearSessionCookie(req, res);
+  auditLog('logout', { ip: req.ip || req.socket.remoteAddress || '127.0.0.1' });
   res.json({ success: true, message: 'Sesion cerrada.' });
 });
 
-const VALID_API_SCOPES = new Set(['read:stats', 'read:logs', 'read:settings']);
+const VALID_API_SCOPES = new Set(['read:stats', 'read:logs', 'read:settings', 'read:network']);
 
 function hashApiKey(rawKey) {
   return crypto.createHash('sha256').update(String(rawKey)).digest('hex');
@@ -475,18 +567,31 @@ function extractApiKey(req) {
 
 function getRequiredScopeForRequest(req) {
   if (req.method !== 'GET') return 'admin';
-  const path = req.path || '';
-  if (path.startsWith('/tokens') || path === '/auth/me') return 'admin';
-  if (path === '/stats' || path === '/telemetry' || path === '/vm/metrics' || path === '/mikrotik/snapshot' || path === '/mikrotik/fleet' || path === '/mikrotik/traffic' || path === '/mikrotik/device-traffic' || path === '/mikrotik/metrics-history') {
+  const reqPath = req.path || '';
+  if (reqPath.startsWith('/tokens') || reqPath === '/auth/me') return 'admin';
+  if (reqPath === '/stats' || reqPath === '/telemetry' || reqPath === '/vm/metrics' || reqPath === '/mikrotik/snapshot' || reqPath === '/mikrotik/fleet' || reqPath === '/mikrotik/traffic' || reqPath === '/mikrotik/device-traffic' || reqPath === '/mikrotik/metrics-history') {
     return 'read:stats';
   }
-  if (path === '/logs' || path === '/history' || path.startsWith('/geoip/')) {
+  if (reqPath === '/logs' || reqPath === '/history' || reqPath.startsWith('/geoip/')) {
     return 'read:logs';
   }
-  if (path === '/settings' || path === '/views' || path === '/mikrotik/config' || path === '/mikrotik/routers') {
+  if (reqPath === '/settings' || reqPath === '/mikrotik/config' || reqPath === '/mikrotik/routers') {
     return 'read:settings';
   }
   return 'admin';
+}
+
+function redactSnapshotForStatsScope(snap, auth) {
+  if (!snap || !auth || auth.type !== 'api_key') return snap;
+  if (Array.isArray(auth.scopes) && auth.scopes.includes('read:network')) return snap;
+  return {
+    ...snap,
+    dnsTopDomains: [],
+    pppActive: [],
+    firewallNat: [],
+    ipsecPeers: [],
+    routes: [],
+  };
 }
 
 // Gestion de API Keys (solo sesion admin)
@@ -532,6 +637,7 @@ app.post('/api/tokens', requireAdminAuth, async (req, res) => {
       lastUsedAt: null
     };
     await apiTokensCollection.insertOne(doc);
+    auditLog('token_created', { id: doc.id, name: doc.name, scopes: doc.scopes });
 
     res.status(201).json({
       success: true,
@@ -550,6 +656,7 @@ app.delete('/api/tokens/:id', requireAdminAuth, async (req, res) => {
     if (result.deletedCount === 0) {
       return res.status(404).json({ success: false, error: 'Token no encontrado.' });
     }
+    auditLog('token_revoked', { id: String(req.params.id) });
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: 'Error al revocar el token.' });
@@ -586,10 +693,10 @@ app.use('/api', async (req, res, next) => {
   res.status(401).json({ success: false, error: 'No autorizado.' });
 });
 
-// Proteger conexiones WebSocket (via cookie HttpOnly + Origin)
+// Proteger conexiones WebSocket (via cookie HttpOnly + Origin estricto)
 function isAllowedWsOrigin(req) {
   const origin = req.headers.origin;
-  if (!origin) return true;
+  if (!origin) return process.env.ALLOW_NO_ORIGIN_WS === 'true';
   if (ALLOWED_ORIGINS.length > 0 && ALLOWED_ORIGINS.includes(origin)) return true;
   try {
     const u = new URL(origin);
@@ -601,6 +708,15 @@ function isAllowedWsOrigin(req) {
 
 const wsHeartbeatTimer = setInterval(() => {
   wss.clients.forEach((client) => {
+    if (!isValidToken(client.sessionToken)) {
+      try {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(JSON.stringify({ type: 'auth_error', message: 'Sesion expirada' }));
+        }
+        client.close(4001, 'Session expired');
+      } catch (_) {}
+      return;
+    }
     if (client.isAlive === false) return client.terminate();
     client.isAlive = false;
     client.ping();
@@ -618,6 +734,7 @@ wss.on('connection', (ws, req) => {
     ws.close(4001, 'Unauthorized');
     return;
   }
+  ws.sessionToken = token;
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
 });
@@ -658,7 +775,9 @@ let appSettings = {
 function saveSettingsToDisk() {
   try {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(appSettings, null, 2), 'utf8');
+    const tmpFile = `${SETTINGS_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(appSettings, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpFile, SETTINGS_FILE);
   } catch (err) {
     console.error('Error guardando ajustes:', err.message);
   }
@@ -759,12 +878,27 @@ app.post('/api/devices/alias', requireAdminAuth, (req, res) => {
 });
 
 // =============================================================================
-// GEOIP CACHE (Memoria + MongoDB TTL 7d, proteccion anti-SSRF)
+// GEOIP CACHE (Memoria + MongoDB TTL 7d, proteccion anti-SSRF + rate limit)
 // =============================================================================
 const geoIpMemCache = new Map();
+const geoIpUpstreamLimits = new Map();
+const MAX_GEOIP_UPSTREAM_PER_MIN = 60;
 
-app.get('/api/geoip/:ip', requireAdminAuth, async (req, res) => {
-  const ip = String(req.params.ip || '').trim();
+function checkGeoIpRateLimit(clientKey) {
+  const now = Date.now();
+  const entry = geoIpUpstreamLimits.get(clientKey);
+  if (!entry || now - entry.windowStart >= 60000) {
+    if (geoIpUpstreamLimits.size > 1000) geoIpUpstreamLimits.clear();
+    geoIpUpstreamLimits.set(clientKey, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (entry.count >= MAX_GEOIP_UPSTREAM_PER_MIN) return false;
+  entry.count += 1;
+  return true;
+}
+
+app.get('/api/geoip/:ip', async (req, res) => {
+  const ip = asQueryString(req.params.ip, 45);
   const octets = ip.split('.').map(Number);
   if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip) || octets.some(o => o < 0 || o > 255)) {
     return res.status(400).json({ success: false, error: 'Direccion IPv4 invalida.' });
@@ -808,12 +942,31 @@ app.get('/api/geoip/:ip', requireAdminAuth, async (req, res) => {
     console.error('GeoIP DB cache read error:', e.message);
   }
 
+  if (String(process.env.GEOIP_EXTERNAL_ENABLED || 'true').toLowerCase() === 'false') {
+    return res.json({
+      success: true,
+      disabled: true,
+      ip,
+      country: 'UNK',
+      country_name: 'GeoIP externo deshabilitado',
+      city: '',
+      org: '',
+      latitude: null,
+      longitude: null
+    });
+  }
+
+  const rateKey = req.auth?.id || req.ip || 'anon';
+  if (!checkGeoIpRateLimit(rateKey)) {
+    return res.status(429).json({ success: false, error: 'Limite de consultas GeoIP alcanzado. Intentalo en 1 minuto.' });
+  }
+
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 5000);
     const upstream = await fetch(`https://get.geojs.io/v1/ip/geo/${encodeURIComponent(ip)}.json`, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'MikroVigia/1.1' }
+      headers: { 'User-Agent': `MikroVigia/${APP_VERSION}` }
     });
     clearTimeout(timeoutId);
 
@@ -935,8 +1088,9 @@ function filterMemoryLogsByRouter(logs, routerId) {
 
 app.get('/api/logs', (req, res) => {
   try {
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 1000, 1), 10000);
-    const routerId = typeof req.query.routerId === 'string' ? req.query.routerId.trim() : '';
+    const rawLimit = asQueryString(req.query.limit, 10);
+    const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 1000, 1), 10000);
+    const routerId = asQueryString(req.query.routerId, 64);
     const logs = filterMemoryLogsByRouter(inMemoryLogs, routerId).slice(0, limit);
     res.json({ success: true, count: logs.length, logs });
   } catch (err) {
@@ -947,7 +1101,7 @@ app.get('/api/logs', (req, res) => {
 
 app.get('/api/stats', (req, res) => {
   try {
-    const routerId = typeof req.query.routerId === 'string' ? req.query.routerId.trim() : '';
+    const routerId = asQueryString(req.query.routerId, 64);
     const sample = filterMemoryLogsByRouter(inMemoryLogs, routerId).slice(0, 1000);
     const snap = mikrotikManager.getSnapshot(routerId);
     const stats = {
@@ -994,16 +1148,19 @@ app.get('/api/history', async (req, res) => {
     return res.status(503).json({ success: false, error: 'Base de datos historica no conectada.' });
   }
   try {
-    const { from, to, q, includeDemo, routerId } = req.query;
-    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 1000);
+    const from = asQueryString(req.query.from, 64);
+    const to = asQueryString(req.query.to, 64);
+    const q = asQueryString(req.query.q, 100);
+    const includeDemo = asQueryString(req.query.includeDemo, 10);
+    const rid = asQueryString(req.query.routerId, 64);
+    const page = Math.max(parseInt(asQueryString(req.query.page, 10), 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(asQueryString(req.query.limit, 10), 10) || 200, 1), 1000);
     const skip = (page - 1) * limit;
     const filter = {};
     if (includeDemo !== 'true') {
       filter.isDemo = { $ne: true };
     }
-    if (typeof routerId === 'string' && routerId.trim() && routerId.trim() !== 'all') {
-      const rid = routerId.trim();
+    if (rid && rid !== 'all') {
       if (rid === 'default') {
         filter.$or = [{ sourceRouterId: 'default' }, { sourceRouterId: { $exists: false } }];
       } else {
@@ -1030,7 +1187,7 @@ app.get('/api/history', async (req, res) => {
     }
 
     if (q) {
-      const safeQ = String(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').trim().slice(0, 100);
+      const safeQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').trim().slice(0, 100);
       if (safeQ) {
         const searchOr = [
           { raw: { $regex: safeQ, $options: 'i' } },
@@ -1047,11 +1204,12 @@ app.get('/api/history', async (req, res) => {
     }
 
     const [results, total] = await Promise.all([
-      logsCollection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
-      logsCollection.countDocuments(filter)
+      logsCollection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).maxTimeMS(3000).toArray(),
+      logsCollection.countDocuments(filter, { maxTimeMS: 3000 })
     ]);
     res.json({ success: true, count: results.length, total, page, limit, logs: results });
   } catch (err) {
+    console.error('Error consultando historico:', err.message);
     res.status(500).json({ success: false, error: 'Error consultando el historico.' });
   }
 });
@@ -1063,9 +1221,12 @@ app.post('/api/logs/clear', requireAdminAuth, (req, res) => {
 
     const clearMsg = JSON.stringify({ type: 'sys_clear_panel' });
     wss.clients.forEach(client => {
-      if (client.readyState === WebSocket.OPEN) client.send(clearMsg);
+      if (client.readyState === WebSocket.OPEN && isValidToken(client.sessionToken)) {
+        client.send(clearMsg);
+      }
     });
 
+    auditLog('logs_cleared', { ip: req.ip || req.socket.remoteAddress || '127.0.0.1' });
     res.json({ success: true, message: 'Panel de logs vaciado.' });
   } catch (err) {
     res.status(500).json({ success: false, error: 'No se pudo vaciar el panel.' });
@@ -1075,9 +1236,12 @@ app.post('/api/logs/clear', requireAdminAuth, (req, res) => {
 function broadcastLog(logObj) {
   const payload = JSON.stringify(logObj);
   wss.clients.forEach(client => {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(payload);
+    if (client.readyState !== WebSocket.OPEN) return;
+    if (!isValidToken(client.sessionToken)) {
+      try { client.close(4001, 'Session expired'); } catch (_) {}
+      return;
     }
+    client.send(payload);
   });
 }
 
@@ -1087,9 +1251,12 @@ function broadcastLog(logObj) {
 function broadcastWs(payloadObj) {
   const msg = JSON.stringify(payloadObj);
   wss.clients.forEach((client) => {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(msg);
+    if (client.readyState !== WebSocket.OPEN) return;
+    if (!isValidToken(client.sessionToken)) {
+      try { client.close(4001, 'Session expired'); } catch (_) {}
+      return;
     }
+    client.send(msg);
   });
 }
 
@@ -1135,6 +1302,21 @@ mikrotikManager.setOnFleetChange((routers) => {
   });
 });
 
+mikrotikManager.setOnConfigAutoUpdate(async (svc) => {
+  if (!mikrotikConfigCollection || !svc?.config?.id) return;
+  try {
+    await mikrotikConfigCollection.updateOne(
+      { _id: svc.config.id },
+      { $set: { tlsFingerprint: svc.config.tlsFingerprint || '', updatedAt: new Date() } }
+    );
+    auditLog('router_tls_fingerprint_learned', { routerId: svc.config.id, fingerprint: svc.config.tlsFingerprint });
+  } catch (err) {
+    console.warn('[MikroTik] Error persistiendo huella TLS:', err?.message || err);
+  }
+});
+
+const MAX_ROUTERS = 50;
+
 app.get('/api/mikrotik/routers', (req, res) => {
   res.json({
     ok: true,
@@ -1144,23 +1326,33 @@ app.get('/api/mikrotik/routers', (req, res) => {
 });
 
 app.get('/api/mikrotik/fleet', (req, res) => {
-  res.json({ ok: true, ...mikrotikManager.getFleetSnapshot() });
+  const fleet = redactSnapshotForStatsScope(mikrotikManager.getFleetSnapshot(), req.auth);
+  res.json({ ok: true, ...fleet });
 });
 
 app.post('/api/mikrotik/routers', requireAdminAuth, async (req, res) => {
   try {
+    if (mikrotikManager.services.size >= MAX_ROUTERS) {
+      return res.status(400).json({ ok: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
+    }
     const body = req.body || {};
-    const host = String(body.host || '').trim().slice(0, 120);
-    if (!host) {
-      return res.status(400).json({ ok: false, error: 'El Host / IP del router es obligatorio.' });
+    const useTls = body.useTls !== undefined ? Boolean(body.useTls) : true;
+    const host = typeof body.host === 'string' ? body.host.trim().slice(0, 120) : '';
+    const port = Number(body.port) || (useTls ? 8729 : 8728);
+    const targetCheck = validateMikroTikTarget(host, port);
+    if (!targetCheck.valid) {
+      return res.status(400).json({ ok: false, error: targetCheck.error });
     }
     const id = mikrotikManager.services.size === 0 ? 'default' : MikroTikManager.generateId();
-    const svc = mikrotikManager.upsertRouter(id, { ...body, host, enabled: body.enabled !== false });
+    const svc = mikrotikManager.upsertRouter(id, { ...body, host: targetCheck.host, port: targetCheck.port, useTls, enabled: body.enabled !== false });
     if (mikrotikConfigCollection) {
-      const now = new Date();
-      const toSave = { ...svc.config, _id: svc.config.id, createdAt: now, updatedAt: now };
-      await mikrotikConfigCollection.updateOne({ _id: svc.config.id }, { $set: toSave }, { upsert: true });
+      await mikrotikConfigCollection.updateOne(
+        { _id: svc.config.id },
+        { $set: serializeRouterConfigForDb(svc.config, new Date()) },
+        { upsert: true }
+      );
     }
+    auditLog('router_created', { routerId: svc.config.id, host: svc.config.host, port: svc.config.port, useTls: svc.config.useTls });
     broadcastWs({
       type: 'mikrotik_fleet',
       routers: mikrotikManager.listRouters(),
@@ -1173,22 +1365,32 @@ app.post('/api/mikrotik/routers', requireAdminAuth, async (req, res) => {
       routers: mikrotikManager.listRouters(),
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    console.error('[MikroTik] Error creando router:', err.message);
+    res.status(500).json({ ok: false, error: 'Error interno al guardar el router.' });
   }
 });
 
 app.put('/api/mikrotik/routers/:id', requireAdminAuth, async (req, res) => {
   try {
-    const id = String(req.params.id || '').trim();
+    const id = asQueryString(req.params.id, 64);
     if (!id || !mikrotikManager.services.has(id)) {
       return res.status(404).json({ ok: false, error: 'Router no encontrado.' });
     }
     const body = req.body || {};
-    const svc = mikrotikManager.upsertRouter(id, body);
-    if (mikrotikConfigCollection) {
-      const toSave = { ...svc.config, _id: svc.config.id, updatedAt: new Date() };
-      await mikrotikConfigCollection.updateOne({ _id: svc.config.id }, { $set: toSave }, { upsert: true });
+    let svc;
+    try {
+      svc = mikrotikManager.upsertRouter(id, body);
+    } catch (valErr) {
+      return res.status(400).json({ ok: false, error: valErr.message });
     }
+    if (mikrotikConfigCollection) {
+      await mikrotikConfigCollection.updateOne(
+        { _id: svc.config.id },
+        { $set: serializeRouterConfigForDb(svc.config) },
+        { upsert: true }
+      );
+    }
+    auditLog('router_updated', { routerId: svc.config.id, host: svc.config.host, port: svc.config.port, useTls: svc.config.useTls });
     broadcastWs({
       type: 'mikrotik_fleet',
       routers: mikrotikManager.listRouters(),
@@ -1201,13 +1403,14 @@ app.put('/api/mikrotik/routers/:id', requireAdminAuth, async (req, res) => {
       routers: mikrotikManager.listRouters(),
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    console.error('[MikroTik] Error actualizando router:', err.message);
+    res.status(500).json({ ok: false, error: 'Error interno al actualizar el router.' });
   }
 });
 
 app.delete('/api/mikrotik/routers/:id', requireAdminAuth, async (req, res) => {
   try {
-    const id = String(req.params.id || '').trim();
+    const id = asQueryString(req.params.id, 64);
     if (!id || !mikrotikManager.services.has(id)) {
       return res.status(404).json({ ok: false, error: 'Router no encontrado.' });
     }
@@ -1215,6 +1418,7 @@ app.delete('/api/mikrotik/routers/:id', requireAdminAuth, async (req, res) => {
     if (mikrotikConfigCollection) {
       await mikrotikConfigCollection.deleteOne({ _id: id });
     }
+    auditLog('router_deleted', { routerId: id });
     broadcastWs({
       type: 'mikrotik_fleet',
       routers: mikrotikManager.listRouters(),
@@ -1226,13 +1430,14 @@ app.delete('/api/mikrotik/routers/:id', requireAdminAuth, async (req, res) => {
       routers: mikrotikManager.listRouters(),
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    console.error('[MikroTik] Error eliminando router:', err.message);
+    res.status(500).json({ ok: false, error: 'Error interno al eliminar el router.' });
   }
 });
 
 app.post('/api/mikrotik/routers/:id/test', requireAdminAuth, async (req, res) => {
   try {
-    const id = String(req.params.id || '').trim();
+    const id = asQueryString(req.params.id, 64);
     const result = await mikrotikManager.testConnection(req.body || {}, id || null);
     res.json(result);
   } catch (err) {
@@ -1241,7 +1446,7 @@ app.post('/api/mikrotik/routers/:id/test', requireAdminAuth, async (req, res) =>
 });
 
 app.get('/api/mikrotik/config', (req, res) => {
-  const routerId = typeof req.query.routerId === 'string' ? req.query.routerId.trim() : '';
+  const routerId = asQueryString(req.query.routerId, 64);
   const svc = mikrotikManager.getService(routerId);
   if (svc) {
     return res.json(svc.getPublicConfig());
@@ -1250,10 +1455,13 @@ app.get('/api/mikrotik/config', (req, res) => {
     id: 'default',
     name: '',
     host: '',
-    port: 8728,
+    port: 8729,
     user: 'mikrovigia',
     hasPassword: false,
-    useTls: false,
+    useTls: true,
+    tlsVerifyMode: 'tofu',
+    tlsFingerprint: '',
+    hasCaCert: false,
     wanInterfaces: ['ether1', 'pppoe-out1'],
     monitoredInterfaces: [],
     pollIntervalMs: 5000,
@@ -1264,22 +1472,32 @@ app.get('/api/mikrotik/config', (req, res) => {
 app.post('/api/mikrotik/config', requireAdminAuth, async (req, res) => {
   try {
     const body = req.body || {};
-    const targetId = String(body.routerId || body.id || mikrotikManager.getDefaultRouterId() || 'default').trim();
-    const svc = mikrotikManager.upsertRouter(targetId, body);
-    if (mikrotikConfigCollection) {
-      const toSave = { ...svc.config, _id: svc.config.id, updatedAt: new Date() };
-      await mikrotikConfigCollection.updateOne({ _id: svc.config.id }, { $set: toSave }, { upsert: true });
+    const targetId = asQueryString(body.routerId || body.id, 64) || mikrotikManager.getDefaultRouterId() || 'default';
+    let svc;
+    try {
+      svc = mikrotikManager.upsertRouter(targetId, body);
+    } catch (valErr) {
+      return res.status(400).json({ ok: false, error: valErr.message });
     }
+    if (mikrotikConfigCollection) {
+      await mikrotikConfigCollection.updateOne(
+        { _id: svc.config.id },
+        { $set: serializeRouterConfigForDb(svc.config) },
+        { upsert: true }
+      );
+    }
+    auditLog('router_updated', { routerId: svc.config.id, via: 'config' });
     res.json({ ok: true, config: svc.getPublicConfig() });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[MikroTik] Error en /api/mikrotik/config:', err.message);
+    res.status(500).json({ ok: false, error: 'Error interno al guardar la configuracion.' });
   }
 });
 
 app.post('/api/mikrotik/test', requireAdminAuth, async (req, res) => {
   try {
     const body = req.body || {};
-    const targetId = body.routerId ? String(body.routerId).trim() : null;
+    const targetId = asQueryString(body.routerId, 64) || null;
     const result = await mikrotikManager.testConnection(body, targetId);
     res.json(result);
   } catch (err) {
@@ -1288,8 +1506,9 @@ app.post('/api/mikrotik/test', requireAdminAuth, async (req, res) => {
 });
 
 app.get('/api/mikrotik/snapshot', (req, res) => {
-  const routerId = typeof req.query.routerId === 'string' ? req.query.routerId.trim() : '';
-  res.json(mikrotikManager.getSnapshot(routerId));
+  const routerId = asQueryString(req.query.routerId, 64);
+  const snap = redactSnapshotForStatsScope(mikrotikManager.getSnapshot(routerId), req.auth);
+  res.json(snap);
 });
 
 mikrotikManager.setOnMetricsSample(async (sample) => {
@@ -1347,10 +1566,11 @@ app.get('/api/mikrotik/metrics-history', async (req, res) => {
       '6h': 6 * 60 * 60 * 1000,
       '24h': 24 * 60 * 60 * 1000,
     };
-    const range = rangeMap[req.query.range] ? String(req.query.range) : '15m';
+    const rangeKey = asQueryString(req.query.range, 16);
+    const range = rangeMap[rangeKey] ? rangeKey : '15m';
     const rangeMs = rangeMap[range];
-    const iface = typeof req.query.iface === 'string' && req.query.iface.trim() ? req.query.iface.trim() : 'all';
-    const rawRouterId = typeof req.query.routerId === 'string' && req.query.routerId.trim() ? req.query.routerId.trim() : '';
+    const iface = asQueryString(req.query.iface, 64) || 'all';
+    const rawRouterId = asQueryString(req.query.routerId, 64);
     const routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
     const since = new Date(Date.now() - rangeMs);
 
@@ -1423,7 +1643,12 @@ app.get('/api/vm/metrics', (req, res) => {
 });
 
 app.get('/api/mikrotik/traffic', (req, res) => {
-  const { direction, srcIp, dstIp, protocol, port, routerId } = req.query;
+  const direction = asQueryString(req.query.direction, 32);
+  const srcIp = asQueryString(req.query.srcIp, 64);
+  const dstIp = asQueryString(req.query.dstIp, 64);
+  const protocol = asQueryString(req.query.protocol, 32);
+  const port = asQueryString(req.query.port, 16);
+  const routerId = asQueryString(req.query.routerId, 64);
   res.json(mikrotikManager.filterConnections(routerId, { direction, srcIp, dstIp, protocol, port }));
 });
 
@@ -1500,8 +1725,8 @@ app.get('/api/mikrotik/device-traffic', async (req, res) => {
   }
   try {
     const windowStart = await ensure24hWindow();
-    const range = req.query.range === 'total' ? 'total' : '24h';
-    const rawRouterId = typeof req.query.routerId === 'string' && req.query.routerId.trim() ? req.query.routerId.trim() : '';
+    const range = asQueryString(req.query.range, 16) === 'total' ? 'total' : '24h';
+    const rawRouterId = asQueryString(req.query.routerId, 64);
     const routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
     const sortField = range === 'total' ? 'bytesTotal' : 'bytes24h';
     const docs = await deviceTrafficCollection
@@ -1555,6 +1780,7 @@ app.post('/api/mikrotik/device-traffic/reset', requireAdminAuth, async (req, res
       { $set: { windowStart: now } },
       { upsert: true }
     );
+    auditLog('device_traffic_reset', { scope, routerId: routerId || 'all' });
     res.json({ success: true, scope, windowStart: now });
   } catch (err) {
     res.status(500).json({ success: false, error: 'Error al reiniciar contadores.' });
