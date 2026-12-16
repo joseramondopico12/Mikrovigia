@@ -252,6 +252,7 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, OVPN endpoints, CSV export 
           adGroup: 'OVPN-StatusOnly',
           allowedRouters: ['default'],
           connectionFilter: 'sede*',
+          cardTitleField: 'comment',
           visibility: {},
         },
       ],
@@ -286,6 +287,8 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, OVPN endpoints, CSV export 
   const viewerSnap = await viewerSnapRes.json();
   assert.equal(viewerSnap.ovpnConnections.length, 1);
   assert.equal(viewerSnap.ovpnConnections[0].name, 'sede1');
+  assert.equal(viewerSnap.ovpnConnections[0].displayLabel, 'Sede 1');
+  assert.equal(viewerSnap.ovpnConnections[0].ovpnIp, '10.80.0.10');
   assert.equal(viewerSnap.ovpnConnections[0].status, 'online');
   assert.equal(viewerSnap.ovpnConnections[0].callerId, undefined);
   assert.equal(viewerSnap.ovpnConnections[0].rxBps, undefined);

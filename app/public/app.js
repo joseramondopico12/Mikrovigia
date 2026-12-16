@@ -633,15 +633,32 @@ function renderEventsTab() {
   `).join('');
 }
 
+function resolveCardLabelFrontend(conn, field = 'name') {
+  if (!conn) return '';
+  if (!field && conn.displayLabel) return conn.displayLabel;
+  const name = String(conn.name || '').trim();
+  const comment = String(conn.comment || '').trim();
+  if (field === 'comment') return comment || name;
+  if (field === 'name_comment') return comment ? `${name} — ${comment}` : name;
+  if (field === 'profile') return conn.profile ? `${conn.profile} · ${name}` : name;
+  if (field === 'interfaceName') return String(conn.interfaceName || '').trim() || name;
+  if (field === 'router_name') return `${conn.routerName || conn.routerId || ''} · ${name}`.replace(/^\s*·\s*/, '');
+  return conn.displayLabel || name;
+}
+
 function isAdminUser() {
   return appState.currentUser?.role === 'admin';
 }
 
 function getUserVisibility() {
+  if (appState.viewerPreviewMode && isAdminUser()) {
+    return { showOvpnIp: true };
+  }
   return appState.currentUser?.visibility || {};
 }
 
 function isStatusOnlyViewer() {
+  if (appState.viewerPreviewMode && isAdminUser()) return true;
   if (isAdminUser()) return false;
   const vis = getUserVisibility();
   return !vis.showCharts && !vis.showCompareTab && !vis.showAuditTab && !vis.showEventsTab;
@@ -677,6 +694,11 @@ function applyRbacUi() {
   const canCsv = admin || Boolean(vis.allowExportCsv);
   document.getElementById('btnExportCsv')?.classList.toggle('hidden', !canCsv);
   document.getElementById('btnExportCsvMenu')?.classList.toggle('hidden', !canCsv);
+
+  const previewBanner = document.getElementById('viewerPreviewBanner');
+  if (previewBanner) {
+    previewBanner.classList.toggle('hidden', !(admin && appState.viewerPreviewMode));
+  }
 
   const tabsBar = document.getElementById('mainTabsBar');
   const viewerSec = document.getElementById('viewerStatusSection');
@@ -734,36 +756,125 @@ function renderViewerStatusSection() {
   const rulesTxt = (appState.currentUser?.matchedRuleNames || []).join(', ');
   const subEl = document.getElementById('viewerPolicySubtitle');
   if (subEl) {
-    subEl.textContent = rulesTxt
-      ? `Acceso concedido por: ${rulesTxt}`
-      : 'Vista de estado asignada por tu grupo de Active Directory';
+    if (appState.viewerPreviewMode && isAdminUser()) {
+      subEl.textContent = 'Vista previa de solo visualización (tarjetas de estado + IP OVPN asignada)';
+    } else {
+      subEl.textContent = rulesTxt
+        ? `Acceso concedido por: ${rulesTxt}`
+        : 'Vista de estado asignada por tu grupo de Active Directory';
+    }
   }
+
+  const activeField = (appState.viewerPreviewMode && isAdminUser())
+    ? (appState.viewerPreviewField || 'name')
+    : (snap.cardTitleField || appState.currentUser?.cardTitleField || 'name');
+
+  const getConnTitle = (c) => {
+    if (appState.viewerPreviewMode && isAdminUser()) {
+      return resolveCardLabelFrontend(c, activeField);
+    }
+    return c.displayLabel || resolveCardLabelFrontend(c, activeField);
+  };
+  const getConnOvpnIp = (c) => {
+    if (c.ovpnIp !== undefined) return c.ovpnIp;
+    return c.role === 'client_tunnel'
+      ? (c.localAddress || c.remoteAddress || '')
+      : (c.remoteAddress || '');
+  };
 
   const search = String(appState.viewerFilters.search || '').trim().toLowerCase();
   const stFilter = appState.viewerFilters.status || 'all';
   const filtered = conns.filter((c) => {
     if (stFilter !== 'all' && c.status !== stFilter) return false;
     if (search) {
-      const hay = `${c.name || ''} ${c.routerName || ''}`.toLowerCase();
+      const title = getConnTitle(c);
+      const ip = getConnOvpnIp(c);
+      const hay = `${title} ${c.name || ''} ${c.routerName || ''} ${ip}`.toLowerCase();
       if (!hay.includes(search)) return false;
     }
     return true;
   });
+
+  const cardsGrid = document.getElementById('viewerCardsGrid');
+  const tableWrap = document.getElementById('viewerTableWrap');
+  const btnCards = document.getElementById('btnViewerCards');
+  const btnTable = document.getElementById('btnViewerTable');
+  const isCardsMode = appState.viewerDisplayMode !== 'table';
+
+  if (cardsGrid) cardsGrid.classList.toggle('hidden', !isCardsMode);
+  if (tableWrap) tableWrap.classList.toggle('hidden', isCardsMode);
+  if (btnCards) btnCards.classList.toggle('active', isCardsMode);
+  if (btnTable) btnTable.classList.toggle('active', !isCardsMode);
+
+  const canDetail = Boolean(vis.showLastConnection || vis.showEventsTab);
+
+  if (cardsGrid && isCardsMode) {
+    if (filtered.length === 0) {
+      cardsGrid.innerHTML = '<div class="empty-inline">No hay conexiones para mostrar.</div>';
+    } else {
+      cardsGrid.innerHTML = filtered.map((c) => {
+        const cardCls = c.status === 'online'
+          ? 'viewer-card-online'
+          : (c.status === 'disabled' ? 'viewer-card-disabled' : 'viewer-card-offline');
+        const statusText = c.status === 'online'
+          ? 'En Línea'
+          : (c.status === 'disabled' ? 'Deshabilitada' : 'Desconectado');
+        const title = getConnTitle(c);
+        const ovpnIp = getConnOvpnIp(c);
+        const showIpLine = vis.showOvpnIp !== false;
+
+        const extras = [];
+        if (vis.showRoleProfile && (c.roleLabel || c.profile)) {
+          extras.push(`${c.roleLabel || ''} · ${c.profile || ''}`);
+        }
+        if (vis.showUptime && c.online && c.uptime) {
+          extras.push(`Uptime: ${c.uptime}`);
+        }
+        if (vis.showLastConnection && !c.online) {
+          extras.push(`Última conexión: ${formatRelativeTime(c.lastConnectedAt)}`);
+        }
+        if (vis.showTraffic && c.online) {
+          extras.push(`↓ ${formatBps(c.rxBps)} · ↑ ${formatBps(c.txBps)}`);
+        }
+        if (vis.showIps && (c.callerId || c.connectTo)) {
+          extras.push(`Origen: ${c.callerId || c.connectTo}`);
+        }
+        if (vis.showComment && c.comment && activeField !== 'comment' && activeField !== 'name_comment') {
+          extras.push(c.comment);
+        }
+
+        return `
+          <div class="viewer-ovpn-card ${cardCls}${canDetail ? ' clickable-row' : ''}"${canDetail ? ` data-open-conn="${escapeHtml(c.key)}"` : ''}>
+            <div class="viewer-card-status">
+              <span class="viewer-status-label"><span class="viewer-status-dot"></span>${escapeHtml(statusText)}</span>
+              <span>${escapeHtml(c.routerName || '')}</span>
+            </div>
+            <div class="viewer-card-title">${escapeHtml(title)}</div>
+            ${showIpLine ? `<div class="viewer-card-ip mono">IP OVPN: ${escapeHtml(ovpnIp || 'Sin asignar')}</div>` : ''}
+            ${extras.length > 0 ? `<div class="viewer-card-extras">${extras.map((line) => `<span>${escapeHtml(line)}</span>`).join('')}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+  }
 
   const thead = document.getElementById('viewerTableHead');
   const tbody = document.getElementById('viewerTableBody');
   if (!thead || !tbody) return;
 
   const cols = [
-    { label: 'Conexión', render: (c) => `<strong>${escapeHtml(c.name)}</strong>` },
+    { label: 'Conexión', render: (c) => `<strong>${escapeHtml(getConnTitle(c))}</strong>` },
     { label: 'Router', render: (c) => escapeHtml(c.routerName || '--') },
     { label: 'Estado', render: (c) => getStatusBadgeHtml(c) },
   ];
+  if (vis.showOvpnIp !== false) {
+    cols.push({ label: 'IP OVPN Asignada', render: (c) => `<span class="mono">${escapeHtml(getConnOvpnIp(c) || '--')}</span>` });
+  }
   if (vis.showRoleProfile) {
     cols.push({ label: 'Tipo / Perfil', render: (c) => `${getRoleBadgeHtml(c)} <span class="mono">${escapeHtml(c.profile || '')}</span>` });
   }
   if (vis.showIps) {
-    cols.push({ label: 'IP Origen / Túnel', render: (c) => `<span class="mono">${escapeHtml(c.callerId || c.connectTo || '--')} → ${escapeHtml(c.remoteAddress || '--')}</span>` });
+    cols.push({ label: 'IP Origen / Destino', render: (c) => `<span class="mono">${escapeHtml(c.callerId || c.connectTo || '--')}</span>` });
   }
   if (vis.showUptime) {
     cols.push({ label: 'Uptime', render: (c) => `<span class="mono">${c.online ? escapeHtml(c.uptime || 'Activo') : '--'}</span>` });
@@ -784,7 +895,6 @@ function renderViewerStatusSection() {
     return;
   }
 
-  const canDetail = Boolean(vis.showLastConnection || vis.showEventsTab);
   tbody.innerHTML = filtered.map((c) => `
     <tr${canDetail ? ` class="clickable-row" data-open-conn="${escapeHtml(c.key)}"` : ''}>
       ${cols.map((col) => `<td>${col.render(c)}</td>`).join('')}
@@ -1066,13 +1176,33 @@ function setupUiHandlers(modals) {
   document.getElementById('btnFleetAddRouter')?.addEventListener('click', () => modals.openRouterModal(''));
   document.getElementById('btnWelcomeConfigApi')?.addEventListener('click', () => modals.openRouterModal());
 
-  // Viewer Status-Only filter controls
+  // Viewer Status-Only filter & display controls
   document.getElementById('viewerSearchInput')?.addEventListener('input', (e) => {
     appState.viewerFilters.search = e.target.value;
     renderViewerStatusSection();
   });
   document.getElementById('viewerStatusFilter')?.addEventListener('change', (e) => {
     appState.viewerFilters.status = e.target.value;
+    renderViewerStatusSection();
+  });
+  document.getElementById('btnViewerCards')?.addEventListener('click', () => {
+    appState.viewerDisplayMode = 'cards';
+    renderViewerStatusSection();
+  });
+  document.getElementById('btnViewerTable')?.addEventListener('click', () => {
+    appState.viewerDisplayMode = 'table';
+    renderViewerStatusSection();
+  });
+  document.getElementById('btnPreviewViewerMenu')?.addEventListener('click', () => {
+    appState.viewerPreviewMode = !appState.viewerPreviewMode;
+    renderAllViews();
+  });
+  document.getElementById('btnExitViewerPreview')?.addEventListener('click', () => {
+    appState.viewerPreviewMode = false;
+    renderAllViews();
+  });
+  document.getElementById('previewFieldSelect')?.addEventListener('change', (e) => {
+    appState.viewerPreviewField = e.target.value || 'name';
     renderViewerStatusSection();
   });
 

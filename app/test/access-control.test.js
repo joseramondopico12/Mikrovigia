@@ -108,15 +108,17 @@ test('projectConnectionForViewer y projectSnapshotForUser ocultan todos los camp
     comment: 'Secreto interno',
   };
 
-  const statusOnlyConn = projectConnectionForViewer(fullConn, DEFAULT_VIEWER_VISIBILITY);
+  const statusOnlyConn = projectConnectionForViewer(fullConn, DEFAULT_VIEWER_VISIBILITY, 'comment');
   assert.deepEqual(statusOnlyConn, {
     key: 'r1::server_user::sede-madrid',
     routerId: 'r1',
     routerName: 'Core-Madrid',
     name: 'sede-madrid',
+    displayLabel: 'Secreto interno',
     status: 'online',
     online: true,
     disabled: false,
+    ovpnIp: '10.80.0.10',
   });
 
   const cfg = {
@@ -129,6 +131,7 @@ test('projectConnectionForViewer y projectSnapshotForUser ocultan todos los camp
         adGroup: 'OVPN-View',
         allowedRouters: ['r1'],
         connectionFilter: 'sede-*',
+        cardTitleField: 'name_comment',
         visibility: { ...DEFAULT_VIEWER_VISIBILITY },
       },
     ],
@@ -162,6 +165,8 @@ test('projectConnectionForViewer y projectSnapshotForUser ocultan todos los camp
   assert.deepEqual(projected.recentMetrics, []);
   assert.equal(projected.ovpnConnections.length, 1);
   assert.equal(projected.ovpnConnections[0].name, 'sede-madrid');
+  assert.equal(projected.ovpnConnections[0].displayLabel, 'sede-madrid — Secreto interno');
+  assert.equal(projected.ovpnConnections[0].ovpnIp, '10.80.0.10');
   assert.equal(projected.ovpnConnections[0].callerId, undefined);
   assert.equal(projected.ovpnSummary.total, 1);
   assert.equal(projected.ovpnSummary.totalRxBps, 0);

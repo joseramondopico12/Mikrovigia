@@ -84,6 +84,7 @@
           </button>
           <div class="dropdown-menu" id="dropdownMenu">
             <button type="button" class="dropdown-item admin-only" id="btnAccessConfigOpen">🔐 Active Directory &amp; Permisos</button>
+            <button type="button" class="dropdown-item admin-only" id="btnPreviewViewerMenu">👁️ Vista Previa Solo Lectura</button>
             <button type="button" class="dropdown-item admin-only" id="btnApiConfigOpen">🔌 Gestionar Routers MikroTik</button>
             <button type="button" class="dropdown-item admin-only" id="btnGuide">📖 Comandos RouterOS API OVPN</button>
             <button type="button" class="dropdown-item admin-only" id="btnLoadDemoMenu">✨ Activar / Salir Modo Demo</button>
@@ -104,6 +105,22 @@
     <div class="demo-banner hidden" id="demoBanner">
       <span>✨ <strong>Modo Demo activo</strong> — Mostrando 12 conexiones OpenVPN simuladas (usuarios server + túneles client) para explorar la comparativa y última conexión.</span>
       <button type="button" class="btn btn-secondary btn-xs" id="btnExitDemo">Salir de Demo</button>
+    </div>
+
+    <!-- Barra Vista Previa Solo Lectura (Admin) -->
+    <div class="viewer-preview-banner hidden" id="viewerPreviewBanner">
+      <div class="preview-banner-left">
+        <span>👁️ <strong>Vista Previa Solo Lectura</strong> — Así ven el panel los usuarios de solo visualización:</span>
+        <select id="previewFieldSelect" class="filter-select" aria-label="Campo visible en tarjeta">
+          <option value="name">Campo: Nombre de conexión</option>
+          <option value="comment">Campo: Comentario RouterOS</option>
+          <option value="name_comment">Campo: Nombre + Comentario</option>
+          <option value="profile">Campo: Perfil OVPN + Nombre</option>
+          <option value="interfaceName">Campo: Interfaz OVPN</option>
+          <option value="router_name">Campo: Router + Nombre</option>
+        </select>
+      </div>
+      <button type="button" class="btn btn-secondary btn-xs" id="btnExitViewerPreview">Volver al Panel Admin</button>
     </div>
 
     <!-- Barra de Navegacion Principal (4 Pestanas) -->
@@ -154,13 +171,17 @@
       </div>
 
       <div class="filter-bar">
-        <input type="search" id="viewerSearchInput" class="filter-input" placeholder="Buscar conexión por nombre o router..." />
+        <input type="search" id="viewerSearchInput" class="filter-input" placeholder="Buscar conexión por nombre, etiqueta o IP OVPN..." />
         <select id="viewerStatusFilter" class="filter-select" aria-label="Filtrar estado">
           <option value="all">Todas</option>
           <option value="online">Solo En Línea</option>
-          <option value="offline">Solo Fuera de Línea</option>
+          <option value="offline">Solo Desconectadas</option>
           <option value="disabled">Solo Deshabilitadas</option>
         </select>
+        <div class="view-mode-toggle">
+          <button type="button" class="view-btn active" id="btnViewerCards">Tarjetas</button>
+          <button type="button" class="view-btn" id="btnViewerTable">Tabla</button>
+        </div>
       </div>
 
       <div class="panel-card">
@@ -170,11 +191,16 @@
             <p class="panel-sub" id="viewerPolicySubtitle">Vista de estado asignada por tu grupo de Active Directory</p>
           </div>
         </div>
-        <div class="table-scroll">
+
+        <div class="viewer-cards-grid" id="viewerCardsGrid">
+          <div class="empty-inline">Cargando conexiones...</div>
+        </div>
+
+        <div class="table-scroll hidden" id="viewerTableWrap">
           <table class="data-table">
             <thead id="viewerTableHead"></thead>
             <tbody id="viewerTableBody">
-              <tr><td colspan="2" class="empty-cell">Cargando conexiones...</td></tr>
+              <tr><td colspan="3" class="empty-cell">Cargando conexiones...</td></tr>
             </tbody>
           </table>
         </div>
@@ -790,6 +816,17 @@
                 <span>Filtro de conexiones (opcional, ej: sede-*, tpv-01)</span>
                 <input type="text" id="ruleConnFilter" placeholder="Vacío = todas las conexiones del router" />
               </label>
+              <label class="form-field form-field-wide">
+                <span>Campo visible como título principal en cada tarjeta</span>
+                <select id="ruleCardTitleField">
+                  <option value="name">Nombre de la conexión (por defecto)</option>
+                  <option value="comment">Comentario de RouterOS (si está vacío usa el nombre)</option>
+                  <option value="name_comment">Nombre + Comentario</option>
+                  <option value="profile">Perfil OVPN + Nombre</option>
+                  <option value="interfaceName">Nombre de Interfaz OVPN</option>
+                  <option value="router_name">Router + Nombre</option>
+                </select>
+              </label>
             </div>
 
             <div class="rule-subblock">
@@ -801,8 +838,9 @@
             </div>
 
             <div class="rule-subblock">
-              <span class="rule-subblock-title">Campos y pestañas permitidos <small class="text-muted">(Dejar todo desmarcado = el usuario solo ve si cada conexión está En Línea o Fuera de Línea)</small>:</span>
+              <span class="rule-subblock-title">Campos y pestañas permitidos <small class="text-muted">(Por defecto cada tarjeta muestra solo estado En Línea / Desconectado + IP OVPN asignada)</small>:</span>
               <div class="visibility-checks-grid">
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showOvpnIp" checked /> IP OVPN asignada (pie de tarjeta)</label>
                 <label class="check-inline"><input type="checkbox" name="ruleVis" value="showLastConnection" /> Última conexión / Inactividad</label>
                 <label class="check-inline"><input type="checkbox" name="ruleVis" value="showUptime" /> Uptime actual</label>
                 <label class="check-inline"><input type="checkbox" name="ruleVis" value="showRoleProfile" /> Rol y Perfil OVPN</label>

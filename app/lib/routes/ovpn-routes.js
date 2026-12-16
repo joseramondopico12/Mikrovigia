@@ -226,7 +226,7 @@ function createOvpnRouter({
       }
 
       const safeLive = eff
-        ? projectConnectionForViewer(live, eff.visibility)
+        ? projectConnectionForViewer(live, eff.visibility, eff.cardTitleField || 'name')
         : (live ? redactSnapshotForStatsScope({ ovpnConnections: [live] }, req.auth).ovpnConnections[0] : null);
       res.json({
         success: true,

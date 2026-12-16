@@ -26,6 +26,9 @@ export const appState = {
     search: '',
     status: 'all',
   },
+  viewerDisplayMode: 'cards', // 'cards' | 'table'
+  viewerPreviewMode: false,
+  viewerPreviewField: 'name',
   eventFilters: {
     type: 'all',
     search: '',

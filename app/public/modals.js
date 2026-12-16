@@ -496,6 +496,7 @@ export function initModals({ onRoutersChanged, getRouters, getActiveRouterId, is
   const ruleAdGroupEl = document.getElementById('ruleAdGroup');
   const ruleDomainEl = document.getElementById('ruleDomain');
   const ruleConnFilterEl = document.getElementById('ruleConnFilter');
+  const ruleCardTitleFieldEl = document.getElementById('ruleCardTitleField');
   const ruleAllRoutersEl = document.getElementById('ruleAllRouters');
   const ruleRoutersChecklistEl = document.getElementById('ruleRoutersChecklist');
   const ruleEnabledEl = document.getElementById('ruleEnabled');
@@ -524,21 +525,35 @@ export function initModals({ onRoutersChanged, getRouters, getActiveRouterId, is
     ruleAdGroupEl.value = rule?.adGroup || '';
     ruleDomainEl.value = rule?.domain || '';
     ruleConnFilterEl.value = rule?.connectionFilter || '';
+    if (ruleCardTitleFieldEl) ruleCardTitleFieldEl.value = rule?.cardTitleField || 'name';
     ruleEnabledEl.checked = rule ? rule.enabled !== false : true;
     renderRuleRoutersChecklist(rule?.allowedRouters || ['*']);
 
-    const vis = rule?.visibility || {};
+    const vis = rule?.visibility || { showOvpnIp: true };
     accessRuleForm.querySelectorAll('input[name="ruleVis"]').forEach((chk) => {
-      chk.checked = Boolean(vis[chk.value]);
+      if (chk.value === 'showOvpnIp') {
+        chk.checked = vis.showOvpnIp !== false;
+      } else {
+        chk.checked = Boolean(vis[chk.value]);
+      }
     });
   }
 
-  function summarizeVisibility(vis = {}) {
+  function summarizeVisibility(vis = {}, cardTitleField = 'name') {
+    const fieldMap = {
+      name: 'Nombre',
+      comment: 'Comentario',
+      name_comment: 'Nombre + Comentario',
+      profile: 'Perfil + Nombre',
+      interfaceName: 'Interfaz OVPN',
+      router_name: 'Router + Nombre',
+    };
     const labels = [];
+    if (vis.showOvpnIp !== false) labels.push('IP OVPN');
     if (vis.showLastConnection) labels.push('Última conexión');
     if (vis.showUptime) labels.push('Uptime');
     if (vis.showRoleProfile) labels.push('Rol/Perfil');
-    if (vis.showIps) labels.push('IPs');
+    if (vis.showIps) labels.push('IPs externas');
     if (vis.showTraffic) labels.push('Tráfico');
     if (vis.showComment) labels.push('Comentarios');
     if (vis.showCharts) labels.push('Gráficos');
@@ -546,7 +561,9 @@ export function initModals({ onRoutersChanged, getRouters, getActiveRouterId, is
     if (vis.showAuditTab) labels.push('Auditoría');
     if (vis.showEventsTab) labels.push('Eventos');
     if (vis.allowExportCsv) labels.push('CSV');
-    return labels.length > 0 ? labels.join(', ') : 'Solo estado (En Línea / Fuera de Línea)';
+    const titleLabel = fieldMap[cardTitleField] || 'Nombre';
+    const extras = labels.length > 0 ? labels.join(', ') : 'Solo estado (En Línea / Desconectado)';
+    return `Título: ${titleLabel} · ${extras}`;
   }
 
   function renderAccessRulesList() {
@@ -570,7 +587,7 @@ export function initModals({ onRoutersChanged, getRouters, getActiveRouterId, is
               Grupo AD: <code class="mono">${escapeHtml(r.adGroup)}</code> · Equipos: <strong>${escapeHtml(routersTxt)}</strong>
               ${r.connectionFilter ? ` · Filtro: <code class="mono">${escapeHtml(r.connectionFilter)}</code>` : ''}
             </div>
-            <div class="router-list-meta">Ve: ${escapeHtml(summarizeVisibility(r.visibility))}</div>
+            <div class="router-list-meta">Ve: ${escapeHtml(summarizeVisibility(r.visibility, r.cardTitleField))}</div>
           </div>
           <div class="router-list-actions">
             <button type="button" class="btn btn-secondary btn-xs" data-rule-edit="${idx}">Editar</button>
@@ -708,6 +725,7 @@ export function initModals({ onRoutersChanged, getRouters, getActiveRouterId, is
         adGroup,
         domain: ruleDomainEl.value.trim(),
         connectionFilter: ruleConnFilterEl.value.trim(),
+        cardTitleField: ruleCardTitleFieldEl?.value || 'name',
         allowedRouters: selectedRouters,
         visibility,
         enabled: Boolean(ruleEnabledEl.checked),
@@ -773,7 +791,7 @@ export function initModals({ onRoutersChanged, getRouters, getActiveRouterId, is
         const authz = data.authorization || {};
         const grpCount = (data.user?.groups || []).length;
         if (authz.authorized) {
-          adUserTestResultEl.textContent = `OK (${data.user.displayName}) · Grupos AD: ${grpCount} · Rol: ${authz.role.toUpperCase()} · Reglas: ${(authz.matchedRuleNames || []).join(', ')} · Ve: ${summarizeVisibility(authz.visibility)}`;
+          adUserTestResultEl.textContent = `OK (${data.user.displayName}) · Grupos AD: ${grpCount} · Rol: ${authz.role.toUpperCase()} · Reglas: ${(authz.matchedRuleNames || []).join(', ')} · Ve: ${summarizeVisibility(authz.visibility, authz.cardTitleField)}`;
           adUserTestResultEl.className = 'modal-status-msg text-success';
         } else {
           adUserTestResultEl.textContent = `Autenticado en AD (${grpCount} grupos), pero DENEGADO por politica: ${authz.error}`;

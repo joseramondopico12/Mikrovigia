@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { buildOvpnSummary } = require('./ovpn-parsers');
 
 const VISIBILITY_KEYS = [
+  'showOvpnIp',
   'showLastConnection',
   'showUptime',
   'showRoleProfile',
@@ -17,7 +18,17 @@ const VISIBILITY_KEYS = [
   'allowExportCsv',
 ];
 
+const VALID_CARD_TITLE_FIELDS = new Set([
+  'name',
+  'comment',
+  'name_comment',
+  'profile',
+  'interfaceName',
+  'router_name',
+]);
+
 const DEFAULT_VIEWER_VISIBILITY = Object.freeze({
+  showOvpnIp: true,
   showLastConnection: false,
   showUptime: false,
   showRoleProfile: false,
@@ -32,6 +43,7 @@ const DEFAULT_VIEWER_VISIBILITY = Object.freeze({
 });
 
 const FULL_ADMIN_VISIBILITY = Object.freeze({
+  showOvpnIp: true,
   showLastConnection: true,
   showUptime: true,
   showRoleProfile: true,
@@ -80,6 +92,7 @@ function createDefaultAccessConfig(env = process.env) {
     domain: '',
     allowedRouters: ['*'],
     connectionFilter: '',
+    cardTitleField: 'name',
     visibility: { ...DEFAULT_VIEWER_VISIBILITY },
   }));
 
@@ -144,6 +157,7 @@ function resolveAdUserAuthorization(adUser, accessConfig) {
         role: 'admin',
         allowedRouters: ['*'],
         connectionFilters: [],
+        cardTitleField: 'name',
         visibility: { ...FULL_ADMIN_VISIBILITY },
         matchedGroups: userGroups,
         matchedRuleNames: [`AD Admin (${admGrp})`],
@@ -174,6 +188,7 @@ function resolveAdUserAuthorization(adUser, accessConfig) {
   const visibility = { ...DEFAULT_VIEWER_VISIBILITY };
   let hasUnfilteredRule = false;
   const connectionFilters = [];
+  let cardTitleField = 'name';
 
   for (const r of matchedRules) {
     const routers = Array.isArray(r.allowedRouters) ? r.allowedRouters : [];
@@ -196,6 +211,10 @@ function resolveAdUserAuthorization(adUser, accessConfig) {
     } else {
       connectionFilters.push(cf);
     }
+
+    if (cardTitleField === 'name' && VALID_CARD_TITLE_FIELDS.has(r.cardTitleField) && r.cardTitleField !== 'name') {
+      cardTitleField = r.cardTitleField;
+    }
   }
 
   return {
@@ -203,6 +222,7 @@ function resolveAdUserAuthorization(adUser, accessConfig) {
     role: 'viewer',
     allowedRouters: allowAllRouters ? ['*'] : Array.from(routerSet),
     connectionFilters: hasUnfilteredRule ? [] : connectionFilters,
+    cardTitleField,
     visibility,
     matchedGroups: userGroups,
     matchedRuleNames: matchedRules.map((r) => r.name || r.adGroup),
@@ -231,6 +251,7 @@ function getEffectiveUserPolicy(user, accessConfig) {
         role: resolved.role,
         allowedRouters: resolved.allowedRouters,
         connectionFilters: resolved.connectionFilters,
+        cardTitleField: resolved.cardTitleField || 'name',
         visibility: resolved.visibility,
         matchedRuleNames: resolved.matchedRuleNames,
       };
@@ -240,6 +261,7 @@ function getEffectiveUserPolicy(user, accessConfig) {
       role: 'viewer',
       allowedRouters: [],
       connectionFilters: [],
+      cardTitleField: 'name',
       visibility: { ...DEFAULT_VIEWER_VISIBILITY },
       revokedByPolicy: true,
     };
@@ -248,6 +270,7 @@ function getEffectiveUserPolicy(user, accessConfig) {
     ...user,
     allowedRouters: Array.isArray(user.allowedRouters) ? user.allowedRouters : [],
     connectionFilters: Array.isArray(user.connectionFilters) ? user.connectionFilters : [],
+    cardTitleField: VALID_CARD_TITLE_FIELDS.has(user.cardTitleField) ? user.cardTitleField : 'name',
     visibility: normalizeVisibility(user.visibility),
   };
 }
@@ -291,7 +314,19 @@ function matchesConnectionFilter(connName, filters = []) {
   return false;
 }
 
-function projectConnectionForViewer(conn, visibility = DEFAULT_VIEWER_VISIBILITY) {
+function resolveCardDisplayLabel(conn, cardTitleField = 'name') {
+  if (!conn) return '';
+  const name = String(conn.name || '').trim();
+  const comment = String(conn.comment || '').trim();
+  if (cardTitleField === 'comment') return comment || name;
+  if (cardTitleField === 'name_comment') return comment ? `${name} — ${comment}` : name;
+  if (cardTitleField === 'profile') return conn.profile ? `${conn.profile} · ${name}` : name;
+  if (cardTitleField === 'interfaceName') return String(conn.interfaceName || '').trim() || name;
+  if (cardTitleField === 'router_name') return `${conn.routerName || conn.routerId || ''} · ${name}`.replace(/^\s*·\s*/, '');
+  return name;
+}
+
+function projectConnectionForViewer(conn, visibility = DEFAULT_VIEWER_VISIBILITY, cardTitleField = 'name') {
   if (!conn) return null;
   const vis = normalizeVisibility(visibility);
   const out = {
@@ -299,10 +334,17 @@ function projectConnectionForViewer(conn, visibility = DEFAULT_VIEWER_VISIBILITY
     routerId: conn.routerId,
     routerName: conn.routerName,
     name: conn.name,
+    displayLabel: resolveCardDisplayLabel(conn, cardTitleField),
     status: conn.status,
     online: Boolean(conn.online),
     disabled: Boolean(conn.disabled),
   };
+
+  if (vis.showOvpnIp !== false) {
+    out.ovpnIp = conn.role === 'client_tunnel'
+      ? String(conn.localAddress || conn.remoteAddress || '').trim()
+      : String(conn.remoteAddress || '').trim();
+  }
 
   if (vis.showRoleProfile) {
     out.role = conn.role;
@@ -390,7 +432,7 @@ function projectSnapshotForUser(snapshot, user, accessConfig = null) {
     matchesConnectionFilter(c.name, eff.connectionFilters)
   ));
 
-  const projectedConns = allowedConns.map((c) => projectConnectionForViewer(c, vis));
+  const projectedConns = allowedConns.map((c) => projectConnectionForViewer(c, vis, eff.cardTitleField || 'name'));
   const summary = projectSummaryForViewer(allowedConns, vis);
 
   const projectedRouters = Array.isArray(snapshot.routers)
@@ -404,6 +446,7 @@ function projectSnapshotForUser(snapshot, user, accessConfig = null) {
     ...(projectedRouters ? { routers: projectedRouters } : {}),
     status: snapshot.status,
     lastUpdated: snapshot.lastUpdated,
+    cardTitleField: eff.cardTitleField || 'name',
     ovpnConnections: projectedConns,
     ovpnSummary: summary,
     recentMetrics: vis.showCharts
@@ -432,7 +475,7 @@ function projectCompareForUser(compareResult, user, accessConfig = null) {
   );
 
   const rawAll = (compareResult.all || []).filter(filterFn);
-  const all = rawAll.map((c) => projectConnectionForViewer(c, vis));
+  const all = rawAll.map((c) => projectConnectionForViewer(c, vis, eff.cardTitleField || 'name'));
   return {
     ...compareResult,
     all,
@@ -534,6 +577,7 @@ function validateAndMergeAccessConfig(currentCfg, incoming = {}) {
         domain: String(r?.domain || '').trim().slice(0, 120),
         allowedRouters: allowedRouters.length > 0 ? [...new Set(allowedRouters)] : ['*'],
         connectionFilter: String(r?.connectionFilter || '').trim().slice(0, 200),
+        cardTitleField: VALID_CARD_TITLE_FIELDS.has(r?.cardTitleField) ? r.cardTitleField : 'name',
         visibility: normalizeVisibility(r?.visibility || {}),
       };
     });
@@ -544,6 +588,7 @@ function validateAndMergeAccessConfig(currentCfg, incoming = {}) {
 
 module.exports = {
   VISIBILITY_KEYS,
+  VALID_CARD_TITLE_FIELDS,
   DEFAULT_VIEWER_VISIBILITY,
   FULL_ADMIN_VISIBILITY,
   parseGroupList,
@@ -555,6 +600,7 @@ module.exports = {
   getEffectiveUserPolicy,
   isRouterAllowedForUser,
   matchesConnectionFilter,
+  resolveCardDisplayLabel,
   projectConnectionForViewer,
   projectSnapshotForUser,
   projectCompareForUser,

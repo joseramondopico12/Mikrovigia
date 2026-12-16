@@ -149,6 +149,7 @@ function createAuthRouter({
         matchedRuleNames: authz.matchedRuleNames,
         allowedRouters: authz.allowedRouters,
         connectionFilters: authz.connectionFilters,
+        cardTitleField: authz.cardTitleField || 'name',
         visibility: authz.visibility,
       };
       const sessionToken = issueSessionToken(sessionUser);

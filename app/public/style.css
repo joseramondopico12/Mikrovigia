@@ -1519,3 +1519,119 @@ body {
   gap: 8px 14px;
   padding-top: 4px;
 }
+
+
+/* ========================================================================= */
+/* STATUS-ONLY VIEWER CARDS (ESTILO TARJETITAS KPI)                          */
+/* ========================================================================= */
+.viewer-preview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  font-size: 0.85rem;
+}
+
+.preview-banner-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.viewer-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+  gap: 14px;
+}
+
+.viewer-ovpn-card {
+  background: rgba(11, 15, 25, 0.82);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.viewer-ovpn-card.clickable-row {
+  cursor: pointer;
+}
+
+.viewer-ovpn-card:hover {
+  background: rgba(20, 29, 49, 0.94);
+  transform: translateY(-1px);
+}
+
+.viewer-card-online {
+  border-top: 3px solid var(--accent-green);
+}
+
+.viewer-card-offline {
+  border-top: 3px solid var(--accent-red);
+}
+
+.viewer-card-disabled {
+  border-top: 3px solid var(--text-dim);
+}
+
+.viewer-card-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.viewer-status-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.viewer-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.viewer-card-online .viewer-status-dot { background: var(--accent-green); }
+.viewer-card-offline .viewer-status-dot { background: var(--accent-red); }
+.viewer-card-disabled .viewer-status-dot { background: var(--text-dim); }
+
+.viewer-card-title {
+  font-size: 1.32rem;
+  font-weight: 800;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.viewer-card-online .viewer-card-title { color: var(--accent-green); }
+.viewer-card-offline .viewer-card-title { color: var(--accent-red); }
+.viewer-card-disabled .viewer-card-title { color: var(--text-muted); }
+
+.viewer-card-ip {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.viewer-card-extras {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-card);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
