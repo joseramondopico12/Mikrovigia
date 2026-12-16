@@ -1,4 +1,5 @@
 import { sharedState, bridge } from './state.js';
+import { applyDynamicWidths } from './utils.js';
 
 export function initVisualizations() {
   let latestSnapshot = null;
@@ -289,7 +290,7 @@ export function initVisualizations() {
           const statusDot = p.disabled ? '⏸️' : p.active ? '🟢' : '⚪';
           return `<div class="api-list-item">
             <span>${statusDot} ${esc(label)}</span>
-            <span class="muted mono" style="font-size:0.75rem;">${esc(p.lastHandshake || 'sin handshake')}</span>
+            <span class="muted mono mv-text-xs">${esc(p.lastHandshake || 'sin handshake')}</span>
           </div>`;
         }).join('');
       }
@@ -310,8 +311,8 @@ export function initVisualizations() {
         ${history.length
           ? history.map((ev) => `
             <div class="device-mini-log">
-              <div class="mono" style="font-size:0.75rem;color:var(--text-dim);">${esc(ev.timestamp ? new Date(ev.timestamp).toLocaleString() : '--')}</div>
-              <div class="mono" style="margin-top:3px;">${esc(ev.oldIp)} &rarr; <strong style="color:#38bdf8;">${esc(ev.newIp)}</strong></div>
+              <div class="mono mv-text-xs mv-text-dim">${esc(ev.timestamp ? new Date(ev.timestamp).toLocaleString() : '--')}</div>
+              <div class="mono mv-mt-3">${esc(ev.oldIp)} &rarr; <strong class="mv-text-accent">${esc(ev.newIp)}</strong></div>
             </div>`).join('')
           : '<div class="muted">No se han registrado cambios de IP WAN en esta sesión.</div>'
         }
@@ -326,11 +327,11 @@ export function initVisualizations() {
     const body = peers.length
       ? peers.map((p) => `
         <div class="device-mini-log">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="mv-flex-between">
             <strong>${p.disabled ? '⏸️' : p.active ? '🟢' : '⚪'} ${esc(p.name || p.comment || 'Peer')}</strong>
             <span class="badge badge-info">${esc(p.interface || 'wg')}</span>
           </div>
-          <div class="mono" style="font-size:0.75rem;margin-top:4px;color:var(--text-muted);">
+          <div class="mono mv-text-xs mv-mt-4 mv-text-muted">
             Allowed: ${esc(p.allowedAddress || '--')}<br/>
             Endpoint: ${esc(p.endpointAddress || '--')}<br/>
             Handshake: ${esc(p.lastHandshake || 'nunca')}<br/>
@@ -358,14 +359,14 @@ export function initVisualizations() {
     const html = Array.from(byList.entries()).map(([listName, entries]) => `
       <div class="sp-field">
         <span class="sp-label">Lista: ${esc(listName)} (${entries.length})</span>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">
+        <div class="mv-flex-col mv-gap-6 mv-mt-4">
           ${entries.slice(0, 40).map((it) => `
             <div class="device-mini-log">
-              <div style="display:flex;justify-content:space-between;">
+              <div class="mv-flex-justify-between">
                 <strong class="mono">${esc(it.address)}</strong>
-                <span class="muted" style="font-size:0.74rem;">${it.timeout ? 'TTL: ' + esc(it.timeout) : 'Estática'}</span>
+                <span class="muted mv-text-xs-alt">${it.timeout ? 'TTL: ' + esc(it.timeout) : 'Estática'}</span>
               </div>
-              ${it.comment ? `<div class="muted" style="font-size:0.75rem;margin-top:2px;">${esc(it.comment)}</div>` : ''}
+              ${it.comment ? `<div class="muted mv-text-xs mv-mt-2">${esc(it.comment)}</div>` : ''}
             </div>
           `).join('')}
         </div>
@@ -787,7 +788,7 @@ export function initVisualizations() {
     if (natBody) {
       natBody.innerHTML = forwards.length
         ? forwards.map((r) => `
-          <tr${r.disabled ? ' style="opacity:0.55;"' : ''}>
+          <tr${r.disabled ? ' class="is-dimmed"' : ''}>
             <td>${r.disabled ? '⏸️ Deshab.' : '🟢 Activa'}</td>
             <td><span class="badge badge-info">${esc((r.protocol || 'any').toUpperCase())}</span></td>
             <td class="mono">${esc(r.dstPort || '--')}</td>
@@ -806,7 +807,7 @@ export function initVisualizations() {
       const peers = Array.isArray(snap.wireguardPeers) ? snap.wireguardPeers : [];
       wgBody.innerHTML = peers.length
         ? peers.map((p) => `<tr>
-          <td><strong>${esc(p.name || p.comment || p.allowedAddress || 'Peer')}</strong><div class="muted mono" style="font-size:0.72rem;">${esc(p.interface)}</div></td>
+          <td><strong>${esc(p.name || p.comment || p.allowedAddress || 'Peer')}</strong><div class="muted mono mv-text-2xs">${esc(p.interface)}</div></td>
           <td>${p.disabled ? '⏸️ Deshab.' : p.active ? '🟢 Activo' : '⚪ En espera'}</td>
           <td class="mono">${esc(p.endpointAddress || '--')}</td>
           <td class="mono">${esc(p.lastHandshake || 'nunca')}</td>
@@ -822,7 +823,7 @@ export function initVisualizations() {
         ? ppp.map((p) => `<tr>
           <td><strong>${esc(p.name)}</strong></td>
           <td><span class="badge badge-info">${esc(p.service || 'ppp')}</span></td>
-          <td class="mono">${esc(p.address || '--')}<div class="muted" style="font-size:0.72rem;">${esc(p.callerId)}</div></td>
+          <td class="mono">${esc(p.address || '--')}<div class="muted mv-text-2xs">${esc(p.callerId)}</div></td>
           <td class="mono">${esc(p.uptime || '--')}</td>
         </tr>`).join('')
         : '<tr><td colspan="4" class="muted">Sin sesiones PPP activas</td></tr>';
@@ -878,9 +879,9 @@ export function initVisualizations() {
           return `<tr>
             <td>
               ${matchedDev ? `<button type="button" class="inline-ip-chip" data-open-device="${esc(matchedDev.ip)}">${info.iconEmoji} ${esc(info.displayName)}</button>` : `<span>${info.iconEmoji} ${esc(info.displayName)}</span>`}
-              <div class="muted mono" style="font-size:0.72rem;">${esc(w.mac)}${matchedDev?.ip ? ' · ' + esc(matchedDev.ip) : ''}</div>
+              <div class="muted mono mv-text-2xs">${esc(w.mac)}${matchedDev?.ip ? ' · ' + esc(matchedDev.ip) : ''}</div>
             </td>
-            <td><strong>${esc(w.ssid || w.interface || '--')}</strong><div class="muted" style="font-size:0.74rem;">${esc(w.interface)}</div></td>
+            <td><strong>${esc(w.ssid || w.interface || '--')}</strong><div class="muted mv-text-xs-alt">${esc(w.interface)}</div></td>
             <td>${renderRssiBars(w.signal)}</td>
             <td class="mono">${esc(w.txRate || '--')} / ${esc(w.rxRate || '--')}</td>
             <td class="muted">${esc(w.band || '--')}</td>
@@ -904,14 +905,15 @@ export function initVisualizations() {
         ? pools.map((p) => {
           const pctClass = levelClass(p.usedPct);
           return `<div class="pool-row">
-            <div class="api-list-item" style="margin-bottom:4px;">
-              <span><strong>${esc(p.name)}</strong> <span class="muted mono" style="font-size:0.75rem;">(${esc(p.ranges)})</span></span>
+            <div class="api-list-item mv-mb-4">
+              <span><strong>${esc(p.name)}</strong> <span class="muted mono mv-text-xs">(${esc(p.ranges)})</span></span>
               <strong class="mono">${p.usedIps} / ${p.totalIps || '?'} (${p.usedPct}%)</strong>
             </div>
-            <div class="health-bar-track"><div class="health-bar-fill ${pctClass}" style="width:${p.usedPct}%"></div></div>
+            <div class="health-bar-track"><div class="health-bar-fill ${pctClass}" data-pct="${p.usedPct}"></div></div>
           </div>`;
         }).join('')
         : '<div class="muted">Sin pools IP configurados</div>';
+      applyDynamicWidths(poolsEl);
     }
 
     // 3. Simple Queues
@@ -923,15 +925,16 @@ export function initVisualizations() {
           const dlPct = q.maxDownloadBps > 0 ? Math.min(100, Math.round((q.downloadBps / q.maxDownloadBps) * 100)) : 0;
           const ulPct = q.maxUploadBps > 0 ? Math.min(100, Math.round((q.uploadBps / q.maxUploadBps) * 100)) : 0;
           const peakPct = Math.max(dlPct, ulPct);
-          return `<div class="pool-row"${q.disabled ? ' style="opacity:0.5;"' : ''}>
-            <div class="api-list-item" style="margin-bottom:4px;">
-              <span><strong>${esc(q.name)}</strong> <span class="muted mono" style="font-size:0.74rem;">${esc(q.target)}</span></span>
-              <span class="mono" style="font-size:0.78rem;">↓ ${formatBps(q.downloadBps)} / ↑ ${formatBps(q.uploadBps)} <span class="muted">(límite ${esc(q.maxLimitRaw)})</span></span>
+          return `<div class="pool-row${q.disabled ? ' is-dimmed-strong' : ''}">
+            <div class="api-list-item mv-mb-4">
+              <span><strong>${esc(q.name)}</strong> <span class="muted mono mv-text-xs-alt">${esc(q.target)}</span></span>
+              <span class="mono mv-text-sm">↓ ${formatBps(q.downloadBps)} / ↑ ${formatBps(q.uploadBps)} <span class="muted">(límite ${esc(q.maxLimitRaw)})</span></span>
             </div>
-            <div class="health-bar-track"><div class="health-bar-fill ${levelClass(peakPct)}" style="width:${peakPct}%"></div></div>
+            <div class="health-bar-track"><div class="health-bar-fill ${levelClass(peakPct)}" data-pct="${peakPct}"></div></div>
           </div>`;
         }).join('')
         : '<div class="muted">Sin Simple Queues configuradas</div>';
+      applyDynamicWidths(queuesEl);
     }
 
     // 4. IP Routes
@@ -941,7 +944,7 @@ export function initVisualizations() {
       routesBody.innerHTML = routes.length
         ? routes.slice(0, 35).map((r) => {
           const isDef = r.dstAddress === '0.0.0.0/0';
-          return `<tr${r.disabled ? ' style="opacity:0.5;"' : ''}>
+          return `<tr${r.disabled ? ' class="is-dimmed-strong"' : ''}>
             <td class="mono"><strong>${esc(r.dstAddress)}</strong>${isDef ? ' <span class="tab-badge">WAN</span>' : ''}</td>
             <td class="mono">${esc(r.gateway || '--')}</td>
             <td class="mono">${r.distance}</td>
@@ -960,8 +963,8 @@ export function initVisualizations() {
       dnsList.innerHTML = domains.length
         ? domains.map((d) => `
           <div class="api-list-item">
-            <span class="mono" style="font-size:0.82rem;word-break:break-all;">${esc(d.name)} <span class="muted">(${esc(d.type)})</span></span>
-            <strong class="mono" style="font-size:0.78rem;">${d.count > 1 ? d.count + 'x' : esc(d.data || d.ttl || '-')}</strong>
+            <span class="mono mv-text-md mv-break-all">${esc(d.name)} <span class="muted">(${esc(d.type)})</span></span>
+            <strong class="mono mv-text-sm">${d.count > 1 ? d.count + 'x' : esc(d.data || d.ttl || '-')}</strong>
           </div>
         `).join('')
         : '<div class="muted">Sin dominios en caché DNS que coincidan</div>';

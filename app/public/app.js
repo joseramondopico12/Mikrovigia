@@ -4,12 +4,14 @@ import {
   isValidIpv4OrCidr,
   apiFetch,
   showToast,
+  applyDynamicWidths,
   eventBus,
 } from './utils.js';
 import { sharedState, bridge } from './state.js';
 import { lookupMacVendor } from './oui-vendors.js';
 import { initApiV2 } from './api-v2.js';
 import { initVisualizations } from './visualizations.js';
+import { initModals } from './modals.js';
 
 document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
@@ -87,8 +89,6 @@ document.addEventListener('DOMContentLoaded', () => {
   let welcomeDismissed = localStorage.getItem('mikrovigia_welcome_dismissed') === '1';
 
   let appSettings = {
-    enableRotation: true,
-    rotationTime: '23:59',
     homeCoords: { lat: 40.4168, lng: -3.7038, label: 'Mi Router' },
     portAliases: {
       '22': 'SSH', '23': 'Telnet', '53': 'DNS', '80': 'HTTP', '123': 'NTP',
@@ -161,17 +161,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnMenuToggle = document.getElementById('btnMenuToggle');
   const dropdownMenu = document.getElementById('dropdownMenu');
   const btnGuide = document.getElementById('btnGuide');
-  const btnSettings = document.getElementById('btnSettings');
-  const btnAlias = document.getElementById('btnAlias');
-  const btnHistory = document.getElementById('btnHistory');
-  const btnExportCsv = document.getElementById('btnExportCsv');
   const btnSocMode = document.getElementById('btnSocMode');
   const btnToggleAlerts = document.getElementById('btnToggleAlerts');
   const btnClearLogs = document.getElementById('btnClearLogs');
   const btnLogout = document.getElementById('btnLogout');
   const btnLogoutAll = document.getElementById('btnLogoutAll');
-  const btnTokensOpen = document.getElementById('btnTokensOpen');
-  const tokensModal = document.getElementById('tokensModal');
 
   function getFlagEmoji(countryCode) {
     if (!countryCode || countryCode.length !== 2) return '🌍';
@@ -1015,7 +1009,7 @@ document.addEventListener('DOMContentLoaded', () => {
               </div>
             </div>
           </div>
-          ${dev.active ? '<span class="badge-new-device" style="background:rgba(16,185,129,0.18);color:#34d399;border-color:rgba(16,185,129,0.35);">🟢 Online</span>' : (dev.isNew ? '<span class="badge-new-device">🆕 Nuevo</span>' : '')}
+          ${dev.active ? '<span class="badge-new-device is-online">🟢 Online</span>' : (dev.isNew ? '<span class="badge-new-device">🆕 Nuevo</span>' : '')}
         </div>
         <div class="device-metrics-row">
           <div class="device-stat-box">
@@ -1034,8 +1028,8 @@ document.addEventListener('DOMContentLoaded', () => {
         ${totalTraffic > 0 ? `
           <div class="wan-lan-bar-wrap" title="WAN: ${formatBytesShort(dev.wanBytes24h)} (${wanPct}%) · LAN: ${formatBytesShort(dev.lanBytes24h)} (${lanPct}%)">
             <div class="wan-lan-bar">
-              <div class="wan-seg" style="width:${wanPct}%"></div>
-              <div class="lan-seg" style="width:${lanPct}%"></div>
+              <div class="wan-seg" data-pct="${wanPct}"></div>
+              <div class="lan-seg" data-pct="${lanPct}"></div>
             </div>
           </div>
         ` : ''}
@@ -1046,6 +1040,7 @@ document.addEventListener('DOMContentLoaded', () => {
       </article>
     `;
     }).join('');
+    applyDynamicWidths(devicesGrid);
   }
 
   devicesGrid.addEventListener('click', (e) => {
@@ -1092,12 +1087,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const topServices = Object.entries(dev.services)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 6)
-      .map(([p, c]) => `<span class="badge badge-info" style="margin:2px;">${escapeHtmlSafe(getServiceName(p))}: ${c}</span>`)
-      .join('') || '<span style="color:var(--text-muted)">Sin puertos registrados</span>';
+      .map(([p, c]) => `<span class="badge badge-info mv-m-2">${escapeHtmlSafe(getServiceName(p))}: ${c}</span>`)
+      .join('') || '<span class="mv-text-muted">Sin puertos registrados</span>';
 
     const destList = Array.from(dev.destinations).slice(0, 8)
-      .map(ip => `<span class="mono" style="font-size:0.75rem; background:rgba(255,255,255,0.06); padding:2px 7px; border-radius:6px;">${escapeHtmlSafe(ip)}</span>`)
-      .join(' ') || '<span style="color:var(--text-muted)">Sin destinos salientes registrados</span>';
+      .map(ip => `<span class="mono dest-chip">${escapeHtmlSafe(ip)}</span>`)
+      .join(' ') || '<span class="mv-text-muted">Sin destinos salientes registrados</span>';
 
     const totalTraffic = (dev.wanBytes24h || 0) + (dev.lanBytes24h || 0);
     const wanPct = totalTraffic > 0 ? Math.round(((dev.wanBytes24h || 0) / totalTraffic) * 100) : 0;
@@ -1109,8 +1104,8 @@ document.addEventListener('DOMContentLoaded', () => {
       .slice(0, 15);
 
     const liveConnsHtml = liveConns.length
-      ? `<div class="table-responsive" style="max-height:190px;overflow-y:auto;">
-          <table class="data-table" style="font-size:0.75rem;">
+      ? `<div class="table-responsive mv-scroll-190">
+          <table class="data-table mv-text-xs">
             <thead><tr><th>Proto</th><th>Destino / Remoto</th><th>Volumen</th><th>Estado</th></tr></thead>
             <tbody>
               ${liveConns.map(c => {
@@ -1126,15 +1121,15 @@ document.addEventListener('DOMContentLoaded', () => {
             </tbody>
           </table>
         </div>`
-      : '<div class="muted" style="font-size:0.8rem;">Sin conexiones activas en este instante</div>';
+      : '<div class="muted mv-text-sm-alt">Sin conexiones activas en este instante</div>';
 
     const recentLogsHtml = dev.logs.slice(0, 15).map(l => `
       <div class="device-mini-log">
-        <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
+        <div class="mv-flex-justify-between mv-mb-3">
           <span class="badge badge-${escapeHtmlSafe(l.severity || 'info')}">${escapeHtmlSafe(l.severity || 'info')}</span>
-          <span style="color:var(--text-dim)">${formatTimestamp(l.timestamp)}</span>
+          <span class="mv-text-dim">${formatTimestamp(l.timestamp)}</span>
         </div>
-        <div style="color:var(--text-main)">${escapeHtmlSafe(l.message)}</div>
+        <div class="mv-text-main">${escapeHtmlSafe(l.message)}</div>
       </div>
     `).join('');
 
@@ -1147,8 +1142,8 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="sp-label">Personalizar Nombre e Icono</div>
         <input type="text" id="devEditName" class="form-input" maxlength="40" placeholder="Ej: Camara Salon" value="${escapeHtmlSafe(dev.displayName === dev.ip ? '' : dev.displayName)}">
         <select id="devEditIcon" class="form-input">${iconOptions}</select>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary" id="btnSaveDeviceAlias" data-key="${escapeHtmlSafe(dev.aliasKey)}" style="flex:1;">Guardar Alias del Equipo</button>
+        <div class="mv-flex mv-gap-8 mv-flex-wrap">
+          <button type="button" class="btn btn-primary mv-flex-1" id="btnSaveDeviceAlias" data-key="${escapeHtmlSafe(dev.aliasKey)}">Guardar Alias del Equipo</button>
           <button type="button" class="btn btn-secondary" id="btnViewDeviceLogs">📜 Ver logs</button>
         </div>
       </div>
@@ -1163,10 +1158,10 @@ document.addEventListener('DOMContentLoaded', () => {
           Tráfico 24h: ${formatBytesShort(dev.bytes24h)} (WAN: ${formatBytesShort(dev.wanBytes24h)} · LAN: ${formatBytesShort(dev.lanBytes24h)})
         </div>
         ${totalTraffic > 0 ? `
-          <div class="wan-lan-bar-wrap" style="margin-top:6px;">
+          <div class="wan-lan-bar-wrap mv-mt-6">
             <div class="wan-lan-bar">
-              <div class="wan-seg" style="width:${wanPct}%"></div>
-              <div class="lan-seg" style="width:${lanPct}%"></div>
+              <div class="wan-seg" data-pct="${wanPct}"></div>
+              <div class="lan-seg" data-pct="${lanPct}"></div>
             </div>
             <div class="wan-lan-legend"><span>🌐 WAN ${wanPct}%</span><span>🏠 LAN ${lanPct}%</span></div>
           </div>
@@ -1196,14 +1191,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
       <div class="sp-field">
         <span class="sp-label">Destinos Recientes</span>
-        <div class="sp-value" style="display:flex; gap:6px; flex-wrap:wrap;">${destList}</div>
+        <div class="sp-value mv-flex mv-gap-6 mv-flex-wrap">${destList}</div>
       </div>
 
       <div class="sp-field">
         <span class="sp-label">Ultimos Eventos (${dev.logs.length})</span>
-        <div style="display:flex; flex-direction:column; gap:6px;">${recentLogsHtml}</div>
+        <div class="mv-flex-col mv-gap-6">${recentLogsHtml}</div>
       </div>
     `;
+    applyDynamicWidths(sidePanelBody);
 
     const viewLogsBtn = document.getElementById('btnViewDeviceLogs');
     if (viewLogsBtn) {
@@ -1355,10 +1351,11 @@ document.addEventListener('DOMContentLoaded', () => {
               <strong class="mono">${count}</strong>
             </div>
             <div class="service-bar-track">
-              <div class="service-bar-fill" style="width:${Math.max(8, Math.round((count / maxVal) * 100))}%"></div>
+              <div class="service-bar-fill" data-pct="${Math.max(8, Math.round((count / maxVal) * 100))}"></div>
             </div>
           </div>
         `).join('');
+        applyDynamicWidths(svcListEl);
       }
     }
 
@@ -1376,10 +1373,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const rows = [
-      { key: 'inbound', label: '🛡️ Bloqueos Entrantes', color: '239, 68, 68', buckets: new Array(24).fill(0) },
-      { key: 'lateral', label: '🔀 Trafico Interno', color: '245, 158, 11', buckets: new Array(24).fill(0) },
-      { key: 'dhcp', label: '📡 Eventos DHCP', color: '16, 185, 129', buckets: new Array(24).fill(0) },
-      { key: 'alerts', label: '🚨 Alertas / Errores', color: '139, 92, 246', buckets: new Array(24).fill(0) }
+      { key: 'inbound', rowClass: 'hm-row-inbound', label: '🛡️ Bloqueos Entrantes', buckets: new Array(24).fill(0) },
+      { key: 'lateral', rowClass: 'hm-row-lateral', label: '🔀 Trafico Interno', buckets: new Array(24).fill(0) },
+      { key: 'dhcp', rowClass: 'hm-row-dhcp', label: '📡 Eventos DHCP', buckets: new Array(24).fill(0) },
+      { key: 'alerts', rowClass: 'hm-row-alerts', label: '🚨 Alertas / Errores', buckets: new Array(24).fill(0) }
     ];
 
     let maxCell = 1;
@@ -1415,8 +1412,8 @@ document.addEventListener('DOMContentLoaded', () => {
             <tr>
               <td class="hm-label">${r.label}</td>
               ${r.buckets.map((val, i) => {
-                const alpha = val === 0 ? 0.04 : (0.18 + 0.72 * (val / maxCell));
-                return `<td class="hm-cell" style="background: rgba(${r.color}, ${alpha.toFixed(2)});" title="${r.label} (${hours[i]}): ${val}">${val > 0 ? val : ''}</td>`;
+                const lvl = val === 0 ? 0 : Math.min(5, Math.max(1, Math.ceil((val / maxCell) * 5)));
+                return `<td class="hm-cell ${r.rowClass} hm-lvl-${lvl}" title="${r.label} (${hours[i]}): ${val}">${val > 0 ? val : ''}</td>`;
               }).join('')}
             </tr>
           `).join('')}
@@ -1534,7 +1531,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="attacker-ip">
               <span>${emoji}</span> ${safeIp}
               <span class="ip-scope-badge ${att.isExternal ? 'ext' : 'lan'}">${att.isExternal ? 'EXT' : 'LAN'}</span>
-              <button type="button" class="btn-ip-action btn-copy-ip" data-ip="${safeIp}" title="Copiar IP" style="width:22px;height:22px;font-size:0.7rem;">📋</button>
+              <button type="button" class="btn-ip-action btn-copy-ip btn-copy-ip-sm" data-ip="${safeIp}" title="Copiar IP">📋</button>
             </div>
             <div class="attacker-dest">hacia ${escapeHtmlSafe(att.target)}</div>
           </div>
@@ -1781,9 +1778,9 @@ document.addEventListener('DOMContentLoaded', () => {
           : '';
       return `
         <tr data-log-id="${escapeHtmlSafe(log.id)}">
-          <td class="mono" style="color:#60a5fa">${formatTimestamp(log.timestamp)}</td>
-          <td><strong style="color:#38bdf8">${escapeHtmlSafe(log.host || 'MikroTik')}</strong></td>
-          <td style="color:#9ca3af">${escapeHtmlSafe(log.topics || 'info')}</td>
+          <td class="mono log-ts">${formatTimestamp(log.timestamp)}</td>
+          <td><strong class="log-host">${escapeHtmlSafe(log.host || 'MikroTik')}</strong></td>
+          <td class="log-topics">${escapeHtmlSafe(log.topics || 'info')}</td>
           <td><span class="badge badge-${sev}">${sev}</span></td>
           <td>${actionPill}${formatMessageWithIpChips(log.message || log.raw)}</td>
         </tr>
@@ -1842,14 +1839,14 @@ document.addEventListener('DOMContentLoaded', () => {
       ${externalIps.length ? `
         <div class="sp-field">
           <span class="sp-label">IPs Externas Detectadas</span>
-          <div class="sp-value" style="display:flex; gap:8px; flex-wrap:wrap;">
-            ${externalIps.map(ip => `<a class="btn btn-danger" style="padding:5px 10px; font-size:0.76rem; text-decoration:none;" href="https://www.abuseipdb.com/check/${encodeURIComponent(ip)}" target="_blank" rel="noopener noreferrer">🔍 Investigar ${escapeHtmlSafe(ip)}</a>`).join('')}
+          <div class="sp-value mv-flex mv-gap-8 mv-flex-wrap">
+            ${externalIps.map(ip => `<a class="btn btn-danger btn-investigate-ip" href="https://www.abuseipdb.com/check/${encodeURIComponent(ip)}" target="_blank" rel="noopener noreferrer">🔍 Investigar ${escapeHtmlSafe(ip)}</a>`).join('')}
           </div>
         </div>
       ` : ''}
       <div class="sp-field">
         <span class="sp-label">Registro Original</span>
-        <div class="sp-value mono" style="font-size:0.74rem; color:var(--text-muted);">${escapeHtmlSafe(log.raw)}</div>
+        <div class="sp-value mono mv-text-xs-alt mv-text-muted">${escapeHtmlSafe(log.raw)}</div>
       </div>
     `;
     sidePanel.classList.add('active');
@@ -2075,8 +2072,8 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     isStreamPaused = !isStreamPaused;
     btnToggleStream.classList.toggle('active', !isStreamPaused);
     btnToggleStream.classList.toggle('paused', isStreamPaused);
-    btnToggleStream.querySelector('.pause-icon').style.display = isStreamPaused ? 'none' : 'inline';
-    btnToggleStream.querySelector('.play-icon').style.display = isStreamPaused ? 'inline' : 'none';
+    btnToggleStream.querySelector('.pause-icon').classList.toggle('hidden', isStreamPaused);
+    btnToggleStream.querySelector('.play-icon').classList.toggle('hidden', !isStreamPaused);
   });
 
   btnMenuToggle.addEventListener('click', (e) => {
@@ -2125,208 +2122,6 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     }
   });
 
-  // Ajustes
-  const settingsModal = document.getElementById('settingsModal');
-  const inputHomeLabel = document.getElementById('inputHomeLabel');
-  const inputHomeLat = document.getElementById('inputHomeLat');
-  const inputHomeLng = document.getElementById('inputHomeLng');
-  const btnSaveSettings = document.getElementById('btnSaveSettings');
-
-  btnSettings.addEventListener('click', async () => {
-    await loadSettings();
-    inputHomeLabel.value = appSettings.homeCoords?.label || 'Mi Router';
-    inputHomeLat.value = appSettings.homeCoords?.lat ?? 40.4168;
-    inputHomeLng.value = appSettings.homeCoords?.lng ?? -3.7038;
-    settingsModal.classList.add('active');
-  });
-  document.getElementById('btnCloseSettings').addEventListener('click', () => settingsModal.classList.remove('active'));
-  settingsModal.addEventListener('click', (e) => { if (e.target === settingsModal) settingsModal.classList.remove('active'); });
-
-  btnSaveSettings.addEventListener('click', async () => {
-    btnSaveSettings.textContent = 'Guardando...';
-    const payload = {
-      homeCoords: {
-        label: inputHomeLabel.value.trim() || 'Mi Router',
-        lat: parseFloat(inputHomeLat.value),
-        lng: parseFloat(inputHomeLng.value)
-      }
-    };
-    try {
-      const res = await apiFetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        appSettings = data.settings;
-        placeHomeMarker(getHomeCoordsArray());
-        btnSaveSettings.textContent = '¡Guardado!';
-        setTimeout(() => {
-          btnSaveSettings.textContent = 'Guardar Ajustes';
-          settingsModal.classList.remove('active');
-        }, 900);
-      } else {
-        btnSaveSettings.textContent = data.error ? `Error: ${data.error}` : 'Error al guardar';
-        setTimeout(() => { btnSaveSettings.textContent = 'Guardar Ajustes'; }, 2500);
-      }
-    } catch (e) {
-      btnSaveSettings.textContent = 'Error al guardar';
-      setTimeout(() => { btnSaveSettings.textContent = 'Guardar Ajustes'; }, 2500);
-    }
-  });
-
-  // Alias de puertos
-  const aliasModal = document.getElementById('aliasModal');
-  const aliasTbody = document.getElementById('aliasTbody');
-  const newAliasPort = document.getElementById('newAliasPort');
-  const newAliasName = document.getElementById('newAliasName');
-  const btnSaveAlias = document.getElementById('btnSaveAlias');
-  let draftPortAliases = {};
-
-  function renderAliasTable() {
-    aliasTbody.innerHTML = Object.entries(draftPortAliases).map(([port, name]) => `
-      <tr>
-        <td><span class="badge badge-info">${escapeHtmlSafe(port)}</span></td>
-        <td>${escapeHtmlSafe(name)}</td>
-        <td><button type="button" class="btn btn-danger" data-del-port="${escapeHtmlSafe(port)}" style="padding:4px 8px; font-size:0.74rem;">Borrar</button></td>
-      </tr>
-    `).join('');
-  }
-
-  btnAlias.addEventListener('click', () => {
-    draftPortAliases = { ...(appSettings.portAliases || {}) };
-    renderAliasTable();
-    aliasModal.classList.add('active');
-  });
-  document.getElementById('btnCloseAliasModal').addEventListener('click', () => aliasModal.classList.remove('active'));
-  document.getElementById('btnCancelAlias').addEventListener('click', () => aliasModal.classList.remove('active'));
-  document.getElementById('btnAddAlias').addEventListener('click', () => {
-    const p = newAliasPort.value.trim();
-    const n = newAliasName.value.trim();
-    if (p && n) {
-      draftPortAliases[p] = n;
-      newAliasPort.value = '';
-      newAliasName.value = '';
-      renderAliasTable();
-    }
-  });
-  aliasTbody.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-del-port]');
-    if (!btn) return;
-    delete draftPortAliases[btn.getAttribute('data-del-port')];
-    renderAliasTable();
-  });
-  btnSaveAlias.addEventListener('click', async () => {
-    btnSaveAlias.textContent = 'Guardando...';
-    try {
-      const res = await apiFetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ portAliases: draftPortAliases })
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (data.success) {
-        appSettings = data.settings;
-        btnSaveAlias.textContent = '¡Guardado!';
-        refreshAllViews(false);
-        setTimeout(() => {
-          btnSaveAlias.textContent = 'Guardar Cambios';
-          aliasModal.classList.remove('active');
-        }, 800);
-      } else {
-        throw new Error(data.error || 'Error guardando alias');
-      }
-    } catch (err) {
-      btnSaveAlias.textContent = 'Guardar Cambios';
-      alert('No se pudieron guardar los alias: ' + err.message);
-    }
-  });
-
-  // Historico MongoDB
-  const historyModal = document.getElementById('historyModal');
-  const histLogsTbody = document.getElementById('histLogsTbody');
-  const btnHistPrev = document.getElementById('btnHistPrev');
-  const btnHistNext = document.getElementById('btnHistNext');
-  const histPageInfo = document.getElementById('histPageInfo');
-  const chkHistDemo = document.getElementById('chkHistDemo');
-  let histPage = 1;
-  const HIST_LIMIT = 50;
-
-  async function loadHistoryPage(page = 1) {
-    histPage = Math.max(1, page);
-    const from = document.getElementById('histDateFrom').value;
-    const to = document.getElementById('histDateTo').value;
-    const q = document.getElementById('histSearch').value.trim();
-    const includeDemo = chkHistDemo ? chkHistDemo.checked : false;
-    histLogsTbody.innerHTML = '<tr><td colspan="5" class="empty-placeholder">Consultando MongoDB...</td></tr>';
-    try {
-      const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : '';
-      let url = `/api/history?page=${histPage}&limit=${HIST_LIMIT}&`;
-      if (rid && rid !== 'all') url += `routerId=${encodeURIComponent(rid)}&`;
-      if (from) url += `from=${encodeURIComponent(from)}&`;
-      if (to) url += `to=${encodeURIComponent(to)}&`;
-      if (q) url += `q=${encodeURIComponent(q)}&`;
-      if (includeDemo) url += 'includeDemo=true&';
-      const res = await apiFetch(url);
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error);
-      const total = data.total ?? data.logs.length;
-      const totalPages = Math.max(1, Math.ceil(total / HIST_LIMIT));
-      if (histPageInfo) histPageInfo.textContent = `Página ${histPage} de ${totalPages} (${total} registros)`;
-      if (btnHistPrev) btnHistPrev.disabled = histPage <= 1;
-      if (btnHistNext) btnHistNext.disabled = histPage >= totalPages;
-      if (!data.logs.length) {
-        histLogsTbody.innerHTML = '<tr class="empty-row"><td colspan="5">No se encontraron registros.</td></tr>';
-        return;
-      }
-      histLogsTbody.innerHTML = data.logs.map(log => `
-        <tr>
-          <td class="mono" style="color:#60a5fa">${formatTimestamp(log.timestamp)}</td>
-          <td><strong style="color:#38bdf8">${escapeHtmlSafe(log.host || 'MikroTik')}</strong></td>
-          <td style="color:#9ca3af">${escapeHtmlSafe(log.topics || 'info')}</td>
-          <td><span class="badge badge-${escapeHtmlSafe(log.severity || 'info')}">${escapeHtmlSafe(log.severity || 'info')}</span></td>
-          <td>${escapeHtmlSafe(log.message || log.raw)}</td>
-        </tr>
-      `).join('');
-    } catch (err) {
-      histLogsTbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="color:#fb7185;">Error: ${escapeHtmlSafe(err.message)}</td></tr>`;
-    }
-  }
-
-  btnHistory.addEventListener('click', () => {
-    historyModal.classList.add('active');
-    loadHistoryPage(1);
-  });
-  document.getElementById('btnCloseHistory').addEventListener('click', () => historyModal.classList.remove('active'));
-  document.getElementById('btnHistSearch').addEventListener('click', () => loadHistoryPage(1));
-  if (btnHistPrev) btnHistPrev.addEventListener('click', () => loadHistoryPage(histPage - 1));
-  if (btnHistNext) btnHistNext.addEventListener('click', () => loadHistoryPage(histPage + 1));
-  if (chkHistDemo) chkHistDemo.addEventListener('change', () => loadHistoryPage(1));
-
-  // Exportar CSV (protegido contra CSV Formula Injection)
-  function sanitizeCsvCell(val) {
-    let s = String(val ?? '');
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-    return s.replace(/"/g, '""');
-  }
-  btnExportCsv.addEventListener('click', () => {
-    const exportLogs = getScopedLogs();
-    if (!exportLogs.length) return;
-    let csv = 'Fecha/Hora,Router,Topico,Nivel,Mensaje\n';
-    exportLogs.forEach(l => {
-      csv += `"${sanitizeCsvCell(l.timestamp)}","${sanitizeCsvCell(l.host)}","${sanitizeCsvCell(l.topics)}","${sanitizeCsvCell(l.severity)}","${sanitizeCsvCell(l.message)}"\n`;
-    });
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mikrovigia-logs-${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  });
-
   // Pantalla completa y sonido
   btnSocMode.addEventListener('click', () => {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
@@ -2350,115 +2145,21 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     } catch (e) {}
   }
 
-  // Gestion de API Keys (/api/tokens)
-  const tokenCreateForm = document.getElementById('tokenCreateForm');
-  const tokenNameInput = document.getElementById('tokenNameInput');
-  const tokenExpiresInput = document.getElementById('tokenExpiresInput');
-  const tokenCreatedBanner = document.getElementById('tokenCreatedBanner');
-  const tokenCreatedValue = document.getElementById('tokenCreatedValue');
-  const btnCopyNewToken = document.getElementById('btnCopyNewToken');
-  const tokensTableBody = document.getElementById('tokensTableBody');
-  const btnCloseTokensModal = document.getElementById('btnCloseTokensModal');
-
-  async function loadApiTokens() {
-    if (!tokensTableBody) return;
-    tokensTableBody.innerHTML = '<tr class="empty-row"><td colspan="5">Cargando tokens...</td></tr>';
-    try {
-      const res = await apiFetch('/api/tokens');
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
-      const tokens = data.tokens || [];
-      if (tokens.length === 0) {
-        tokensTableBody.innerHTML = '<tr class="empty-row"><td colspan="5">No hay API Keys creadas.</td></tr>';
-        return;
-      }
-      tokensTableBody.innerHTML = tokens.map((t) => {
-        const expStr = t.expiresAt ? new Date(t.expiresAt).toLocaleDateString() : 'Sin caducidad';
-        const scopesStr = Array.isArray(t.scopes) ? t.scopes.map(escapeHtmlSafe).join(', ') : '';
-        return `
-          <tr>
-            <td><strong>${escapeHtmlSafe(t.name)}</strong></td>
-            <td class="mono">${escapeHtmlSafe(t.prefix)}...</td>
-            <td>${scopesStr}</td>
-            <td>${escapeHtmlSafe(expStr)}</td>
-            <td><button type="button" class="btn btn-danger btn-sm btn-revoke-token" data-token-id="${escapeHtmlSafe(t.id)}">Revocar</button></td>
-          </tr>
-        `;
-      }).join('');
-    } catch (err) {
-      tokensTableBody.innerHTML = `<tr class="empty-row"><td colspan="5">Error: ${escapeHtmlSafe(err.message)}</td></tr>`;
-    }
-  }
-
-  if (btnTokensOpen && tokensModal) {
-    btnTokensOpen.addEventListener('click', () => {
-      if (tokenCreatedBanner) tokenCreatedBanner.classList.add('hidden');
-      tokensModal.classList.remove('hidden');
-      loadApiTokens();
-    });
-  }
-  if (btnCloseTokensModal && tokensModal) {
-    btnCloseTokensModal.addEventListener('click', () => tokensModal.classList.add('hidden'));
-  }
-  if (tokensModal) {
-    const backdrop = tokensModal.querySelector('.modal-backdrop');
-    if (backdrop) backdrop.addEventListener('click', () => tokensModal.classList.add('hidden'));
-  }
-  if (btnCopyNewToken && tokenCreatedValue) {
-    btnCopyNewToken.addEventListener('click', () => {
-      navigator.clipboard.writeText(tokenCreatedValue.textContent || '').then(() => {
-        showToast('API Key copiada al portapapeles.', 'success');
-      });
-    });
-  }
-  if (tokenCreateForm) {
-    tokenCreateForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const name = tokenNameInput?.value.trim() || '';
-      const expiresInDays = Number(tokenExpiresInput?.value || 0);
-      const scopes = Array.from(document.querySelectorAll('.token-scope-cb:checked')).map((el) => el.value);
-      try {
-        const res = await apiFetch('/api/tokens', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, scopes, expiresInDays }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
-        if (tokenCreatedValue && tokenCreatedBanner) {
-          tokenCreatedValue.textContent = data.token;
-          tokenCreatedBanner.classList.remove('hidden');
-        }
-        if (tokenNameInput) tokenNameInput.value = '';
-        showToast('API Key generada correctamente.', 'success');
-        loadApiTokens();
-      } catch (err) {
-        showToast('Error creando API Key: ' + err.message, 'error');
-      }
-    });
-  }
-  if (tokensTableBody) {
-    tokensTableBody.addEventListener('click', async (e) => {
-      const btn = e.target.closest('.btn-revoke-token');
-      if (!btn) return;
-      const id = btn.getAttribute('data-token-id');
-      if (!id || !confirm('¿Revocar esta API Key? Dejará de funcionar inmediatamente.')) return;
-      try {
-        const res = await apiFetch(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
-        showToast('API Key revocada.', 'success');
-        loadApiTokens();
-      } catch (err) {
-        showToast('Error revocando API Key: ' + err.message, 'error');
-      }
-    });
-  }
-
   btnToggleAlerts.addEventListener('click', () => {
     alertsEnabled = !alertsEnabled;
     btnToggleAlerts.textContent = alertsEnabled ? '🔔 Desactivar Alertas de Sonido' : '🔕 Activar Alertas de Sonido';
     if (alertsEnabled) playAlertBeep();
+  });
+
+  initModals({
+    loadSettings,
+    getAppSettings: () => appSettings,
+    setAppSettings: (s) => { appSettings = s; },
+    placeHomeMarker,
+    getHomeCoordsArray,
+    refreshAllViews,
+    getScopedLogs,
+    formatTimestamp,
   });
 
   initApiV2();

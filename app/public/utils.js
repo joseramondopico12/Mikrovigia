@@ -126,3 +126,12 @@ export async function apiFetch(url, options = {}) {
   }
   return res;
 }
+
+export function applyDynamicWidths(root = document) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('[data-pct]').forEach((el) => {
+    const raw = Number(el.getAttribute('data-pct'));
+    const pct = Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 0;
+    el.style.width = `${pct}%`;
+  });
+}

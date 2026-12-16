@@ -3,6 +3,7 @@ import {
   formatBytes,
   apiFetch as baseApiFetch,
   showToast,
+  applyDynamicWidths,
 } from './utils.js';
 import { sharedState, bridge } from './state.js';
 
@@ -185,13 +186,13 @@ export function initApiV2() {
       const info = bridge.resolveDeviceInfo(clean);
       if (info && info.isLocal) {
         return info.isAliased || info.displayName !== clean
-          ? `${info.iconEmoji} ${escapeHtml(info.displayName)} <span class="muted mono" style="font-size:0.75rem;">(${escapeHtml(clean)})</span>`
+          ? `${info.iconEmoji} ${escapeHtml(info.displayName)} <span class="muted mono mv-text-xs">(${escapeHtml(clean)})</span>`
           : `${info.iconEmoji} ${escapeHtml(clean)}`;
       }
     }
     const geo = typeof bridge.getGeoIpCached === 'function' ? bridge.getGeoIpCached(clean) : null;
     if (geo && !geo.pending && geo.emoji) {
-      return `${geo.emoji} ${escapeHtml(clean)}${geo.country && geo.country !== 'UNK' ? ` <span class="muted" style="font-size:0.75rem;">(${escapeHtml(geo.country)})</span>` : ''}`;
+      return `${geo.emoji} ${escapeHtml(clean)}${geo.country && geo.country !== 'UNK' ? ` <span class="muted mv-text-xs">(${escapeHtml(geo.country)})</span>` : ''}`;
     }
     if (typeof bridge.resolveGeoIp === 'function' && clean.includes('.')) {
       bridge.resolveGeoIp(clean).catch(() => {});
@@ -336,18 +337,19 @@ export function initApiV2() {
               .map((i) => {
                 const total = (i.rxBps || 0) + (i.txBps || 0);
                 const pct = Math.min(100, Math.round((total / maxBps) * 100));
-                return `<div style="margin-bottom:8px;">
-                  <div class="api-list-item" style="margin-bottom:4px;">
+                return `<div class="mv-mb-8">
+                  <div class="api-list-item mv-mb-4">
                     <span><strong>${escapeHtml(i.name)}</strong> ${i.isWan ? '<span class="tab-badge">WAN</span>' : ''} ${i.running ? '' : '🔴'}</span>
                     <strong>${formatBps(total)}</strong>
                   </div>
-                  <div style="height:6px;background:rgba(148,163,184,0.2);border-radius:4px;overflow:hidden;">
-                    <div style="height:100%;width:${pct}%;background:${i.running ? '#38bdf8' : '#ef4444'};border-radius:4px;"></div>
+                  <div class="prog-track">
+                    <div class="prog-fill ${i.running ? 'is-ok' : 'is-err'}" data-pct="${pct}"></div>
                   </div>
                 </div>`;
               })
               .join('')
           : '<div class="muted">Sin interfaces activas monitorizadas</div>';
+        applyDynamicWidths(barsEl);
       }
 
       const eventsEl = document.getElementById('apiIfaceEventsList');
@@ -376,13 +378,13 @@ export function initApiV2() {
         ? tableIfaces
             .map((i) => {
               const isMonitored = i.monitored !== undefined ? i.monitored : (!hasFilter || monitoredSet.has(i.name));
-              const rowStyle = !isMonitored ? ' style="opacity:0.55;"' : '';
-              const unmonBadge = !isMonitored ? ' <span class="muted" style="font-size:0.75rem;">(No monitorizada)</span>' : '';
+              const rowClass = !isMonitored ? ' class="is-dimmed"' : '';
+              const unmonBadge = !isMonitored ? ' <span class="muted mv-text-xs">(No monitorizada)</span>' : '';
               const routerBadge = isFleetView && i.sourceRouterName ? `<span class="router-chip">${escapeHtml(i.sourceRouterName)}</span>` : '';
               const errs = (i.rxErrors || 0) + (i.txErrors || 0);
               const drops = (i.rxDrops || 0) + (i.txDrops || 0);
               const downs = i.linkDowns || 0;
-              return `<tr${rowStyle}>
+              return `<tr${rowClass}>
                 <td><strong>${escapeHtml(i.name)}</strong> ${i.isWan ? '<span class="tab-badge">WAN</span>' : ''}${routerBadge}${unmonBadge}</td>
                 <td>${escapeHtml(i.type)}</td>
                 <td>${i.disabled ? 'Deshabilitada' : i.running ? '🟢 Activa' : '🔴 Caída / Inactiva'}</td>
@@ -708,7 +710,7 @@ export function initApiV2() {
     function renderRoutersManagerList(selectedId) {
       if (!routersManagerList) return;
       if (!routersList.length) {
-        routersManagerList.innerHTML = '<div class="muted" style="font-size:0.82rem;">Sin routers configurados. Crea el primero.</div>';
+        routersManagerList.innerHTML = '<div class="muted mv-text-md">Sin routers configurados. Crea el primero.</div>';
         return;
       }
       routersManagerList.innerHTML = routersList.map((r) => {
@@ -940,7 +942,7 @@ export function initApiV2() {
           const checked = selectedSet.has(i.name) ? 'checked' : '';
           const statusIcon = i.disabled ? '⏸️' : i.running ? '🟢' : '🔴';
           const wanBadge = i.isWan ? ' <span class="tab-badge">WAN</span>' : '';
-          return `<label style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid rgba(148,163,184,0.25);border-radius:6px;cursor:pointer;font-size:0.85rem;">
+          return `<label class="iface-chk-pill">
             <input type="checkbox" class="iface-monitor-chk" value="${escapeHtml(i.name)}" ${checked} />
             <span>${statusIcon} <strong>${escapeHtml(i.name)}</strong>${wanBadge} <span class="muted">(${escapeHtml(i.type)})</span></span>
           </label>`;
@@ -1121,14 +1123,14 @@ export function initApiV2() {
       listEl.innerHTML = devices.slice(0, 20).map((d) => {
         const info = typeof bridge.resolveDeviceInfo === 'function' ? bridge.resolveDeviceInfo(d.ip) : null;
         const label = info && (info.isAliased || info.displayName !== d.ip)
-          ? `${info.iconEmoji} <strong>${escapeHtml(info.displayName)}</strong> <span class="muted mono" style="font-size:0.75rem;">(${escapeHtml(d.ip)})</span>`
+          ? `${info.iconEmoji} <strong>${escapeHtml(info.displayName)}</strong> <span class="muted mono mv-text-xs">(${escapeHtml(d.ip)})</span>`
           : `${info ? info.iconEmoji + ' ' : ''}<strong>${escapeHtml(d.ip)}</strong>`;
         const routerBadge = rid === 'all' && d.routerName ? `<span class="router-chip">${escapeHtml(d.routerName)}</span>` : '';
         return `
-        <div class="api-list-item api-talker-row" data-talker-ip="${escapeHtml(d.ip)}" style="cursor:pointer;" title="Clic para abrir ficha del equipo">
+        <div class="api-list-item api-talker-row mv-cursor-pointer" data-talker-ip="${escapeHtml(d.ip)}" title="Clic para abrir ficha del equipo">
           <div>
             <div>${label}${routerBadge}</div>
-            <div class="muted" style="font-size:0.75rem;">WAN: ${formatBytes(d.wanBytes)} · LAN: ${formatBytes(d.lanBytes)}</div>
+            <div class="muted mv-text-xs">WAN: ${formatBytes(d.wanBytes)} · LAN: ${formatBytes(d.lanBytes)}</div>
           </div>
           <strong>${formatBytes(d.bytes)}</strong>
         </div>

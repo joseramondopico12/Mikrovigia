@@ -49,6 +49,23 @@ for (const file of files) {
       errors += 1;
       console.error(`[LINT] Forbidden window.__* coupling found in ${rel}`);
     }
+    if (/\bstyle\s*=\s*["'`]/.test(content)) {
+      errors += 1;
+      console.error(`[LINT] Inline style attribute violates strict CSP in ${rel}`);
+    }
+  }
+}
+
+const indexHtmlPath = path.join(rootDir, 'public', 'index.html');
+if (fs.existsSync(indexHtmlPath)) {
+  const html = fs.readFileSync(indexHtmlPath, 'utf8');
+  if (/\sstyle\s*=\s*["']/.test(html)) {
+    errors += 1;
+    console.error('[LINT] Inline style attribute violates strict CSP in public/index.html');
+  }
+  if (/\son(click|change|input|submit|load|error)\s*=\s*["']/i.test(html)) {
+    errors += 1;
+    console.error('[LINT] Inline event handler violates strict CSP in public/index.html');
   }
 }
 

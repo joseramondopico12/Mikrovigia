@@ -212,19 +212,19 @@
               <div class="health-stat-tile" id="apiRouterCpuTile">
                 <span class="tel-k">CPU</span>
                 <strong class="health-stat-val mono" id="apiRouterCpu">--</strong>
-                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterCpuBar" style="width:0%"></div></div>
+                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterCpuBar"></div></div>
                 <span class="health-stat-sub mono" id="apiRouterCpuSub">--</span>
               </div>
               <div class="health-stat-tile" id="apiRouterMemTile">
                 <span class="tel-k">RAM</span>
                 <strong class="health-stat-val mono" id="apiRouterMem">--</strong>
-                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterMemBar" style="width:0%"></div></div>
+                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterMemBar"></div></div>
                 <span class="health-stat-sub mono" id="apiRouterMemSub">--</span>
               </div>
               <div class="health-stat-tile" id="apiRouterDiskTile">
                 <span class="tel-k">Disco</span>
                 <strong class="health-stat-val mono" id="apiRouterDisk">--</strong>
-                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterDiskBar" style="width:0%"></div></div>
+                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterDiskBar"></div></div>
                 <span class="health-stat-sub mono" id="apiRouterDiskSub">--</span>
               </div>
             </div>
@@ -458,7 +458,7 @@
         <button type="button" class="api-subtab" data-subtab="interfaces">🔌 Por Interfaces</button>
         <button type="button" class="api-subtab" data-subtab="security">🛡️ NAT &amp; VPN</button>
         <button type="button" class="api-subtab" data-subtab="network-services">📶 Wi-Fi, DHCP &amp; Red</button>
-        <button type="button" class="btn-secondary" id="btnApiRefresh" style="margin-left:auto;">🔄 Actualizar</button>
+        <button type="button" class="btn-secondary mv-ml-auto" id="btnApiRefresh">🔄 Actualizar</button>
       </div>
 
       <!-- Sub-vista 1: Internet (WAN) vs Red Interna (LAN) + Flujos -->
@@ -482,7 +482,7 @@
         </div>
 
         <!-- 3 Tarjetas de Direccion del Trafico -->
-        <div class="direction-grid" style="margin-top: 14px;">
+        <div class="direction-grid mv-mt-14">
           <div class="direction-card inbound">
             <div class="dir-top">
               <span class="dir-icon">⬇️</span>
@@ -495,7 +495,7 @@
               <strong id="dirInboundCount">0</strong>
               <span id="dirInboundPct">0%</span>
             </div>
-            <div class="dir-bar"><div class="dir-bar-fill" id="dirInboundBar" style="width: 0%;"></div></div>
+            <div class="dir-bar"><div class="dir-bar-fill" id="dirInboundBar"></div></div>
           </div>
 
           <div class="direction-card outbound">
@@ -510,7 +510,7 @@
               <strong id="dirOutboundCount">0</strong>
               <span id="dirOutboundPct">0%</span>
             </div>
-            <div class="dir-bar"><div class="dir-bar-fill" id="dirOutboundBar" style="width: 0%;"></div></div>
+            <div class="dir-bar"><div class="dir-bar-fill" id="dirOutboundBar"></div></div>
           </div>
 
           <div class="direction-card lateral">
@@ -525,18 +525,18 @@
               <strong id="dirLateralCount">0</strong>
               <span id="dirLateralPct">0%</span>
             </div>
-            <div class="dir-bar"><div class="dir-bar-fill" id="dirLateralBar" style="width: 0%;"></div></div>
+            <div class="dir-bar"><div class="dir-bar-fill" id="dirLateralBar"></div></div>
           </div>
         </div>
 
-        <div class="api-two-col" style="margin-top: 14px;">
+        <div class="api-two-col mv-mt-14">
           <div class="panel-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
               <div>
-                <h3 style="margin:0;">🔝 Consumo por Equipo</h3>
-                <div class="muted" id="apiDeviceTrafficWindow" style="font-size:0.75rem;margin-top:2px;">Ventana 24h</div>
+                <h3 class="mv-m-0">🔝 Consumo por Equipo</h3>
+                <div class="muted mv-text-xs mv-mt-2" id="apiDeviceTrafficWindow">Ventana 24h</div>
               </div>
-              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <div class="mv-flex-center mv-gap-6 mv-flex-wrap">
                 <button type="button" class="btn btn-sm active" id="btnTraffic24h">24h</button>
                 <button type="button" class="btn btn-sm" id="btnTrafficTotal">Total Histórico</button>
                 <button type="button" class="btn btn-sm" id="btnTrafficReset" title="Reiniciar contadores">🗑️ Reiniciar</button>
@@ -551,7 +551,7 @@
         </div>
 
         <!-- Protocolos y Servicios en Lenguaje Humano -->
-        <div class="analytics-row" style="margin-top: 14px;">
+        <div class="analytics-row mv-mt-14">
           <div class="chart-card">
             <div class="chart-header">
               <h4>📦 Distribución por Protocolo (Conexiones Activas)</h4>
@@ -572,7 +572,7 @@
         </div>
 
         <!-- Mapa de Calor Horario (Heatmap 24h) -->
-        <div class="chart-card heatmap-card" style="margin-top: 14px;">
+        <div class="chart-card heatmap-card mv-mt-14">
           <div class="chart-header">
             <h4>🔥 Mapa de Calor Horario (Últimas 24 horas)</h4>
             <span class="flow-subtitle">Actividad detectada por franja horaria en logs y eventos</span>
@@ -583,11 +583,11 @@
         </div>
 
         <!-- Conexiones Activas en Vivo (Filtro directo) -->
-        <div class="panel-card" id="liveConnectionsCard" style="margin-top: 14px;">
+        <div class="panel-card mv-mt-14" id="liveConnectionsCard">
           <div class="live-conn-header">
             <div>
-              <h3 style="margin:0;">⚡ Conexiones Activas en Vivo</h3>
-              <div class="muted" id="liveConnCount" style="font-size:0.78rem;margin-top:2px;">0 conexiones mostradas</div>
+              <h3 class="mv-m-0">⚡ Conexiones Activas en Vivo</h3>
+              <div class="muted mv-text-sm mv-mt-2" id="liveConnCount">0 conexiones mostradas</div>
             </div>
             <div class="live-conn-filters">
               <input type="text" id="liveConnSearch" class="form-input" placeholder="Filtrar IP, alias o puerto...">
@@ -605,7 +605,7 @@
               </select>
             </div>
           </div>
-          <div class="table-responsive" style="margin-top: 10px; max-height: 360px; overflow-y: auto;">
+          <div class="table-responsive mv-mt-10 mv-scroll-360">
             <table class="data-table">
               <thead>
                 <tr>
@@ -627,30 +627,30 @@
 
       <!-- Sub-vista 2: Por Interfaces -->
       <div class="api-subpanel" id="subpanel-interfaces">
-        <div class="panel-card" style="margin-bottom: 14px; padding: 12px 16px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div class="panel-card mv-mb-14 mv-p-12-16">
+          <div class="mv-flex-between mv-gap-10 mv-flex-wrap">
             <div>
               <strong>🎯 Interfaces Activas Monitorizadas:</strong>
-              <span class="muted" id="apiIfaceFilterSummary" style="margin-left:6px;">Monitorizando todas las interfaces (sin filtro)</span>
+              <span class="muted mv-ml-6" id="apiIfaceFilterSummary">Monitorizando todas las interfaces (sin filtro)</span>
             </div>
             <button type="button" class="btn-secondary" id="btnToggleIfaceSelector">⚙️ Seleccionar Interfaces Activas</button>
           </div>
-          <div id="ifaceSelectorPanel" class="hidden" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(148,163,184,0.2);">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-              <span class="muted" style="font-size:0.85rem;">Marca las interfaces que tienes activas para analizar solo esas y evitar falsas caídas en puertos sin uso:</span>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <div id="ifaceSelectorPanel" class="hidden iface-selector-panel">
+            <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
+              <span class="muted mv-text-base">Marca las interfaces que tienes activas para analizar solo esas y evitar falsas caídas en puertos sin uso:</span>
+              <div class="mv-flex mv-gap-6 mv-flex-wrap">
                 <button type="button" class="btn btn-sm" id="btnIfaceSelectRunning">✅ Solo activas actuales</button>
                 <button type="button" class="btn btn-sm" id="btnIfaceSelectAll">☑️ Todas</button>
                 <button type="button" class="btn btn-sm" id="btnIfaceSelectNone">🧹 Limpiar</button>
                 <button type="button" class="btn-primary btn-sm" id="btnIfaceSaveSelection">💾 Guardar selección</button>
               </div>
             </div>
-            <div id="ifaceSelectorGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;"></div>
-            <div id="ifaceSelectorFeedback" class="muted" style="margin-top:8px;font-size:0.85rem;"></div>
+            <div id="ifaceSelectorGrid" class="iface-selector-grid"></div>
+            <div id="ifaceSelectorFeedback" class="muted mv-mt-8 mv-text-base"></div>
           </div>
         </div>
 
-        <div class="kpi-grid" style="margin-bottom: 14px;">
+        <div class="kpi-grid mv-mb-14">
           <div class="kpi-card">
             <span class="kpi-label">Interfaces Activas (Running)</span>
             <strong class="kpi-value" id="apiIfaceCountUp">0</strong>
@@ -668,11 +668,11 @@
           </div>
         </div>
 
-        <div class="panel-card" style="margin-bottom: 14px;">
+        <div class="panel-card mv-mb-14">
           <div class="iface-history-header">
             <div>
-              <h3 style="margin:0;">📈 Evolución de Ancho de Banda (Rx / Tx bps)</h3>
-              <div class="muted" style="font-size:0.78rem;margin-top:2px;">Serie temporal de velocidad en tiempo real e histórico guardado</div>
+              <h3 class="mv-m-0">📈 Evolución de Ancho de Banda (Rx / Tx bps)</h3>
+              <div class="muted mv-text-sm mv-mt-2">Serie temporal de velocidad en tiempo real e histórico guardado</div>
             </div>
             <div class="iface-history-controls">
               <select id="ifaceChartSelect" class="time-select">
@@ -691,7 +691,7 @@
           </div>
         </div>
 
-        <div class="api-two-col" style="margin-bottom: 14px;">
+        <div class="api-two-col mv-mb-14">
           <div class="panel-card">
             <h3>📊 Comparativa de Tráfico por Interfaz</h3>
             <div id="apiIfaceTrafficBars" class="api-list">
@@ -707,9 +707,9 @@
         </div>
 
         <div class="panel-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-            <h3 style="margin:0;">🔌 Tráfico en Tiempo Real por Interfaz</h3>
-            <label style="display:flex;align-items:center;gap:6px;font-size:0.85rem;cursor:pointer;">
+          <div class="mv-flex-between mv-gap-10 mv-flex-wrap mv-mb-10">
+            <h3 class="mv-m-0">🔌 Tráfico en Tiempo Real por Interfaz</h3>
+            <label class="iface-toggle-label">
               <input type="checkbox" id="chkShowUnmonitoredIfaces" />
               <span>Mostrar no monitorizadas</span>
             </label>
@@ -738,15 +738,15 @@
 
       <!-- Sub-vista: NAT y VPN -->
       <div class="api-subpanel" id="subpanel-security">
-        <div class="panel-card" style="margin-bottom: 14px;">
+        <div class="panel-card mv-mb-14">
           <div class="api-views-header">
             <div>
-              <h3 style="margin:0;">🚪 Puertos Expuestos (NAT / Port-Forwarding)</h3>
-              <div class="muted" style="font-size:0.8rem;">Reglas <code>dst-nat</code> activas en tu firewall que redirigen puertos desde el exterior hacia equipos internos.</div>
+              <h3 class="mv-m-0">🚪 Puertos Expuestos (NAT / Port-Forwarding)</h3>
+              <div class="muted mv-text-sm-alt">Reglas <code>dst-nat</code> activas en tu firewall que redirigen puertos desde el exterior hacia equipos internos.</div>
             </div>
             <span class="tel-badge-neutral" id="natForwardCount">0 reglas</span>
           </div>
-          <div class="table-responsive" style="margin-top: 10px;">
+          <div class="table-responsive mv-mt-10">
             <table class="data-table">
               <thead>
                 <tr>
@@ -789,7 +789,7 @@
 
           <div class="panel-card">
             <h3>🔑 Sesiones PPP &amp; IPsec</h3>
-            <div class="table-responsive" style="margin-bottom: 10px;">
+            <div class="table-responsive mv-mb-10">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -825,15 +825,15 @@
 
       <!-- Sub-vista: Wi-Fi, DHCP, Colas, Rutas y DNS -->
       <div class="api-subpanel" id="subpanel-network-services">
-        <div class="panel-card" style="margin-bottom: 14px;">
+        <div class="panel-card mv-mb-14">
           <div class="api-views-header">
             <div>
-              <h3 style="margin:0;">📶 Clientes Wi-Fi / CAPsMAN</h3>
-              <div class="muted" style="font-size:0.8rem;">Intensidad de señal RSSI, banda y velocidad de enlace inalámbrico.</div>
+              <h3 class="mv-m-0">📶 Clientes Wi-Fi / CAPsMAN</h3>
+              <div class="muted mv-text-sm-alt">Intensidad de señal RSSI, banda y velocidad de enlace inalámbrico.</div>
             </div>
             <span class="tel-badge-neutral" id="wifiClientsCount">0 clientes</span>
           </div>
-          <div class="table-responsive" style="margin-top: 10px;">
+          <div class="table-responsive mv-mt-10">
             <table class="data-table">
               <thead>
                 <tr>
@@ -852,11 +852,11 @@
           </div>
         </div>
 
-        <div class="api-two-col" style="margin-bottom: 14px;">
+        <div class="api-two-col mv-mb-14">
           <div class="panel-card">
-            <div class="api-views-header" style="margin-bottom: 8px;">
-              <h3 style="margin:0;">📋 Ocupación de Pools DHCP</h3>
-              <span class="muted" id="dhcpLeaseStats" style="font-size:0.78rem;">0 estáticos · 0 dinámicos</span>
+            <div class="api-views-header mv-mb-8">
+              <h3 class="mv-m-0">📋 Ocupación de Pools DHCP</h3>
+              <span class="muted mv-text-sm" id="dhcpLeaseStats">0 estáticos · 0 dinámicos</span>
             </div>
             <div id="dhcpPoolsList" class="api-list">
               <div class="muted">Sin pools IP configurados</div>
@@ -874,7 +874,7 @@
         <div class="api-two-col">
           <div class="panel-card">
             <h3>🧭 Rutas Activas / Dual-WAN</h3>
-            <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+            <div class="table-responsive mv-scroll-300">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -892,11 +892,11 @@
           </div>
 
           <div class="panel-card">
-            <div class="api-views-header" style="margin-bottom: 8px;">
-              <h3 style="margin:0;">🔎 Top Dominios en Caché DNS</h3>
-              <input type="text" id="dnsCacheSearch" class="form-input" placeholder="Buscar dominio..." style="max-width: 190px;">
+            <div class="api-views-header mv-mb-8">
+              <h3 class="mv-m-0">🔎 Top Dominios en Caché DNS</h3>
+              <input type="text" id="dnsCacheSearch" class="form-input input-max-190" placeholder="Buscar dominio...">
             </div>
-            <div id="dnsCacheList" class="api-list" style="max-height: 280px; overflow-y: auto;">
+            <div id="dnsCacheList" class="api-list mv-scroll-280">
               <div class="muted">Sin registros en caché DNS</div>
             </div>
           </div>
@@ -917,7 +917,7 @@
           </span>
           <span class="telemetry-summary-hint">CPU, Memoria RAM, Disco y Uptime del host</span>
         </summary>
-        <div class="kpi-grid" style="padding: 12px 16px;">
+        <div class="kpi-grid mv-p-12-16">
           <div class="kpi-card">
             <div class="kpi-label">CPU de la VM</div>
             <div class="kpi-value" id="vmCpuUsage">0%</div>
@@ -993,7 +993,7 @@
         <div class="stream-controls">
           <button type="button" class="btn btn-toggle-stream active" id="btnToggleStream">
             <span class="pause-icon">⏸ Pausar</span>
-            <span class="play-icon" style="display:none;">▶ Reanudar</span>
+            <span class="play-icon hidden">▶ Reanudar</span>
           </button>
         </div>
       </section>
@@ -1026,14 +1026,14 @@
     </section>
 
     <footer class="footer">
-      <span>MikroVigia v2.1 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
+      <span>MikroVigia v2.3 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
     </footer>
   </div>
 
   <!-- Modal Gestionar Routers MikroTik (Multi-Router) -->
   <div id="apiConfigModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Gestionar Routers MikroTik">
     <div class="modal-content modal-routers">
-      <div class="modal-header" style="margin-bottom: 0.75rem;">
+      <div class="modal-header mv-mb-12">
         <h3>🔌 Gestor de Routers MikroTik</h3>
         <button type="button" class="close-btn" id="btnApiConfigCloseIcon" aria-label="Cerrar">&times;</button>
       </div>
@@ -1044,7 +1044,7 @@
             <button type="button" class="btn btn-secondary btn-sm" id="btnNewRouter">+ Nuevo</button>
           </div>
           <div id="routersManagerList" class="routers-manager-list">
-            <div class="muted" style="font-size: 0.82rem;">Sin routers configurados</div>
+            <div class="muted mv-text-md">Sin routers configurados</div>
           </div>
         </aside>
         <div class="routers-form-col">
@@ -1070,7 +1070,7 @@
                 </select>
               </label>
             </div>
-            <div id="cfgTlsWarning" class="muted hidden" style="font-size:0.8rem;color:#f59e0b;margin-bottom:0.35rem;">
+            <div id="cfgTlsWarning" class="muted hidden mv-text-sm-alt mv-text-warn mv-mb-4">
               ⚠️ Sin TLS, la contraseña de RouterOS viaja sin cifrar por la red. Usa API-SSL (8729) siempre que sea posible.
             </div>
             <div class="api-form-grid">
@@ -1120,18 +1120,18 @@
               </label>
             </div>
             <div id="apiConfigFeedback" class="muted"></div>
-            <details style="margin-top: 0.35rem; font-size: 0.85rem;">
-              <summary style="cursor: pointer; color: #38bdf8;">📖 ¿Qué tengo que configurar en MikroTik?</summary>
-              <div style="margin-top: 0.5rem; padding: 0.65rem; background: rgba(0,0,0,0.35); border-radius: 8px; line-height: 1.45;">
-                <p style="margin: 0 0 0.4rem 0;">Ejecuta estos comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu MikroTik (cambia <code>IP_SERVIDOR</code> por la IP donde corre MikroVigia):</p>
-                <pre id="cfgHelpSnippet" style="margin: 0; white-space: pre-wrap; font-size: 0.78rem; color: #e2e8f0;">/ip service enable api
+            <details class="cfg-help-details">
+              <summary class="cfg-help-summary">📖 ¿Qué tengo que configurar en MikroTik?</summary>
+              <div class="cfg-help-box">
+                <p class="cfg-help-intro">Ejecuta estos comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu MikroTik (cambia <code>IP_SERVIDOR</code> por la IP donde corre MikroVigia):</p>
+                <pre id="cfgHelpSnippet" class="cfg-help-pre">/ip service enable api
 /ip service set api port=8728 address=IP_SERVIDOR/32
 /user group add name=mikrovigia policy=read,api
 /user add name=mikrovigia group=mikrovigia password="TU_PASSWORD"</pre>
               </div>
             </details>
-            <div class="api-form-actions" style="flex-wrap: wrap;">
-              <button type="button" class="btn-secondary text-danger hidden" id="btnApiDeleteRouter" style="margin-right: auto;">🗑️ Eliminar</button>
+            <div class="api-form-actions mv-flex-wrap">
+              <button type="button" class="btn-secondary text-danger hidden mv-mr-auto" id="btnApiDeleteRouter">🗑️ Eliminar</button>
               <button type="button" class="btn-secondary" id="btnApiTest">🧪 Probar Conexión</button>
               <button type="button" class="btn-secondary" id="btnApiConfigClose">Cerrar</button>
               <button type="submit" class="btn-primary">Guardar</button>
@@ -1182,7 +1182,7 @@
 
   <!-- Modal Ajustes -->
   <div class="modal-overlay" id="settingsModal" role="dialog" aria-modal="true" aria-label="Ajustes de MikroVigia">
-    <div class="modal-card" style="max-width: 460px;">
+    <div class="modal-card modal-card-sm">
       <div class="modal-header">
         <h3>⚙️ Ajustes y Ubicación del Radar</h3>
         <button type="button" class="close-btn" id="btnCloseSettings">&times;</button>
@@ -1205,7 +1205,7 @@
             </label>
           </div>
 
-          <button type="button" class="btn btn-primary" id="btnSaveSettings" style="width: 100%; justify-content: center;">Guardar Ajustes</button>
+          <button type="button" class="btn btn-primary mv-w-full mv-justify-center" id="btnSaveSettings">Guardar Ajustes</button>
         </div>
       </div>
     </div>
@@ -1213,7 +1213,7 @@
 
   <!-- Modal Alias de Puertos -->
   <div class="modal-overlay" id="aliasModal" role="dialog" aria-modal="true" aria-label="Gestión de alias de puertos">
-    <div class="modal-card" style="max-width: 520px;">
+    <div class="modal-card modal-card-md">
       <div class="modal-header">
         <h3>🏷️ Alias de Puertos</h3>
         <button type="button" class="close-btn" id="btnCloseAliasModal">&times;</button>
@@ -1221,12 +1221,12 @@
       <div class="modal-body">
         <p>Asocia nombres claros a los puertos de red para leer las gráficas y flujos en lenguaje humano.</p>
         <div class="alias-add-row">
-          <input type="number" id="newAliasPort" placeholder="Puerto (ej: 8291)" class="form-input" style="width: 130px;">
-          <input type="text" id="newAliasName" placeholder="Nombre (ej: WinBox)" class="form-input" style="flex: 1;">
+          <input type="number" id="newAliasPort" placeholder="Puerto (ej: 8291)" class="form-input input-w-130">
+          <input type="text" id="newAliasName" placeholder="Nombre (ej: WinBox)" class="form-input mv-flex-1">
           <button type="button" class="btn btn-primary" id="btnAddAlias">Añadir</button>
         </div>
-        <div class="table-container" style="max-height: 240px; overflow-y: auto;">
-          <table class="logs-table" style="min-width: 100%;">
+        <div class="table-container mv-scroll-240">
+          <table class="logs-table mv-min-w-full">
             <thead>
               <tr>
                 <th width="95">Puerto</th>
@@ -1269,7 +1269,7 @@
               <button type="button" class="btn btn-primary" id="btnHistSearch">Buscar</button>
             </div>
           </label>
-          <label class="history-demo-label" style="display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;color:var(--text-muted);cursor:pointer;">
+          <label class="history-demo-label">
             <input type="checkbox" id="chkHistDemo"> Incluir datos demo
           </label>
         </div>
@@ -1291,9 +1291,9 @@
             </tbody>
           </table>
         </div>
-        <div class="history-pagination" style="display:flex;align-items:center;justify-content:space-between;margin-top:0.75rem;gap:0.5rem;">
+        <div class="history-pagination">
           <button type="button" class="btn btn-ghost btn-sm" id="btnHistPrev" disabled>← Anterior</button>
-          <span id="histPageInfo" style="font-size:0.8rem;color:var(--text-muted);">Página 1</span>
+          <span id="histPageInfo" class="mv-text-sm-alt mv-text-muted">Página 1</span>
           <button type="button" class="btn btn-ghost btn-sm" id="btnHistNext" disabled>Siguiente →</button>
         </div>
       </div>
