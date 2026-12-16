@@ -1,335 +1,475 @@
+// Modals controller: Router Manager, Connection Detail Inspector, RouterOS OVPN Guide, and API Keys
+
 import {
-  escapeHtml as escapeHtmlSafe,
+  escapeHtml,
   apiFetch,
   showToast,
+  formatBytes,
+  formatBps,
+  formatDateTime,
+  formatRelativeTime,
+  formatDurationSeconds,
 } from './utils.js';
-import { bridge } from './state.js';
 
-export function sanitizeCsvCell(val) {
-  let s = String(val ?? '');
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return s.replace(/"/g, '""');
-}
+export function initModals({ onRoutersChanged, getRouters, getActiveRouterId, isDemoMode }) {
+  // -------------------------------------------------------------------------
+  // 1. Router Manager Modal
+  // -------------------------------------------------------------------------
+  const routerModal = document.getElementById('routerModal');
+  const routerModalClose = document.getElementById('btnCloseRouterModal');
+  const routerForm = document.getElementById('routerForm');
+  const routerListEl = document.getElementById('routerModalList');
+  const btnNewRouter = document.getElementById('btnNewRouter');
+  const btnTestRouter = document.getElementById('btnTestRouter');
+  const routerTestResult = document.getElementById('routerTestResult');
 
-export function initModals({
-  loadSettings,
-  getAppSettings,
-  setAppSettings,
-  placeHomeMarker,
-  getHomeCoordsArray,
-  refreshAllViews,
-  getScopedLogs,
-  formatTimestamp,
-}) {
-  const btnSettings = document.getElementById('btnSettings');
-  const btnAlias = document.getElementById('btnAlias');
-  const btnHistory = document.getElementById('btnHistory');
-  const btnExportCsv = document.getElementById('btnExportCsv');
-  const btnTokensOpen = document.getElementById('btnTokensOpen');
-  const tokensModal = document.getElementById('tokensModal');
+  const fieldId = document.getElementById('routerEditId');
+  const fieldName = document.getElementById('routerName');
+  const fieldHost = document.getElementById('routerHost');
+  const fieldPort = document.getElementById('routerPort');
+  const fieldUser = document.getElementById('routerUser');
+  const fieldPass = document.getElementById('routerPassword');
+  const fieldUseTls = document.getElementById('routerUseTls');
+  const fieldTlsVerify = document.getElementById('routerTlsVerifyMode');
+  const fieldTlsFp = document.getElementById('routerTlsFingerprint');
+  const fieldIncludeAny = document.getElementById('routerIncludeAny');
+  const fieldPollMs = document.getElementById('routerPollMs');
+  const fieldEnabled = document.getElementById('routerEnabled');
 
-  // Ajustes
-  const settingsModal = document.getElementById('settingsModal');
-  const inputHomeLabel = document.getElementById('inputHomeLabel');
-  const inputHomeLat = document.getElementById('inputHomeLat');
-  const inputHomeLng = document.getElementById('inputHomeLng');
-  const btnSaveSettings = document.getElementById('btnSaveSettings');
-
-  btnSettings?.addEventListener('click', async () => {
-    await loadSettings();
-    const settings = getAppSettings();
-    inputHomeLabel.value = settings.homeCoords?.label || 'Mi Router';
-    inputHomeLat.value = settings.homeCoords?.lat ?? 40.4168;
-    inputHomeLng.value = settings.homeCoords?.lng ?? -3.7038;
-    settingsModal.classList.add('active');
-  });
-  document.getElementById('btnCloseSettings')?.addEventListener('click', () => settingsModal.classList.remove('active'));
-  settingsModal?.addEventListener('click', (e) => {
-    if (e.target === settingsModal) settingsModal.classList.remove('active');
-  });
-
-  btnSaveSettings?.addEventListener('click', async () => {
-    btnSaveSettings.textContent = 'Guardando...';
-    const payload = {
-      homeCoords: {
-        label: inputHomeLabel.value.trim() || 'Mi Router',
-        lat: parseFloat(inputHomeLat.value),
-        lng: parseFloat(inputHomeLng.value),
-      },
-    };
-    try {
-      const res = await apiFetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        setAppSettings(data.settings);
-        placeHomeMarker(getHomeCoordsArray());
-        btnSaveSettings.textContent = '¡Guardado!';
-        setTimeout(() => {
-          btnSaveSettings.textContent = 'Guardar Ajustes';
-          settingsModal.classList.remove('active');
-        }, 900);
-      } else {
-        btnSaveSettings.textContent = data.error ? `Error: ${data.error}` : 'Error al guardar';
-        setTimeout(() => { btnSaveSettings.textContent = 'Guardar Ajustes'; }, 2500);
-      }
-    } catch (_) {
-      btnSaveSettings.textContent = 'Error al guardar';
-      setTimeout(() => { btnSaveSettings.textContent = 'Guardar Ajustes'; }, 2500);
+  function resetRouterForm(routerObj = null) {
+    if (!routerForm) return;
+    fieldId.value = routerObj?.id || '';
+    fieldName.value = routerObj?.name || '';
+    fieldHost.value = routerObj?.host || '';
+    fieldUseTls.checked = routerObj ? Boolean(routerObj.useTls) : true;
+    fieldPort.value = routerObj?.port || (fieldUseTls.checked ? 8729 : 8728);
+    fieldUser.value = routerObj?.user || 'mikrovigia';
+    fieldPass.value = '';
+    fieldPass.placeholder = routerObj?.hasPassword ? '(Dejar vacio para conservar contrasena actual)' : 'Contrasena API RouterOS';
+    fieldTlsVerify.value = routerObj?.tlsVerifyMode || 'tofu';
+    fieldTlsFp.value = routerObj?.tlsFingerprint || '';
+    fieldIncludeAny.checked = routerObj ? routerObj.includeAnyService !== false : true;
+    fieldPollMs.value = routerObj?.pollIntervalMs || 5000;
+    fieldEnabled.checked = routerObj ? routerObj.enabled !== false : true;
+    if (routerTestResult) {
+      routerTestResult.textContent = '';
+      routerTestResult.className = 'modal-status-msg';
     }
-  });
-
-  // Alias de puertos
-  const aliasModal = document.getElementById('aliasModal');
-  const aliasTbody = document.getElementById('aliasTbody');
-  const newAliasPort = document.getElementById('newAliasPort');
-  const newAliasName = document.getElementById('newAliasName');
-  const btnSaveAlias = document.getElementById('btnSaveAlias');
-  let draftPortAliases = {};
-
-  function renderAliasTable() {
-    aliasTbody.innerHTML = Object.entries(draftPortAliases).map(([port, name]) => `
-      <tr>
-        <td><span class="badge badge-info">${escapeHtmlSafe(port)}</span></td>
-        <td>${escapeHtmlSafe(name)}</td>
-        <td><button type="button" class="btn btn-danger btn-del-port" data-del-port="${escapeHtmlSafe(port)}">Borrar</button></td>
-      </tr>
-    `).join('');
   }
 
-  btnAlias?.addEventListener('click', () => {
-    draftPortAliases = { ...(getAppSettings().portAliases || {}) };
-    renderAliasTable();
-    aliasModal.classList.add('active');
-  });
-  document.getElementById('btnCloseAliasModal')?.addEventListener('click', () => aliasModal.classList.remove('active'));
-  document.getElementById('btnCancelAlias')?.addEventListener('click', () => aliasModal.classList.remove('active'));
-  document.getElementById('btnAddAlias')?.addEventListener('click', () => {
-    const p = newAliasPort.value.trim();
-    const n = newAliasName.value.trim();
-    if (p && n) {
-      draftPortAliases[p] = n;
-      newAliasPort.value = '';
-      newAliasName.value = '';
-      renderAliasTable();
+  function renderRouterModalList() {
+    if (!routerListEl) return;
+    const routers = typeof getRouters === 'function' ? getRouters() : [];
+    if (routers.length === 0) {
+      routerListEl.innerHTML = '<div class="empty-inline">No hay routers configurados todavia. Rellena el formulario para anadir el primero.</div>';
+      return;
     }
-  });
-  aliasTbody?.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-del-port]');
-    if (!btn) return;
-    delete draftPortAliases[btn.getAttribute('data-del-port')];
-    renderAliasTable();
-  });
-  btnSaveAlias?.addEventListener('click', async () => {
-    btnSaveAlias.textContent = 'Guardando...';
-    try {
-      const res = await apiFetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ portAliases: draftPortAliases }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (data.success) {
-        setAppSettings(data.settings);
-        btnSaveAlias.textContent = '¡Guardado!';
-        refreshAllViews(false);
-        setTimeout(() => {
-          btnSaveAlias.textContent = 'Guardar Cambios';
-          aliasModal.classList.remove('active');
-        }, 800);
-      } else {
-        throw new Error(data.error || 'Error guardando alias');
+    routerListEl.innerHTML = routers.map((r) => {
+      const badgeCls = r.status === 'connected' ? 'status-online' : (r.status === 'error' ? 'status-offline' : 'status-disabled');
+      const statusLabel = r.status === 'connected' ? 'Conectado' : (r.status === 'error' ? 'Error' : (r.status === 'paused' ? 'Pausado' : 'Sin configurar'));
+      return `
+        <div class="router-list-item">
+          <div class="router-list-info">
+            <div class="router-list-title">
+              <strong>${escapeHtml(r.displayName)}</strong>
+              <span class="pill ${badgeCls}">${escapeHtml(statusLabel)}</span>
+            </div>
+            <div class="router-list-meta mono">${escapeHtml(r.host || '--')}:${escapeHtml(r.port)} · ${r.useTls ? 'TLS' : 'Plain'} · OVPN: ${r.ovpnOnline || 0}/${r.ovpnTotal || 0}</div>
+          </div>
+          <div class="router-list-actions">
+            <button type="button" class="btn btn-secondary btn-xs" data-action="edit-router" data-id="${escapeHtml(r.id)}">Editar</button>
+            <button type="button" class="btn btn-danger btn-xs" data-action="delete-router" data-id="${escapeHtml(r.id)}">Eliminar</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function openRouterModal(targetRouterId = null) {
+    if (!routerModal) return;
+    renderRouterModalList();
+    const routers = typeof getRouters === 'function' ? getRouters() : [];
+    const target = targetRouterId
+      ? routers.find((r) => r.id === targetRouterId)
+      : (routers.find((r) => r.id === getActiveRouterId()) || routers[0] || null);
+    resetRouterForm(target || null);
+    routerModal.classList.add('active');
+  }
+
+  function closeRouterModal() {
+    if (routerModal) routerModal.classList.remove('active');
+  }
+
+  if (routerModalClose) routerModalClose.addEventListener('click', closeRouterModal);
+  if (routerModal) {
+    routerModal.addEventListener('click', (e) => {
+      if (e.target === routerModal) closeRouterModal();
+    });
+  }
+  if (btnNewRouter) {
+    btnNewRouter.addEventListener('click', () => resetRouterForm(null));
+  }
+  if (fieldUseTls && fieldPort) {
+    fieldUseTls.addEventListener('change', () => {
+      if (fieldPort.value === '8728' || fieldPort.value === '8729' || !fieldPort.value) {
+        fieldPort.value = fieldUseTls.checked ? '8729' : '8728';
       }
-    } catch (err) {
-      btnSaveAlias.textContent = 'Guardar Cambios';
-      showToast(`No se pudieron guardar los alias: ${err.message}`, 'error');
-    }
-  });
+    });
+  }
 
-  // Historico MongoDB
-  const historyModal = document.getElementById('historyModal');
-  const histLogsTbody = document.getElementById('histLogsTbody');
-  const btnHistPrev = document.getElementById('btnHistPrev');
-  const btnHistNext = document.getElementById('btnHistNext');
-  const histPageInfo = document.getElementById('histPageInfo');
-  const chkHistDemo = document.getElementById('chkHistDemo');
-  let histPage = 1;
-  const HIST_LIMIT = 50;
+  if (routerListEl) {
+    routerListEl.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const action = btn.getAttribute('data-action');
+      const id = btn.getAttribute('data-id');
+      const routers = typeof getRouters === 'function' ? getRouters() : [];
+      if (action === 'edit-router') {
+        const r = routers.find((item) => item.id === id);
+        if (r) resetRouterForm(r);
+      } else if (action === 'delete-router') {
+        if (isDemoMode()) {
+          showToast('Desactiva el modo Demo para modificar routers reales.', 'warning');
+          return;
+        }
+        try {
+          const res = await apiFetch(`/api/mikrotik/routers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          const data = await res.json();
+          if (!res.ok || !data.success) throw new Error(data.error || 'Error eliminando router');
+          showToast('Router eliminado correctamente.', 'success');
+          if (typeof onRoutersChanged === 'function') await onRoutersChanged(data);
+          renderRouterModalList();
+          resetRouterForm(null);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      }
+    });
+  }
 
-  async function loadHistoryPage(page = 1) {
-    histPage = Math.max(1, page);
-    const from = document.getElementById('histDateFrom').value;
-    const to = document.getElementById('histDateTo').value;
-    const q = document.getElementById('histSearch').value.trim();
-    const includeDemo = chkHistDemo ? chkHistDemo.checked : false;
-    histLogsTbody.innerHTML = '<tr><td colspan="5" class="empty-placeholder">Consultando MongoDB...</td></tr>';
-    try {
-      const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : '';
-      let url = `/api/history?page=${histPage}&limit=${HIST_LIMIT}&`;
-      if (rid && rid !== 'all') url += `routerId=${encodeURIComponent(rid)}&`;
-      if (from) url += `from=${encodeURIComponent(from)}&`;
-      if (to) url += `to=${encodeURIComponent(to)}&`;
-      if (q) url += `q=${encodeURIComponent(q)}&`;
-      if (includeDemo) url += 'includeDemo=true&';
-      const res = await apiFetch(url);
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error);
-      const total = data.total ?? data.logs.length;
-      const totalPages = Math.max(1, Math.ceil(total / HIST_LIMIT));
-      if (histPageInfo) histPageInfo.textContent = `Página ${histPage} de ${totalPages} (${total} registros)`;
-      if (btnHistPrev) btnHistPrev.disabled = histPage <= 1;
-      if (btnHistNext) btnHistNext.disabled = histPage >= totalPages;
-      if (!data.logs.length) {
-        histLogsTbody.innerHTML = '<tr class="empty-row"><td colspan="5">No se encontraron registros.</td></tr>';
+  function collectRouterPayload() {
+    const payload = {
+      name: fieldName.value.trim(),
+      host: fieldHost.value.trim(),
+      port: Number(fieldPort.value) || (fieldUseTls.checked ? 8729 : 8728),
+      user: fieldUser.value.trim() || 'mikrovigia',
+      useTls: Boolean(fieldUseTls.checked),
+      tlsVerifyMode: fieldTlsVerify.value || 'tofu',
+      tlsFingerprint: fieldTlsFp.value.trim(),
+      includeAnyService: Boolean(fieldIncludeAny.checked),
+      pollIntervalMs: Math.max(2000, Number(fieldPollMs.value) || 5000),
+      enabled: Boolean(fieldEnabled.checked),
+    };
+    if (fieldPass.value) payload.password = fieldPass.value;
+    return payload;
+  }
+
+  if (btnTestRouter) {
+    btnTestRouter.addEventListener('click', async () => {
+      const payload = collectRouterPayload();
+      const editId = fieldId.value.trim();
+      if (!payload.host) {
+        routerTestResult.textContent = 'Introduce la IP o hostname del MikroTik.';
+        routerTestResult.className = 'modal-status-msg text-danger';
         return;
       }
-      histLogsTbody.innerHTML = data.logs.map((log) => `
-        <tr>
-          <td class="mono log-ts">${formatTimestamp(log.timestamp)}</td>
-          <td><strong class="log-host">${escapeHtmlSafe(log.host || 'MikroTik')}</strong></td>
-          <td class="log-topics">${escapeHtmlSafe(log.topics || 'info')}</td>
-          <td><span class="badge badge-${escapeHtmlSafe(log.severity || 'info')}">${escapeHtmlSafe(log.severity || 'info')}</span></td>
-          <td>${escapeHtmlSafe(log.message || log.raw)}</td>
-        </tr>
-      `).join('');
-    } catch (err) {
-      histLogsTbody.innerHTML = `<tr class="empty-row"><td colspan="5" class="mv-text-err">Error: ${escapeHtmlSafe(err.message)}</td></tr>`;
+      routerTestResult.textContent = 'Probando conexion API RouterOS...';
+      routerTestResult.className = 'modal-status-msg';
+      try {
+        const url = editId ? `/api/mikrotik/routers/${encodeURIComponent(editId)}/test` : '/api/mikrotik/test';
+        const res = await apiFetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Error de conexion');
+        if (data.tlsFingerprint && !fieldTlsFp.value.trim()) {
+          fieldTlsFp.value = data.tlsFingerprint;
+        }
+        const srv = data.ovpnServer;
+        const srvMsg = srv
+          ? ` · OVPN Server: ${srv.enabled ? `Activo (puerto ${srv.port}/${srv.protocol})` : 'Deshabilitado'}`
+          : '';
+        const board = data.system?.['board-name'] || 'MikroTik';
+        const ver = data.system?.version || '';
+        routerTestResult.textContent = `Conexion OK: ${board} (RouterOS ${ver})${srvMsg}`;
+        routerTestResult.className = 'modal-status-msg text-success';
+      } catch (err) {
+        routerTestResult.textContent = `Fallo: ${err.message}`;
+        routerTestResult.className = 'modal-status-msg text-danger';
+      }
+    });
+  }
+
+  if (routerForm) {
+    routerForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (isDemoMode()) {
+        showToast('Desactiva el modo Demo para guardar routers reales.', 'warning');
+        return;
+      }
+      const payload = collectRouterPayload();
+      const editId = fieldId.value.trim();
+      try {
+        const url = editId ? `/api/mikrotik/routers/${encodeURIComponent(editId)}` : '/api/mikrotik/routers';
+        const method = editId ? 'PUT' : 'POST';
+        const res = await apiFetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Error guardando router');
+        showToast('Router guardado y sondeo iniciado.', 'success');
+        if (typeof onRoutersChanged === 'function') await onRoutersChanged(data);
+        renderRouterModalList();
+        closeRouterModal();
+      } catch (err) {
+        routerTestResult.textContent = err.message;
+        routerTestResult.className = 'modal-status-msg text-danger';
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. Connection Detail Inspector Modal
+  // -------------------------------------------------------------------------
+  const connModal = document.getElementById('connDetailModal');
+  const btnCloseConnModal = document.getElementById('btnCloseConnModal');
+  const connModalTitle = document.getElementById('connModalTitle');
+  const connModalBody = document.getElementById('connModalBody');
+
+  function closeConnModal() {
+    if (connModal) connModal.classList.remove('active');
+  }
+  if (btnCloseConnModal) btnCloseConnModal.addEventListener('click', closeConnModal);
+  if (connModal) {
+    connModal.addEventListener('click', (e) => {
+      if (e.target === connModal) closeConnModal();
+    });
+  }
+
+  async function openConnectionDetail(conn, localEvents = []) {
+    if (!connModal || !connModalBody || !conn) return;
+    if (connModalTitle) {
+      connModalTitle.textContent = `Detalle OVPN: ${conn.name}`;
+    }
+
+    const statusBadge = conn.status === 'online'
+      ? '<span class="pill status-online">EN LÍNEA</span>'
+      : (conn.status === 'disabled'
+        ? '<span class="pill status-disabled">DESHABILITADA</span>'
+        : '<span class="pill status-offline">FUERA DE LÍNEA</span>');
+
+    const renderBody = (eventsList = []) => {
+      const evHtml = eventsList.length === 0
+        ? '<div class="empty-inline">Sin eventos recientes registrados para esta conexión.</div>'
+        : eventsList.slice(0, 15).map((ev) => `
+            <div class="detail-event-row">
+              <span class="mono text-muted">${escapeHtml(formatDateTime(ev.timestamp))}</span>
+              <span class="pill ev-pill-${escapeHtml(ev.eventType)}">${escapeHtml(ev.eventType)}</span>
+              <span>${escapeHtml(ev.message)}</span>
+            </div>
+          `).join('');
+
+      connModalBody.innerHTML = `
+        <div class="detail-header-strip">
+          <div>
+            <div class="detail-name">${escapeHtml(conn.name)} ${statusBadge}</div>
+            <div class="text-muted">${escapeHtml(conn.roleLabel)} · Router: <strong>${escapeHtml(conn.routerName)}</strong></div>
+          </div>
+          <div class="detail-avail">
+            <span class="text-muted">Disponibilidad</span>
+            <strong>${conn.availabilityPct !== null && conn.availabilityPct !== undefined ? `${conn.availabilityPct}%` : '--'}</strong>
+          </div>
+        </div>
+
+        <div class="detail-grid">
+          <div class="detail-kv"><span>Perfil / Servicio</span><strong class="mono">${escapeHtml(conn.profile || '--')} (${escapeHtml(conn.service || '--')})</strong></div>
+          <div class="detail-kv"><span>IP Cliente / Destino</span><strong class="mono">${escapeHtml(conn.callerId || conn.connectTo || '--')}</strong></div>
+          <div class="detail-kv"><span>IP Túnel Remota</span><strong class="mono">${escapeHtml(conn.remoteAddress || '--')}</strong></div>
+          <div class="detail-kv"><span>IP Túnel Local</span><strong class="mono">${escapeHtml(conn.localAddress || '--')}</strong></div>
+          <div class="detail-kv"><span>Uptime Actual</span><strong class="mono">${escapeHtml(conn.uptime || (conn.online ? 'Activo' : '--'))}</strong></div>
+          <div class="detail-kv"><span>Cifrado</span><strong class="mono">${escapeHtml(conn.encoding || '--')}</strong></div>
+          <div class="detail-kv"><span>Última Conexión</span><strong>${escapeHtml(formatDateTime(conn.lastConnectedAt))} <small class="text-muted">(${escapeHtml(formatRelativeTime(conn.lastConnectedAt))})</small></strong></div>
+          <div class="detail-kv"><span>Última Desconexión</span><strong>${escapeHtml(formatDateTime(conn.lastDisconnectedAt))}</strong></div>
+          <div class="detail-kv"><span>Fuente Última Conexión</span><strong class="mono">${escapeHtml(conn.lastConnectionSource)}</strong></div>
+          <div class="detail-kv"><span>Tiempo Inactivo</span><strong>${conn.online ? '0s (En línea)' : escapeHtml(formatDurationSeconds(conn.inactivitySeconds))}</strong></div>
+          <div class="detail-kv"><span>Tráfico Actual</span><strong class="mono">↓ ${escapeHtml(formatBps(conn.rxBps))} / ↑ ${escapeHtml(formatBps(conn.txBps))}</strong></div>
+          <div class="detail-kv"><span>Tráfico Acumulado Interfaz</span><strong class="mono">↓ ${escapeHtml(formatBytes(conn.rxBytes))} / ↑ ${escapeHtml(formatBytes(conn.txBytes))}</strong></div>
+          <div class="detail-kv"><span>Sesiones Registradas</span><strong>${escapeHtml(conn.totalSessions ?? 0)}</strong></div>
+          <div class="detail-kv"><span>Motivo Última Desconexión</span><strong>${escapeHtml(conn.lastDisconnectReason || '--')}</strong></div>
+        </div>
+
+        ${conn.comment ? `<div class="detail-comment"><strong>Comentario RouterOS:</strong> ${escapeHtml(conn.comment)}</div>` : ''}
+
+        <div class="detail-events-section">
+          <h4>Historial Reciente de Eventos</h4>
+          <div class="detail-events-list">${evHtml}</div>
+        </div>
+      `;
+    };
+
+    const filteredLocal = localEvents.filter((ev) => ev.connectionKey === conn.key || ev.name === conn.name);
+    renderBody(filteredLocal);
+    connModal.classList.add('active');
+
+    if (!isDemoMode()) {
+      try {
+        const res = await apiFetch(`/api/ovpn/connections/${encodeURIComponent(conn.key)}/history?routerId=${encodeURIComponent(conn.routerId || 'all')}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && Array.isArray(data.events) && data.events.length > 0) {
+            renderBody(data.events);
+          }
+        }
+      } catch (_) {}
     }
   }
 
-  btnHistory?.addEventListener('click', () => {
-    historyModal.classList.add('active');
-    loadHistoryPage(1);
-  });
-  document.getElementById('btnCloseHistory')?.addEventListener('click', () => historyModal.classList.remove('active'));
-  document.getElementById('btnHistSearch')?.addEventListener('click', () => loadHistoryPage(1));
-  if (btnHistPrev) btnHistPrev.addEventListener('click', () => loadHistoryPage(histPage - 1));
-  if (btnHistNext) btnHistNext.addEventListener('click', () => loadHistoryPage(histPage + 1));
-  if (chkHistDemo) chkHistDemo.addEventListener('change', () => loadHistoryPage(1));
+  // -------------------------------------------------------------------------
+  // 3. RouterOS OVPN Guide Modal
+  // -------------------------------------------------------------------------
+  const guideModal = document.getElementById('guideModal');
+  const btnCloseGuide = document.getElementById('btnCloseGuideModal');
 
-  // Exportar CSV (protegido contra CSV Formula Injection)
-  btnExportCsv?.addEventListener('click', () => {
-    const exportLogs = getScopedLogs();
-    if (!exportLogs.length) return;
-    let csv = 'Fecha/Hora,Router,Topico,Nivel,Mensaje\n';
-    exportLogs.forEach((l) => {
-      csv += `"${sanitizeCsvCell(l.timestamp)}","${sanitizeCsvCell(l.host)}","${sanitizeCsvCell(l.topics)}","${sanitizeCsvCell(l.severity)}","${sanitizeCsvCell(l.message)}"\n`;
+  function openGuideModal() {
+    if (guideModal) guideModal.classList.add('active');
+  }
+  function closeGuideModal() {
+    if (guideModal) guideModal.classList.remove('active');
+  }
+  if (btnCloseGuide) btnCloseGuide.addEventListener('click', closeGuideModal);
+  if (guideModal) {
+    guideModal.addEventListener('click', (e) => {
+      if (e.target === guideModal) closeGuideModal();
     });
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mikrovigia-logs-${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  });
+    guideModal.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-copy-target]');
+      if (!btn) return;
+      const targetId = btn.getAttribute('data-copy-target');
+      const codeEl = document.getElementById(targetId);
+      if (codeEl && navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(codeEl.textContent || '');
+          showToast('Comandos copiados al portapapeles.', 'success');
+        } catch (_) {
+          showToast('No se pudo copiar al portapapeles.', 'warning');
+        }
+      }
+    });
+  }
 
-  // Gestion de API Keys (/api/tokens)
-  const tokenCreateForm = document.getElementById('tokenCreateForm');
-  const tokenNameInput = document.getElementById('tokenNameInput');
-  const tokenExpiresInput = document.getElementById('tokenExpiresInput');
-  const tokenCreatedBanner = document.getElementById('tokenCreatedBanner');
+  // -------------------------------------------------------------------------
+  // 4. API Keys Modal
+  // -------------------------------------------------------------------------
+  const tokensModal = document.getElementById('tokensModal');
+  const btnCloseTokens = document.getElementById('btnCloseTokensModal');
+  const tokenForm = document.getElementById('tokenCreateForm');
+  const tokenCreatedBox = document.getElementById('tokenCreatedBox');
   const tokenCreatedValue = document.getElementById('tokenCreatedValue');
-  const btnCopyNewToken = document.getElementById('btnCopyNewToken');
-  const tokensTableBody = document.getElementById('tokensTableBody');
-  const btnCloseTokensModal = document.getElementById('btnCloseTokensModal');
+  const tokensListEl = document.getElementById('tokensList');
 
-  async function loadApiTokens() {
-    if (!tokensTableBody) return;
-    tokensTableBody.innerHTML = '<tr class="empty-row"><td colspan="5">Cargando tokens...</td></tr>';
+  async function refreshTokensList() {
+    if (!tokensListEl) return;
+    if (isDemoMode()) {
+      tokensListEl.innerHTML = '<div class="empty-inline">API Keys deshabilitadas en modo Demo.</div>';
+      return;
+    }
     try {
       const res = await apiFetch('/api/tokens');
       const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
-      const tokens = data.tokens || [];
-      if (tokens.length === 0) {
-        tokensTableBody.innerHTML = '<tr class="empty-row"><td colspan="5">No hay API Keys creadas.</td></tr>';
+      if (!res.ok || !data.success) throw new Error(data.error || 'Error cargando tokens');
+      if (!data.tokens.length) {
+        tokensListEl.innerHTML = '<div class="empty-inline">No hay API keys creadas.</div>';
         return;
       }
-      tokensTableBody.innerHTML = tokens.map((t) => {
-        const expStr = t.expiresAt ? new Date(t.expiresAt).toLocaleDateString() : 'Sin caducidad';
-        const scopesStr = Array.isArray(t.scopes) ? t.scopes.map(escapeHtmlSafe).join(', ') : '';
-        return `
-          <tr>
-            <td><strong>${escapeHtmlSafe(t.name)}</strong></td>
-            <td class="mono">${escapeHtmlSafe(t.prefix)}...</td>
-            <td>${scopesStr}</td>
-            <td>${escapeHtmlSafe(expStr)}</td>
-            <td><button type="button" class="btn btn-danger btn-sm btn-revoke-token" data-token-id="${escapeHtmlSafe(t.id)}">Revocar</button></td>
-          </tr>
-        `;
-      }).join('');
+      tokensListEl.innerHTML = data.tokens.map((t) => `
+        <div class="router-list-item">
+          <div class="router-list-info">
+            <div class="router-list-title">
+              <strong>${escapeHtml(t.name)}</strong>
+              <span class="pill ${t.revoked ? 'status-offline' : 'status-online'}">${t.revoked ? 'Revocada' : 'Activa'}</span>
+            </div>
+            <div class="router-list-meta mono">${escapeHtml(t.prefix)}... · Scopes: ${escapeHtml((t.scopes || []).join(', '))}</div>
+          </div>
+          ${t.revoked ? '' : `<button type="button" class="btn btn-danger btn-xs" data-revoke-token="${escapeHtml(t.id)}">Revocar</button>`}
+        </div>
+      `).join('');
     } catch (err) {
-      tokensTableBody.innerHTML = `<tr class="empty-row"><td colspan="5">Error: ${escapeHtmlSafe(err.message)}</td></tr>`;
+      tokensListEl.innerHTML = `<div class="empty-inline text-danger">${escapeHtml(err.message)}</div>`;
     }
   }
 
-  if (btnTokensOpen && tokensModal) {
-    btnTokensOpen.addEventListener('click', () => {
-      if (tokenCreatedBanner) tokenCreatedBanner.classList.add('hidden');
-      tokensModal.classList.remove('hidden');
-      loadApiTokens();
-    });
+  async function openTokensModal() {
+    if (!tokensModal) return;
+    if (tokenCreatedBox) tokenCreatedBox.classList.add('hidden');
+    tokensModal.classList.add('active');
+    await refreshTokensList();
   }
-  if (btnCloseTokensModal && tokensModal) {
-    btnCloseTokensModal.addEventListener('click', () => tokensModal.classList.add('hidden'));
+
+  function closeTokensModal() {
+    if (tokensModal) tokensModal.classList.remove('active');
   }
+  if (btnCloseTokens) btnCloseTokens.addEventListener('click', closeTokensModal);
   if (tokensModal) {
-    const backdrop = tokensModal.querySelector('.modal-backdrop');
-    if (backdrop) backdrop.addEventListener('click', () => tokensModal.classList.add('hidden'));
-  }
-  if (btnCopyNewToken && tokenCreatedValue) {
-    btnCopyNewToken.addEventListener('click', () => {
-      navigator.clipboard.writeText(tokenCreatedValue.textContent || '').then(() => {
-        showToast('API Key copiada al portapapeles.', 'success');
-      });
+    tokensModal.addEventListener('click', (e) => {
+      if (e.target === tokensModal) closeTokensModal();
     });
   }
-  if (tokenCreateForm) {
-    tokenCreateForm.addEventListener('submit', async (e) => {
+
+  if (tokenForm) {
+    tokenForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const name = tokenNameInput?.value.trim() || '';
-      const expiresInDays = Number(tokenExpiresInput?.value || 0);
-      const scopes = Array.from(document.querySelectorAll('.token-scope-cb:checked')).map((el) => el.value);
+      const nameEl = document.getElementById('tokenNameInput');
+      const daysEl = document.getElementById('tokenDaysInput');
+      const scopes = Array.from(tokenForm.querySelectorAll('input[name="tokenScope"]:checked')).map((el) => el.value);
       try {
         const res = await apiFetch('/api/tokens', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, scopes, expiresInDays }),
+          body: JSON.stringify({
+            name: nameEl?.value.trim() || 'OVPN Client API',
+            scopes,
+            expiresInDays: Number(daysEl?.value) || 0,
+          }),
         });
         const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
-        if (tokenCreatedValue && tokenCreatedBanner) {
-          tokenCreatedValue.textContent = data.token;
-          tokenCreatedBanner.classList.remove('hidden');
+        if (!res.ok || !data.success) throw new Error(data.error || 'Error creando token');
+        if (tokenCreatedBox && tokenCreatedValue) {
+          tokenCreatedValue.textContent = data.apiKey;
+          tokenCreatedBox.classList.remove('hidden');
         }
-        if (tokenNameInput) tokenNameInput.value = '';
-        showToast('API Key generada correctamente.', 'success');
-        loadApiTokens();
+        if (nameEl) nameEl.value = '';
+        await refreshTokensList();
       } catch (err) {
-        showToast(`Error creando API Key: ${err.message}`, 'error');
+        showToast(err.message, 'error');
       }
     });
   }
-  if (tokensTableBody) {
-    tokensTableBody.addEventListener('click', async (e) => {
-      const btn = e.target.closest('.btn-revoke-token');
+
+  if (tokensListEl) {
+    tokensListEl.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-revoke-token]');
       if (!btn) return;
-      const id = btn.getAttribute('data-token-id');
-      if (!id || !confirm('¿Revocar esta API Key? Dejará de funcionar inmediatamente.')) return;
+      const id = btn.getAttribute('data-revoke-token');
       try {
         const res = await apiFetch(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
         const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+        if (!res.ok || !data.success) throw new Error(data.error || 'Error revocando token');
         showToast('API Key revocada.', 'success');
-        loadApiTokens();
+        await refreshTokensList();
       } catch (err) {
-        showToast(`Error revocando API Key: ${err.message}`, 'error');
+        showToast(err.message, 'error');
       }
     });
   }
+
+  return {
+    openRouterModal,
+    openConnectionDetail,
+    openGuideModal,
+    openTokensModal,
+  };
 }

@@ -1,7 +1,7 @@
 {
-  "name": "mikrovigia",
-  "version": "2.3.0",
-  "description": "MikroVigia - Visual Monitoring, Device Inventory, Traffic Flows & Logs via MikroTik RouterOS API",
+  "name": "mikrovigia-ovpn",
+  "version": "1.0.0",
+  "description": "MikroVigia OVPN - Operational OpenVPN Monitoring, Online/Offline Comparison & Last-Connection Audit via MikroTik RouterOS API",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

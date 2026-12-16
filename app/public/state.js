@@ -1,31 +1,30 @@
-// Shared ES Module state and cross-module bridge (replaces window.__* globals)
+// Centralized reactive frontend state for MikroVigia OVPN
 
-export const sharedState = {
-  activeRouterId: 'default',
-  routersList: [],
-  mikrotikSnapshot: null,
-  deviceTrafficMap: new Map(),
-};
-
-export const bridge = {
-  resolveDeviceInfo: null,
-  openSidePanelHtml: null,
-  openDeviceByIp: null,
-  filterLogsByText: null,
-  getGeoIpCached: null,
-  resolveGeoIp: null,
-  showLoginScreen: null,
-  loadDeviceTraffic: null,
-  refreshMetricsHistory: null,
-  refreshApiSnapshot: null,
-  startApiV2: null,
-  stopApiV2: null,
-  onActiveRouterChanged: null,
-  onDevicesDataUpdated: null,
-  onVisualizationsUpdate: null,
-  onMikroTikFleet: null,
-  onMikroTikUpdate: null,
-  getActiveRouterId: () => sharedState.activeRouterId,
-  setActiveRouterId: null,
-  getRoutersList: () => sharedState.routersList,
+export const appState = {
+  activeRouterId: localStorage.getItem('mikrovigia_ovpn_active_router') || 'default',
+  defaultRouterId: 'default',
+  routers: [],
+  snapshot: null,
+  events: [],
+  metricsRange: '15m',
+  metricsPoints: [],
+  activeTab: 'overview',
+  compareViewMode: 'split', // 'split' | 'table'
+  selectedCompareKeys: [],
+  filters: {
+    search: '',
+    role: 'all',
+    status: 'all',
+    inactivity: 'all',
+    profile: 'all',
+    sort: 'status_online',
+    includeAny: true,
+  },
+  eventFilters: {
+    type: 'all',
+    search: '',
+  },
+  demoMode: false,
+  soundAlerts: localStorage.getItem('mikrovigia_ovpn_sound') === 'true',
+  refreshIntervalMs: Number(localStorage.getItem('mikrovigia_ovpn_refresh_ms')) || 5000,
 };

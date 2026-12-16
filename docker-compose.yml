@@ -12,8 +12,8 @@ services:
     build:
       context: ./proxy
       dockerfile: Dockerfile
-    image: mikrovigia_proxy:2.3.0
-    container_name: mikrovigia-proxy
+    image: mikrovigia_ovpn_proxy:1.0.0
+    container_name: mikrovigia-ovpn-proxy
     user: "1000:1000"
     restart: unless-stopped
     read_only: true
@@ -33,8 +33,8 @@ services:
       - MIKROVIGIA_HTTPS_PORT=${MIKROVIGIA_HTTPS_PORT:-8443}
     volumes:
       - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - mikrovigia_caddy_data:/data
-      - mikrovigia_caddy_config:/config
+      - mikrovigia_ovpn_caddy_data:/data
+      - mikrovigia_ovpn_caddy_config:/config
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
       interval: 30s
@@ -51,14 +51,14 @@ services:
           - proxy
 
   # ---------------------------------------------------------------------------
-  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v2.3.0 - API MikroTik Hardened)
+  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA OVPN (API MikroTik Hardened)
   # ---------------------------------------------------------------------------
   mikrovigia-ui:
     build:
       context: ./app
       dockerfile: Dockerfile
-    image: mikrovigia_ui:2.3.0
-    container_name: mikrovigia-ui
+    image: mikrovigia_ovpn_ui:1.0.0
+    container_name: mikrovigia-ovpn-ui
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -88,13 +88,8 @@ services:
       - MIKROTIK_ALLOW_LEGACY_MD5=${MIKROTIK_ALLOW_LEGACY_MD5:-false}
       - MIKROTIK_USER=${MIKROTIK_USER:-mikrovigia}
       - MIKROTIK_PASSWORD=${MIKROTIK_PASSWORD:-}
-      - MIKROTIK_WAN_INTERFACES=${MIKROTIK_WAN_INTERFACES:-ether1,pppoe-out1}
-      - MIKROTIK_MONITORED_INTERFACES=${MIKROTIK_MONITORED_INTERFACES:-}
       - MIKROTIK_POLL_MS=${MIKROTIK_POLL_MS:-5000}
-      - GEOIP_EXTERNAL_ENABLED=${GEOIP_EXTERNAL_ENABLED:-true}
-      - HOME_LAT=${MIKROVIGIA_HOME_LAT:-40.4168}
-      - HOME_LNG=${MIKROVIGIA_HOME_LNG:--3.7038}
-      - HOME_LABEL=${MIKROVIGIA_HOME_LABEL:-Mi Router}
+      - OVPN_INCLUDE_ANY_SERVICE=${OVPN_INCLUDE_ANY_SERVICE:-true}
       - HOST_PROC=${HOST_PROC:-}
       - WEBHOOK_URL=${WEBHOOK_URL:-}
       - WEBHOOK_EVENTS=${WEBHOOK_EVENTS:-}
@@ -102,7 +97,7 @@ services:
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       - TZ=${TZ:-Europe/Madrid}
     volumes:
-      - mikrovigia_data:/app/data
+      - mikrovigia_ovpn_data:/app/data
     depends_on:
       mikrovigia-db:
         condition: service_healthy
@@ -120,11 +115,11 @@ services:
       mikrovigia_backend:
 
   # ---------------------------------------------------------------------------
-  # 3. BASE DE DATOS HISTORICA (MongoDB 6.0 - Red interna aislada con TTL 90d)
+  # 3. BASE DE DATOS HISTORICA (MongoDB 6.0 - Red interna aislada)
   # ---------------------------------------------------------------------------
   mikrovigia-db:
     image: mongo:6.0.19
-    container_name: mikrovigia-db
+    container_name: mikrovigia-ovpn-db
     user: "999:999"
     restart: unless-stopped
     security_opt:
@@ -140,7 +135,7 @@ services:
       - MONGO_APP_USERNAME=${MONGO_APP_USERNAME:-mikrovigia_app}
       - MONGO_APP_PASSWORD=${MONGO_APP_PASSWORD:?MONGO_APP_PASSWORD is required in .env}
     volumes:
-      - mikrovigia_mongo_data:/data/db
+      - mikrovigia_ovpn_mongo_data:/data/db
       - ./mongo/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
@@ -155,13 +150,13 @@ services:
           - db
 
 volumes:
-  mikrovigia_caddy_data:
+  mikrovigia_ovpn_caddy_data:
     driver: local
-  mikrovigia_caddy_config:
+  mikrovigia_ovpn_caddy_config:
     driver: local
-  mikrovigia_data:
+  mikrovigia_ovpn_data:
     driver: local
-  mikrovigia_mongo_data:
+  mikrovigia_ovpn_mongo_data:
     driver: local
 
 networks:

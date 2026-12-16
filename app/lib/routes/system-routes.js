@@ -5,18 +5,6 @@ const { asQueryString, auditLog } = require('../security');
 const { getVmMetrics } = require('../vm-metrics');
 const { createRateLimiter } = require('../middleware/auth');
 
-const ALLOWED_DEVICE_ICONS = new Set([
-  'pc', 'phone', 'tv', 'camera', 'iot', 'router', 'server', 'console', 'printer', 'generic',
-]);
-
-function isValidDeviceKey(key) {
-  if (typeof key !== 'string') return false;
-  const k = key.trim();
-  const isIpv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(k) && k.split('.').every((n) => Number(n) >= 0 && Number(n) <= 255);
-  const isMac = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(k);
-  return isIpv4 || isMac;
-}
-
 function createSystemRouter({
   authCtx,
   isAllowedTlsHost,
@@ -116,70 +104,28 @@ function createSystemRouter({
     try {
       const appSettings = getAppSettings();
       const body = req.body || {};
-      if (body.homeCoords !== undefined) {
-        if (!body.homeCoords || typeof body.homeCoords !== 'object') {
-          return res.status(400).json({ success: false, error: 'Coordenadas invalidas.' });
+      if (body.staleDaysThreshold !== undefined) {
+        const days = parseInt(body.staleDaysThreshold, 10);
+        if (!Number.isInteger(days) || days < 1 || days > 365) {
+          return res.status(400).json({ success: false, error: 'Umbral de inactividad invalido (1..365 dias).' });
         }
-        const lat = parseFloat(body.homeCoords.lat);
-        const lng = parseFloat(body.homeCoords.lng);
-        const label = typeof body.homeCoords.label === 'string'
-          ? body.homeCoords.label.trim().slice(0, 40)
-          : appSettings.homeCoords.label;
-        if (!Number.isFinite(lat) || lat < -85 || lat > 85 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
-          return res.status(400).json({ success: false, error: 'Coordenadas fuera de rango (lat: -85..85, lng: -180..180).' });
-        }
-        appSettings.homeCoords = { lat, lng, label: label || 'Mi Router' };
+        appSettings.staleDaysThreshold = days;
       }
-      if (body.portAliases && typeof body.portAliases === 'object' && !Array.isArray(body.portAliases)) {
-        const cleanPorts = {};
-        const entries = Object.entries(body.portAliases).slice(0, 100);
-        for (const [port, name] of entries) {
-          const pStr = String(port).trim();
-          const pNum = parseInt(pStr, 10);
-          if (/^\d{1,5}$/.test(pStr) && pNum >= 1 && pNum <= 65535 && typeof name === 'string' && name.trim()) {
-            cleanPorts[pStr] = name.trim().slice(0, 32);
-          }
+      if (body.defaultRefreshMs !== undefined) {
+        const ms = parseInt(body.defaultRefreshMs, 10);
+        if (!Number.isInteger(ms) || ms < 2000 || ms > 1800000) {
+          return res.status(400).json({ success: false, error: 'Intervalo de refresco invalido.' });
         }
-        appSettings.portAliases = cleanPorts;
+        appSettings.defaultRefreshMs = ms;
+      }
+      if (body.includeAnyServiceDefault !== undefined) {
+        appSettings.includeAnyServiceDefault = Boolean(body.includeAnyServiceDefault);
       }
       saveSettingsToDisk();
       res.json({ success: true, settings: appSettings });
     } catch (_) {
       res.status(500).json({ success: false, error: 'Error interno al guardar ajustes.' });
     }
-  });
-
-  router.post('/devices/alias', requireAdminAuth, (req, res) => {
-    const appSettings = getAppSettings();
-    const { key, name, icon, routerId } = req.body || {};
-    if (!isValidDeviceKey(key)) {
-      return res.status(400).json({ success: false, error: 'Clave de dispositivo invalida (debe ser IPv4 o MAC).' });
-    }
-    const cleanKey = key.trim().toUpperCase().includes(':') ? key.trim().toUpperCase() : key.trim();
-    const cleanRouterId = typeof routerId === 'string' ? routerId.trim().slice(0, 64) : '';
-    const scopedKey = cleanRouterId && cleanRouterId !== 'all'
-      ? `${cleanRouterId}::${cleanKey}`
-      : cleanKey;
-    const cleanName = typeof name === 'string' ? name.trim().slice(0, 40) : '';
-    const cleanIcon = typeof icon === 'string' && ALLOWED_DEVICE_ICONS.has(icon.trim()) ? icon.trim() : 'generic';
-
-    if (!cleanName) {
-      delete appSettings.deviceAliases[scopedKey];
-      if (!cleanRouterId || cleanRouterId === 'default') {
-        delete appSettings.deviceAliases[cleanKey];
-      }
-    } else {
-      if (!appSettings.deviceAliases[scopedKey] && Object.keys(appSettings.deviceAliases).length >= 250) {
-        return res.status(400).json({ success: false, error: 'Limite maximo de 250 alias de equipos alcanzado.' });
-      }
-      appSettings.deviceAliases[scopedKey] = { name: cleanName, icon: cleanIcon };
-      if (cleanRouterId === 'default' && appSettings.deviceAliases[cleanKey]) {
-        delete appSettings.deviceAliases[cleanKey];
-      }
-    }
-
-    saveSettingsToDisk();
-    res.json({ success: true, deviceAliases: appSettings.deviceAliases });
   });
 
   router.get('/vm/metrics', (req, res) => {
@@ -189,4 +135,4 @@ function createSystemRouter({
   return router;
 }
 
-module.exports = { createSystemRouter, isValidDeviceKey };
+module.exports = { createSystemRouter };

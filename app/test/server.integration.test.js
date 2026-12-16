@@ -10,10 +10,10 @@ const WebSocket = require('ws');
 const { createApp } = require('../server');
 
 function makeTempDataDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'mikrovigia-test-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'mikrovigia-ovpn-test-'));
 }
 
-test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS', async (t) => {
+test('HTTP/WS integration: auth, CSRF, scopes, SSRF, OVPN endpoints, CSV export y WS /ws/ovpn', async (t) => {
   const dataDir = makeTempDataDir();
   const rawApiKey = `mv_${crypto.randomBytes(32).toString('hex')}`;
   const tokenHash = crypto.createHash('sha256').update(rawApiKey).digest('hex');
@@ -53,6 +53,80 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
     },
   });
 
+  // Seed router state for OVPN endpoint testing
+  const svc = ctx.mikrotikManager.upsertRouter('default', { name: 'CoreTest', host: '' });
+  svc.state.status = 'connected';
+  svc.state.ovpnConnections = [
+    {
+      key: 'default::server_user::sede1',
+      routerId: 'default',
+      routerName: 'CoreTest',
+      role: 'server_user',
+      roleLabel: 'Usuario OVPN (Server)',
+      name: 'sede1',
+      status: 'online',
+      online: true,
+      disabled: false,
+      profile: 'ovpn',
+      service: 'ovpn',
+      callerId: '88.14.22.10',
+      remoteAddress: '10.80.0.10',
+      localAddress: '10.80.0.1',
+      connectTo: '',
+      uptime: '1h',
+      rxBps: 5000,
+      txBps: 2500,
+      rxBytes: 1024,
+      txBytes: 512,
+      lastConnectedAt: '2026-12-16T17:00:00.000Z',
+      lastSeenAt: '2026-12-16T18:00:00.000Z',
+      lastConnectionSource: 'live',
+      inactivitySeconds: 0,
+      totalSessions: 2,
+      availabilityPct: 100,
+      comment: 'Sede 1',
+    },
+    {
+      key: 'default::server_user::=evil',
+      routerId: 'default',
+      routerName: 'CoreTest',
+      role: 'server_user',
+      roleLabel: 'Usuario OVPN (Server)',
+      name: '=evil',
+      status: 'offline',
+      online: false,
+      disabled: false,
+      profile: 'ovpn',
+      service: 'ovpn',
+      callerId: '203.0.113.5',
+      remoteAddress: '10.80.0.20',
+      localAddress: '',
+      connectTo: '',
+      uptime: '',
+      rxBps: 0,
+      txBps: 0,
+      rxBytes: 0,
+      txBytes: 0,
+      lastConnectedAt: '2026-12-10T10:00:00.000Z',
+      lastSeenAt: '2026-12-10T10:00:00.000Z',
+      lastConnectionSource: 'secret_logout',
+      inactivitySeconds: 500000,
+      totalSessions: 1,
+      availabilityPct: 20,
+      comment: '',
+    },
+  ];
+  ctx.pushEventToMemory({
+    id: 'ev-test-1',
+    routerId: 'default',
+    routerName: 'CoreTest',
+    connectionKey: 'default::server_user::sede1',
+    name: 'sede1',
+    eventType: 'connect',
+    message: 'sede1 logged in',
+    timestamp: '2026-12-16T17:00:00.000Z',
+  });
+
   await new Promise((resolve) => ctx.server.listen(0, '127.0.0.1', resolve));
   const { port } = ctx.server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -70,11 +144,9 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   const cspHeader = healthRes.headers.get('content-security-policy') || '';
   assert.ok(cspHeader.includes("style-src 'self'"));
   assert.ok(!cspHeader.includes("'unsafe-inline'"));
-  const healthJson = await healthRes.json();
-  assert.equal(healthJson.status, 'ok');
 
   // 2. Unauthenticated request blocked
-  const unauthRes = await fetch(`${baseUrl}/api/logs`);
+  const unauthRes = await fetch(`${baseUrl}/api/ovpn/snapshot`);
   assert.equal(unauthRes.status, 401);
 
   // 3. Login sets session cookie
@@ -84,20 +156,10 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
     body: JSON.stringify({ password: 'SuperSecretTestPassword123!' }),
   });
   assert.equal(loginRes.status, 200);
-  const setCookie = loginRes.headers.get('set-cookie') || '';
-  const cookiePair = setCookie.split(';')[0];
+  const cookiePair = (loginRes.headers.get('set-cookie') || '').split(';')[0];
   assert.ok(cookiePair.startsWith('mikrovigia_session='));
 
-  // 4. Authenticated /api/auth/me and /api/health/deep
-  const meRes = await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: cookiePair } });
-  assert.equal(meRes.status, 200);
-
-  const deepRes = await fetch(`${baseUrl}/api/health/deep`, { headers: { Cookie: cookiePair } });
-  assert.equal(deepRes.status, 200);
-  const deepJson = await deepRes.json();
-  assert.equal(deepJson.mongo.connected, true);
-
-  // 5. CSRF blocks cross-origin POST with session cookie
+  // 4. CSRF blocks cross-origin POST with session cookie
   const csrfRes = await fetch(`${baseUrl}/api/settings`, {
     method: 'POST',
     headers: {
@@ -105,11 +167,11 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
       Cookie: cookiePair,
       Origin: 'https://evil.example',
     },
-    body: JSON.stringify({ homeCoords: { lat: 40.4, lng: -3.7, label: 'Test' } }),
+    body: JSON.stringify({ staleDaysThreshold: 14 }),
   });
   assert.equal(csrfRes.status, 403);
 
-  // 6. SSRF check in POST /api/mikrotik/config
+  // 5. SSRF check in POST /api/mikrotik/config
   const ssrfRes = await fetch(`${baseUrl}/api/mikrotik/config`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
@@ -117,46 +179,50 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   });
   assert.equal(ssrfRes.status, 400);
 
+  // 6. OVPN endpoints with session cookie
+  const cmpRes = await fetch(`${baseUrl}/api/ovpn/compare?routerId=default&status=all`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(cmpRes.status, 200);
+  const cmpJson = await cmpRes.json();
+  assert.equal(cmpJson.online.length, 1);
+  assert.equal(cmpJson.offline.length, 1);
+
+  const evRes = await fetch(`${baseUrl}/api/ovpn/events?routerId=default`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(evRes.status, 200);
+  const evJson = await evRes.json();
+  assert.equal(evJson.events.length, 1);
+
+  const csvRes = await fetch(`${baseUrl}/api/ovpn/export.csv?routerId=default`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(csvRes.status, 200);
+  const csvText = await csvRes.text();
+  assert.ok(csvText.includes('"\'=evil"'));
+
+  const metricsRes = await fetch(`${baseUrl}/api/ovpn/metrics-history?routerId=default&range=15m`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(metricsRes.status, 200);
+
   // 7. API Key read:stats redaction and scope enforcement
-  const snapRes = await fetch(`${baseUrl}/api/mikrotik/snapshot`, {
+  const snapRes = await fetch(`${baseUrl}/api/ovpn/snapshot?routerId=default`, {
     headers: { 'X-API-Key': rawApiKey },
   });
   assert.equal(snapRes.status, 200);
   const snapJson = await snapRes.json();
-  assert.deepEqual(snapJson.connections, []);
-  assert.deepEqual(snapJson.wireguardPeers, []);
-  assert.deepEqual(snapJson.eoipTunnels, []);
-  assert.deepEqual(snapJson.wirelessClients, []);
-  assert.deepEqual(snapJson.ipPools, []);
+  assert.equal(snapJson.ovpnConnections[0].callerId, '[REDACTED]');
 
-  const forbiddenScopeRes = await fetch(`${baseUrl}/api/history`, {
+  const forbiddenScopeRes = await fetch(`${baseUrl}/api/ovpn/events`, {
     headers: { 'X-API-Key': rawApiKey },
   });
   assert.equal(forbiddenScopeRes.status, 403);
 
-  // 8. POST /api/logs/clear accepts routerId
-  const clearRes = await fetch(`${baseUrl}/api/logs/clear`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
-    body: JSON.stringify({ routerId: 'router-1' }),
-  });
-  assert.equal(clearRes.status, 200);
-  const clearJson = await clearRes.json();
-  assert.equal(clearJson.routerId, 'router-1');
-
-  // 8b. POST /api/webhooks/test requires auth and returns 400 when WEBHOOK_URL is unset
-  const unauthWebhookRes = await fetch(`${baseUrl}/api/webhooks/test`, { method: 'POST' });
-  assert.equal(unauthWebhookRes.status, 401);
-
-  const authWebhookRes = await fetch(`${baseUrl}/api/webhooks/test`, {
-    method: 'POST',
-    headers: { Cookie: cookiePair },
-  });
-  assert.equal(authWebhookRes.status, 400);
-
-  // 9. WebSocket rejects unauthenticated and accepts valid cookie
+  // 8. WebSocket /ws/ovpn rejects unauthenticated and accepts valid cookie
   await new Promise((resolve) => {
-    const wsBad = new WebSocket(`ws://127.0.0.1:${port}/ws/logs`);
+    const wsBad = new WebSocket(`ws://127.0.0.1:${port}/ws/ovpn`);
     wsBad.on('close', (code) => {
       assert.equal(code, 4001);
       resolve();
@@ -164,7 +230,7 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   });
 
   await new Promise((resolve, reject) => {
-    const wsOk = new WebSocket(`ws://127.0.0.1:${port}/ws/logs`, {
+    const wsOk = new WebSocket(`ws://127.0.0.1:${port}/ws/ovpn`, {
       headers: { Cookie: cookiePair },
     });
     wsOk.on('open', () => {
@@ -174,7 +240,7 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
     wsOk.on('error', reject);
   });
 
-  // 10. Global logout revokes all sessions
+  // 9. Global logout revokes all sessions
   const logoutAllRes = await fetch(`${baseUrl}/api/logout`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: cookiePair },

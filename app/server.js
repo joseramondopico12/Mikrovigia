@@ -22,36 +22,20 @@ const { createWebhookNotifier } = require('./lib/webhook-notifier');
 const { createAuthContext } = require('./lib/middleware/auth');
 const { createAuthRouter } = require('./lib/routes/auth-routes');
 const { createSystemRouter } = require('./lib/routes/system-routes');
-const { createLogsRouter } = require('./lib/routes/logs-routes');
 const { createMikroTikRouter } = require('./lib/routes/mikrotik-routes');
+const { createOvpnRouter } = require('./lib/routes/ovpn-routes');
 
 const CSP_POLICY = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
   "font-src 'self' data:",
-  "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org",
+  "img-src 'self' data: blob:",
   "connect-src 'self' wss:",
   "frame-ancestors 'self'",
   "base-uri 'self'",
   "form-action 'self'",
 ].join('; ');
-
-const DEFAULT_PORT_ALIASES = {
-  '22': 'SSH',
-  '23': 'Telnet',
-  '53': 'DNS',
-  '80': 'HTTP',
-  '123': 'NTP',
-  '443': 'HTTPS',
-  '445': 'SMB',
-  '3389': 'RDP',
-  '8080': 'HTTP Alt',
-  '8291': 'WinBox',
-  '51820': 'WireGuard',
-};
-
-const TRAFFIC_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function serializeRouterConfigForDb(cfg, createdAt = null) {
   const now = new Date();
@@ -70,7 +54,7 @@ function serializeRouterConfigForDb(cfg, createdAt = null) {
 function createApp(options = {}) {
   const env = options.env || process.env;
   const dataDir = options.dataDir || env.DATA_DIR || '/app/data';
-  const settingsFile = path.join(dataDir, 'mikrovigia-settings.json');
+  const settingsFile = path.join(dataDir, 'mikrovigia-ovpn-settings.json');
   const mikrotikManager = options.mikrotikManager || new MikroTikManager();
 
   const verifyAdminPassword = options.verifyAdminPassword || createAdminPasswordVerifier({
@@ -88,16 +72,15 @@ function createApp(options = {}) {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   const server = http.createServer(app);
-  const wss = new WebSocket.Server({ server, path: '/ws/logs', maxPayload: 64 * 1024 });
+  const wss = new WebSocket.Server({ server, path: '/ws/ovpn', maxPayload: 64 * 1024 });
 
   const collections = {
     db: options.db || null,
-    logs: options.logsCollection || null,
-    geoip: options.geoipCollection || null,
     mikrotikConfig: options.mikrotikConfigCollection || null,
-    apiTokens: options.apiTokensCollection || null,
-    deviceTraffic: options.deviceTrafficCollection || null,
+    ovpnConnections: options.ovpnConnectionsCollection || null,
+    ovpnEvents: options.ovpnEventsCollection || null,
     metricsHistory: options.metricsHistoryCollection || null,
+    apiTokens: options.apiTokensCollection || null,
     authSessions: options.authSessionsCollection || null,
     loginLockouts: options.loginLockoutsCollection || null,
   };
@@ -108,18 +91,10 @@ function createApp(options = {}) {
     console.warn('No se pudo crear DATA_DIR:', e.message);
   }
 
-  const DEFAULT_HOME_LAT = Number.isFinite(parseFloat(env.HOME_LAT)) ? parseFloat(env.HOME_LAT) : 40.4168;
-  const DEFAULT_HOME_LNG = Number.isFinite(parseFloat(env.HOME_LNG)) ? parseFloat(env.HOME_LNG) : -3.7038;
-  const DEFAULT_HOME_LABEL = (env.HOME_LABEL || 'Mi Router').trim().slice(0, 40) || 'Mi Router';
-
   let appSettings = {
-    homeCoords: {
-      lat: DEFAULT_HOME_LAT,
-      lng: DEFAULT_HOME_LNG,
-      label: DEFAULT_HOME_LABEL,
-    },
-    portAliases: { ...DEFAULT_PORT_ALIASES },
-    deviceAliases: {},
+    staleDaysThreshold: 7,
+    defaultRefreshMs: 5000,
+    includeAnyServiceDefault: true,
   };
 
   function saveSettingsToDisk() {
@@ -140,35 +115,24 @@ function createApp(options = {}) {
       appSettings = {
         ...appSettings,
         ...parsed,
-        homeCoords: { ...appSettings.homeCoords, ...(parsed.homeCoords || {}) },
-        portAliases: parsed.portAliases !== undefined ? parsed.portAliases : { ...DEFAULT_PORT_ALIASES },
-        deviceAliases: (parsed.deviceAliases && typeof parsed.deviceAliases === 'object') ? parsed.deviceAliases : {},
       };
     } catch (e) {
       console.error('Error cargando ajustes:', e.message);
     }
   }
 
-  const MAX_IN_MEMORY_LOGS = 5000;
-  const inMemoryLogs = [];
-  const inMemoryLogKeys = new Set();
+  const MAX_IN_MEMORY_EVENTS = 1500;
+  const inMemoryEvents = [];
+  const inMemoryEventKeys = new Set();
 
-  function getLogDedupKey(log) {
-    if (!log) return '';
-    const srcId = log.sourceRouterId || 'default';
-    if (log.routerId) return `${srcId}|${log.host || 'MikroTik'}|${log.routerId}|${log.timestamp}|${String(log.message || '').slice(0, 120)}`;
-    return log.id || `${srcId}|${log.host || 'MikroTik'}|${log.timestamp}|${String(log.message || '').slice(0, 120)}`;
-  }
-
-  function pushLogToMemory(log) {
-    const key = getLogDedupKey(log);
-    if (!key || inMemoryLogKeys.has(key)) return false;
-    inMemoryLogKeys.add(key);
-    inMemoryLogs.unshift(log);
-    if (inMemoryLogs.length > MAX_IN_MEMORY_LOGS) {
-      const removed = inMemoryLogs.pop();
-      const removedKey = getLogDedupKey(removed);
-      if (removedKey) inMemoryLogKeys.delete(removedKey);
+  function pushEventToMemory(ev) {
+    if (!ev || !ev.id) return false;
+    if (inMemoryEventKeys.has(ev.id)) return false;
+    inMemoryEventKeys.add(ev.id);
+    inMemoryEvents.unshift(ev);
+    if (inMemoryEvents.length > MAX_IN_MEMORY_EVENTS) {
+      const removed = inMemoryEvents.pop();
+      if (removed?.id) inMemoryEventKeys.delete(removed.id);
     }
     return true;
   }
@@ -322,91 +286,9 @@ function createApp(options = {}) {
     });
   }
 
-  function broadcastLog(logObj) {
-    broadcastWs(logObj);
-  }
-
-  async function ensure24hWindow() {
-    const deviceTrafficCollection = collections.deviceTraffic;
-    if (!deviceTrafficCollection) return null;
-    const now = new Date();
-    const cutoff = new Date(now.getTime() - TRAFFIC_WINDOW_MS);
-
-    await deviceTrafficCollection.updateOne(
-      { _id: '__meta__' },
-      { $setOnInsert: { windowStart: now } },
-      { upsert: true }
-    );
-
-    const claimed = await deviceTrafficCollection.findOneAndUpdate(
-      {
-        _id: '__meta__',
-        $or: [
-          { windowStart: { $lt: cutoff } },
-          { windowStart: { $exists: false } },
-        ],
-      },
-      { $set: { windowStart: now } },
-      { returnDocument: 'after' }
-    );
-    const claimedDoc = claimed && claimed.value !== undefined ? claimed.value : claimed;
-    if (claimedDoc) {
-      await deviceTrafficCollection.updateMany(
-        { _id: { $ne: '__meta__' } },
-        { $set: { bytes24h: 0, wanBytes24h: 0, lanBytes24h: 0 } }
-      );
-      return now;
-    }
-
-    const meta = await deviceTrafficCollection.findOne({ _id: '__meta__' });
-    return meta?.windowStart ? new Date(meta.windowStart) : now;
-  }
-
   // Wire MikroTikManager callbacks
-  mikrotikManager.setOnLogs((newLogs, meta = {}) => {
-    if (!Array.isArray(newLogs) || newLogs.length === 0) return;
-    const mongoBatch = [];
-    for (const log of newLogs) {
-      const added = pushLogToMemory(log);
-      if (!added) continue;
-      if (!meta.isInitial) {
-        broadcastLog(log);
-        if (webhookNotifier.isEnabled() && String(log.message || '').includes('MGMT-DENIED')) {
-          webhookNotifier.notify({
-            type: 'MGMT-DENIED',
-            routerId: log.sourceRouterId || meta.routerId || 'default',
-            routerName: log.host || 'MikroTik',
-            srcIp: log.flow?.srcIp || '',
-            dstIp: log.flow?.dstIp || '',
-            dstPort: log.flow?.dstPort || '',
-            message: log.message,
-            timestamp: log.timestamp,
-          }).catch(() => {});
-        }
-      }
-      if (collections.logs) {
-        const dt = new Date(log.timestamp);
-        const { id, ...mongoDoc } = log;
-        mongoDoc.id = id;
-        mongoDoc.sourceRouterId = log.sourceRouterId || meta.routerId || 'default';
-        mongoDoc.createdAt = !isNaN(dt.getTime()) ? dt : new Date();
-        if (log.routerId) {
-          mongoDoc.routerLogKey = `${mongoDoc.sourceRouterId}|${log.host || 'MikroTik'}|${log.routerId}|${log.timestamp}|${String(log.message || '').slice(0, 120)}`;
-        }
-        mongoBatch.push(mongoDoc);
-      }
-    }
-    if (collections.logs && mongoBatch.length > 0) {
-      collections.logs.insertMany(mongoBatch, { ordered: false }).catch((err) => {
-        if (err?.code !== 11000 && !String(err?.message || '').includes('E11000')) {
-          console.error('[MongoDB] Error insertando lote de logs API:', err.message);
-        }
-      });
-    }
-  });
-
   mikrotikManager.setOnUpdate((snapshot) => {
-    broadcastWs({ type: 'mikrotik_update', routerId: snapshot.routerId, data: snapshot });
+    broadcastWs({ type: 'ovpn_update', routerId: snapshot.routerId, data: snapshot });
   });
 
   mikrotikManager.setOnFleetChange((routers) => {
@@ -415,6 +297,55 @@ function createApp(options = {}) {
       routers,
       defaultRouterId: mikrotikManager.getDefaultRouterId(),
     });
+  });
+
+  mikrotikManager.setOnOvpnEvents((events) => {
+    if (!Array.isArray(events) || events.length === 0) return;
+    const mongoBatch = [];
+    const newBroadcast = [];
+    for (const ev of events) {
+      if (!pushEventToMemory(ev)) continue;
+      newBroadcast.push(ev);
+      if (collections.ovpnEvents) {
+        const dt = new Date(ev.timestamp);
+        mongoBatch.push({
+          ...ev,
+          createdAt: !isNaN(dt.getTime()) ? dt : new Date(),
+        });
+      }
+    }
+    if (newBroadcast.length > 0) {
+      broadcastWs({ type: 'ovpn_events', events: newBroadcast });
+    }
+    if (collections.ovpnEvents && mongoBatch.length > 0) {
+      collections.ovpnEvents.insertMany(mongoBatch, { ordered: false }).catch((err) => {
+        if (err?.code !== 11000 && !String(err?.message || '').includes('E11000')) {
+          console.error('[MongoDB] Error insertando ovpn_events:', err.message);
+        }
+      });
+    }
+  });
+
+  mikrotikManager.setOnOvpnStatePersist(async (routerId, records) => {
+    if (!collections.ovpnConnections || !Array.isArray(records) || records.length === 0) return;
+    try {
+      const now = new Date();
+      const ops = records.map((rec) => ({
+        updateOne: {
+          filter: { _id: rec.key },
+          update: {
+            $set: {
+              ...rec,
+              updatedAt: now,
+            },
+          },
+          upsert: true,
+        },
+      }));
+      await collections.ovpnConnections.bulkWrite(ops, { ordered: false });
+    } catch (err) {
+      console.warn('[OVPN] Error persistiendo historial en MongoDB:', err?.message || err);
+    }
   });
 
   mikrotikManager.setOnConfigAutoUpdate(async (svc) => {
@@ -443,42 +374,11 @@ function createApp(options = {}) {
     }
   });
 
-  mikrotikManager.setOnTrafficDeltas(async (deltas, routerId = 'default') => {
-    if (!collections.deviceTraffic || !Array.isArray(deltas) || deltas.length === 0) return;
-    try {
-      await ensure24hWindow();
-      const now = new Date();
-      const rid = String(routerId || 'default');
-      const ops = deltas.map((d) => ({
-        updateOne: {
-          filter: { _id: rid === 'default' ? d.ip : `${rid}::${d.ip}` },
-          update: {
-            $set: { ip: d.ip, routerId: rid, lastSeen: now },
-            $inc: {
-              bytes24h: d.totalBytes,
-              wanBytes24h: d.wanBytes,
-              lanBytes24h: d.lanBytes,
-              bytesTotal: d.totalBytes,
-              wanBytesTotal: d.wanBytes,
-              lanBytesTotal: d.lanBytes,
-            },
-          },
-          upsert: true,
-        },
-      }));
-      await collections.deviceTraffic.bulkWrite(ops, { ordered: false });
-    } catch (err) {
-      console.warn('[DeviceTraffic] Error guardando deltas:', err?.message || err);
+  mikrotikManager.setOnCriticalEvent((event) => {
+    if (webhookNotifier.isEnabled()) {
+      webhookNotifier.notify(event).catch(() => {});
     }
   });
-
-  if (typeof mikrotikManager.setOnCriticalEvent === 'function') {
-    mikrotikManager.setOnCriticalEvent((event) => {
-      if (webhookNotifier.isEnabled()) {
-        webhookNotifier.notify(event).catch(() => {});
-      }
-    });
-  }
 
   // Mount domain routers
   app.use('/api', createAuthRouter({
@@ -497,29 +397,20 @@ function createApp(options = {}) {
     webhookNotifier,
   }));
 
-  app.use('/api', createLogsRouter({
-    authCtx,
-    appVersion: APP_VERSION,
-    inMemoryLogs,
-    inMemoryLogKeys,
-    getLogDedupKey,
-    pushLogToMemory,
-    broadcastLog,
-    getWss: () => wss,
-    getLogsCollection: () => collections.logs,
-    getGeoipCollection: () => collections.geoip,
-    mikrotikManager,
-  }));
-
   app.use('/api', createMikroTikRouter({
     authCtx,
     mikrotikManager,
     serializeRouterConfigForDb,
     broadcastWs,
     getMikrotikConfigCollection: () => collections.mikrotikConfig,
+  }));
+
+  app.use('/api', createOvpnRouter({
+    mikrotikManager,
+    inMemoryEvents,
+    getOvpnConnectionsCollection: () => collections.ovpnConnections,
+    getOvpnEventsCollection: () => collections.ovpnEvents,
     getMetricsHistoryCollection: () => collections.metricsHistory,
-    getDeviceTrafficCollection: () => collections.deviceTraffic,
-    ensure24hWindow,
   }));
 
   return {
@@ -529,7 +420,8 @@ function createApp(options = {}) {
     authCtx,
     collections,
     mikrotikManager,
-    ensure24hWindow,
+    inMemoryEvents,
+    pushEventToMemory,
     stopTimers: () => {
       authCtx.stopTimers();
       clearInterval(wsHeartbeatTimer);
@@ -571,8 +463,7 @@ if (require.main === module) {
         tlsVerifyMode: process.env.MIKROTIK_TLS_VERIFY || 'tofu',
         tlsFingerprint: process.env.MIKROTIK_TLS_FINGERPRINT || '',
         tlsCaCert: process.env.MIKROTIK_TLS_CA_CERT || '',
-        wanInterfaces: process.env.MIKROTIK_WAN_INTERFACES || 'ether1,pppoe-out1',
-        monitoredInterfaces: process.env.MIKROTIK_MONITORED_INTERFACES || '',
+        includeAnyService: String(process.env.OVPN_INCLUDE_ANY_SERVICE || 'true').toLowerCase() !== 'false',
         pollIntervalMs: Number(process.env.MIKROTIK_POLL_MS) || 5000,
         enabled: true,
       }
@@ -589,29 +480,26 @@ if (require.main === module) {
     const dbName = MONGO_URL.split('/').pop().split('?')[0] || 'mikrovigia';
     const db = client.db(dbName);
     collections.db = db;
-    collections.logs = db.collection('logs');
-    collections.geoip = db.collection('geoip_cache');
     collections.mikrotikConfig = db.collection('mikrotik_config');
+    collections.ovpnConnections = db.collection('ovpn_connections');
+    collections.ovpnEvents = db.collection('ovpn_events');
+    collections.metricsHistory = db.collection('ovpn_metrics_history');
     collections.apiTokens = db.collection('api_tokens');
-    collections.deviceTraffic = db.collection('device_traffic_stats');
-    collections.metricsHistory = db.collection('metrics_history');
     collections.authSessions = db.collection('auth_sessions');
     collections.loginLockouts = db.collection('login_lockouts');
     console.log('Conectado a MongoDB correctamente.');
 
-    collections.logs.createIndex({ createdAt: 1 }, { expireAfterSeconds: 7776000 }).catch(() => {});
-    collections.logs.createIndex({ sourceRouterId: 1, createdAt: -1 }).catch(() => {});
-    collections.logs.createIndex({ routerLogKey: 1 }, { unique: true, sparse: true }).catch(() => {});
-    collections.apiTokens.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
-    collections.metricsHistory.createIndex({ createdAt: 1 }, { expireAfterSeconds: 172800 }).catch(() => {});
+    collections.ovpnConnections.createIndex({ routerId: 1, lastSeenAt: -1 }).catch(() => {});
+    collections.ovpnEvents.createIndex({ createdAt: 1 }, { expireAfterSeconds: 7776000 }).catch(() => {});
+    collections.ovpnEvents.createIndex({ routerId: 1, createdAt: -1 }).catch(() => {});
+    collections.ovpnEvents.createIndex({ connectionKey: 1, createdAt: -1 }).catch(() => {});
+    collections.ovpnEvents.createIndex({ id: 1 }, { unique: true, sparse: true }).catch(() => {});
+    collections.metricsHistory.createIndex({ createdAt: 1 }, { expireAfterSeconds: 604800 }).catch(() => {});
     collections.metricsHistory.createIndex({ routerId: 1, createdAt: -1 }).catch(() => {});
-    collections.deviceTraffic.createIndex({ routerId: 1, bytes24h: -1 }).catch(() => {});
-    collections.deviceTraffic.createIndex({ routerId: 1, bytesTotal: -1 }).catch(() => {});
+    collections.apiTokens.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
     collections.authSessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
     collections.authSessions.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
     collections.loginLockouts.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
-    collections.geoip.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 604800 }).catch(() => {});
-    collections.geoip.createIndex({ ip: 1 }, { unique: true }).catch(() => {});
 
     await authCtx.hydrateFromDb();
 
@@ -635,6 +523,14 @@ if (require.main === module) {
       mikrotikManager.loadFromConfigs(hydratedDocs, ENV_FALLBACK_ROUTER);
       fallbackLoaded = true;
       console.log(`[MikroTik] Flota cargada: ${mikrotikManager.services.size} router(s) configurados.`);
+
+      try {
+        const histDocs = await collections.ovpnConnections.find({}).toArray();
+        mikrotikManager.hydrateOvpnHistory(histDocs);
+        console.log(`[OVPN] Historial hidratado: ${histDocs.length} registro(s).`);
+      } catch (histErr) {
+        console.warn('[OVPN] No se pudo hidratar historial desde MongoDB:', histErr.message);
+      }
     } catch (cfgErr) {
       console.warn('No se pudo leer mikrotik_config desde MongoDB:', cfgErr.message);
       if (!fallbackLoaded && ENV_FALLBACK_ROUTER) {
@@ -669,12 +565,12 @@ if (require.main === module) {
 
   server.listen(PORT, () => {
     console.log('=======================================================');
-    console.log(`MikroVigia v${APP_VERSION} (Modo API MikroTik) escuchando en el puerto ${PORT}`);
+    console.log(`MikroVigia OVPN v${APP_VERSION} (Modo API MikroTik) escuchando en el puerto ${PORT}`);
     console.log('=======================================================');
   });
 
   function gracefulShutdown(signal) {
-    console.log(`\nRecibida senal ${signal}, cerrando MikroVigia...`);
+    console.log(`\nRecibida senal ${signal}, cerrando MikroVigia OVPN...`);
     isShuttingDown = true;
     if (mongoRetryTimer) {
       clearTimeout(mongoRetryTimer);

@@ -1,5 +1,8 @@
+'use strict';
+
 const crypto = require('crypto');
-const { MikroTikService, buildConnectionSummary } = require('./mikrotik-service');
+const { MikroTikService } = require('./mikrotik-service');
+const { buildOvpnSummary, filterAndCompareOvpn } = require('./ovpn-parsers');
 
 function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar') {
   return {
@@ -7,68 +10,32 @@ function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar'
     routerName,
     enabled: true,
     host: '',
-    port: 8728,
-    useTls: false,
+    port: 8729,
+    useTls: true,
+    includeAnyService: true,
     status: 'unconfigured',
     lastError: null,
     lastUpdated: null,
     routerIdentity: 'MikroTik',
     system: null,
     health: [],
-    wanIp: null,
-    wanIpHistory: [],
-    netwatch: [],
-    wireguardPeers: [],
-    devices: [],
-    blacklist: { total: 0, items: [] },
-    interfaces: [],
-    interfaceEvents: [],
-    monitoredInterfaces: [],
-    summary: {
-      internetBytes: 0,
-      internalBytes: 0,
-      internetConnections: 0,
-      internalConnections: 0,
-      inboundCount: 0,
-      outboundCount: 0,
-      lateralCount: 0,
-      totalConnections: 0,
-      topTalkers: [],
-      topDestinations: [],
-      protocols: {},
-    },
-    connections: [],
-    firewallNat: [],
-    wirelessClients: [],
-    pppActive: [],
-    ipsecPeers: [],
-    eoipTunnels: [],
-    simpleQueues: [],
-    routes: [],
-    ipPools: [],
-    dnsTopDomains: [],
+    ovpnServerConfig: null,
+    ovpnProfiles: [],
+    ovpnConnections: [],
+    ovpnSummary: buildOvpnSummary([], null),
     recentMetrics: [],
   };
 }
 
-function tagItems(items, routerId, routerName) {
-  if (!Array.isArray(items)) return [];
-  return items.map((item) => ({
-    ...item,
-    sourceRouterId: routerId,
-    sourceRouterName: routerName,
-  }));
-}
-
 /**
- * Coordinates multiple MikroTikService instances and builds unified fleet views.
+ * Coordinates multiple MikroTikService instances and builds unified OVPN fleet views.
  */
 class MikroTikManager {
   constructor() {
     this.services = new Map();
     this._onUpdate = null;
-    this._onLogs = null;
-    this._onTrafficDeltas = null;
+    this._onOvpnEvents = null;
+    this._onOvpnStatePersist = null;
     this._onMetricsSample = null;
     this._onFleetChange = null;
     this._onConfigAutoUpdate = null;
@@ -80,27 +47,27 @@ class MikroTikManager {
   }
 
   setOnUpdate(cb) {
-    this._onUpdate = cb;
+    this._onUpdate = typeof cb === 'function' ? cb : null;
   }
 
-  setOnLogs(cb) {
-    this._onLogs = cb;
+  setOnOvpnEvents(cb) {
+    this._onOvpnEvents = typeof cb === 'function' ? cb : null;
   }
 
-  setOnTrafficDeltas(cb) {
-    this._onTrafficDeltas = cb;
+  setOnOvpnStatePersist(cb) {
+    this._onOvpnStatePersist = typeof cb === 'function' ? cb : null;
   }
 
   setOnMetricsSample(cb) {
-    this._onMetricsSample = cb;
+    this._onMetricsSample = typeof cb === 'function' ? cb : null;
   }
 
   setOnFleetChange(cb) {
-    this._onFleetChange = cb;
+    this._onFleetChange = typeof cb === 'function' ? cb : null;
   }
 
   setOnConfigAutoUpdate(cb) {
-    this._onConfigAutoUpdate = cb;
+    this._onConfigAutoUpdate = typeof cb === 'function' ? cb : null;
   }
 
   setOnCriticalEvent(cb) {
@@ -111,11 +78,11 @@ class MikroTikManager {
     svc.setOnUpdate((snap) => {
       if (this._onUpdate) this._onUpdate(snap);
     });
-    svc.setOnLogs((logs, meta) => {
-      if (this._onLogs) this._onLogs(logs, meta);
+    svc.setOnOvpnEvents((events, meta) => {
+      if (this._onOvpnEvents) this._onOvpnEvents(events, meta);
     });
-    svc.setOnTrafficDeltas((deltas, routerId) => {
-      if (this._onTrafficDeltas) this._onTrafficDeltas(deltas, routerId);
+    svc.setOnOvpnStatePersist((routerId, records) => {
+      if (this._onOvpnStatePersist) this._onOvpnStatePersist(routerId, records);
     });
     svc.setOnMetricsSample((sample) => {
       if (this._onMetricsSample) this._onMetricsSample(sample);
@@ -123,11 +90,9 @@ class MikroTikManager {
     svc.setOnConfigAutoUpdate((updatedSvc) => {
       if (this._onConfigAutoUpdate) this._onConfigAutoUpdate(updatedSvc);
     });
-    if (typeof svc.setOnCriticalEvent === 'function') {
-      svc.setOnCriticalEvent((event) => {
-        if (this._onCriticalEvent) this._onCriticalEvent(event);
-      });
-    }
+    svc.setOnCriticalEvent((event) => {
+      if (this._onCriticalEvent) this._onCriticalEvent(event);
+    });
   }
 
   loadFromConfigs(docs = [], envFallback = null) {
@@ -160,6 +125,23 @@ class MikroTikManager {
     }
   }
 
+  hydrateOvpnHistory(docs = []) {
+    if (!Array.isArray(docs) || docs.length === 0) return;
+    const byRouter = new Map();
+    for (const doc of docs) {
+      if (!doc) continue;
+      const rid = String(doc.routerId || 'default').trim();
+      if (!byRouter.has(rid)) byRouter.set(rid, []);
+      byRouter.get(rid).push(doc);
+    }
+    for (const [rid, items] of byRouter.entries()) {
+      const svc = this.services.get(rid);
+      if (svc && typeof svc.hydrateOvpnHistory === 'function') {
+        svc.hydrateOvpnHistory(items);
+      }
+    }
+  }
+
   getDefaultRouterId() {
     for (const [id, svc] of this.services.entries()) {
       if (svc.config.enabled !== false) return id;
@@ -185,20 +167,11 @@ class MikroTikManager {
     const state = svc.state || {};
     const sys = state.system || null;
     const displayName = cfg.name || state.routerIdentity || cfg.host || cfg.id;
+    const ovpnSummary = state.ovpnSummary || buildOvpnSummary([], null);
 
     const totalMem = Number(sys?.['total-memory']) || 0;
     const freeMem = Number(sys?.['free-memory']) || 0;
     const memUsedPct = totalMem > 0 ? Math.round(((totalMem - freeMem) / totalMem) * 100) : null;
-
-    const totalDisk = Number(sys?.['total-hdd-space']) || 0;
-    const freeDisk = Number(sys?.['free-hdd-space']) || 0;
-    const diskUsedPct = totalDisk > 0 ? Math.round(((totalDisk - freeDisk) / totalDisk) * 100) : null;
-
-    const ifaces = Array.isArray(state.interfaces) ? state.interfaces : [];
-    const monitoredIfaces = ifaces.filter((i) => i.monitored !== false && !i.disabled);
-    const wanIfaces = ifaces.filter((i) => i.isWan && !i.disabled);
-    const wanRxBps = wanIfaces.reduce((acc, i) => acc + (i.rxBps || 0), 0);
-    const wanTxBps = wanIfaces.reduce((acc, i) => acc + (i.txBps || 0), 0);
 
     return {
       ...cfg,
@@ -212,16 +185,14 @@ class MikroTikManager {
       uptime: sys?.uptime || null,
       cpuLoad: sys && sys['cpu-load'] !== undefined ? Number(sys['cpu-load']) || 0 : null,
       memUsedPct,
-      diskUsedPct,
-      wanIp: state.wanIp || null,
-      wanRxBps,
-      wanTxBps,
-      devicesCount: Array.isArray(state.devices) ? state.devices.length : 0,
-      activeConns: state.summary?.totalConnections || 0,
-      blacklistCount: state.blacklist?.total || 0,
-      wireguardCount: Array.isArray(state.wireguardPeers) ? state.wireguardPeers.length : 0,
-      interfacesUp: monitoredIfaces.filter((i) => i.running).length,
-      interfacesDown: monitoredIfaces.filter((i) => !i.running).length,
+      ovpnServerEnabled: Boolean(state.ovpnServerConfig?.enabled),
+      ovpnTotal: ovpnSummary.total || 0,
+      ovpnOnline: ovpnSummary.online || 0,
+      ovpnOffline: ovpnSummary.offline || 0,
+      ovpnDisabled: ovpnSummary.disabled || 0,
+      ovpnOperationalPct: ovpnSummary.operationalPct || 0,
+      ovpnRxBps: ovpnSummary.totalRxBps || 0,
+      ovpnTxBps: ovpnSummary.totalTxBps || 0,
     };
   }
 
@@ -289,79 +260,22 @@ class MikroTikManager {
     return createEmptySnapshot(routerId || 'default');
   }
 
-  _aggregateFleetSummary(connections, perServiceSummaries) {
-    let internetBytes = 0;
-    let internalBytes = 0;
-    let internetConnections = 0;
-    let internalConnections = 0;
-    let inboundCount = 0;
-    let outboundCount = 0;
-    let lateralCount = 0;
-    let totalConnections = 0;
-    const protocols = {};
-    const talkers = new Map();
-    const destinations = new Map();
-
-    for (const s of perServiceSummaries) {
-      if (!s) continue;
-      internetBytes += s.internetBytes || 0;
-      internalBytes += s.internalBytes || 0;
-      internetConnections += s.internetConnections || 0;
-      internalConnections += s.internalConnections || 0;
-      inboundCount += s.inboundCount || 0;
-      outboundCount += s.outboundCount || 0;
-      lateralCount += s.lateralCount || 0;
-      totalConnections += s.totalConnections || 0;
-      for (const [proto, bytes] of Object.entries(s.protocols || {})) {
-        protocols[proto] = (protocols[proto] || 0) + (bytes || 0);
-      }
-      for (const t of s.topTalkers || []) {
-        talkers.set(t.ip, (talkers.get(t.ip) || 0) + (t.bytes || 0));
-      }
-      for (const d of s.topDestinations || []) {
-        destinations.set(d.ip, (destinations.get(d.ip) || 0) + (d.bytes || 0));
-      }
-    }
-
-    const topTalkers = Array.from(talkers.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([ip, bytes]) => ({ ip, bytes }));
-
-    const topDestinations = Array.from(destinations.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([ip, bytes]) => ({ ip, bytes }));
-
-    return {
-      internetBytes,
-      internalBytes,
-      internetConnections,
-      internalConnections,
-      inboundCount,
-      outboundCount,
-      lateralCount,
-      totalConnections: totalConnections || connections.length,
-      topTalkers,
-      topDestinations,
-      protocols,
-    };
-  }
-
   _aggregateRecentMetrics(services) {
     const active = services.filter((svc) => Array.isArray(svc._metricsHistory) && svc._metricsHistory.length > 0);
     if (active.length === 0) return [];
     const maxLen = Math.min(60, Math.max(...active.map((svc) => svc._metricsHistory.length)));
     const out = [];
     for (let i = 0; i < maxLen; i++) {
-      let cpuSum = 0;
-      let memSum = 0;
-      let diskSum = 0;
+      let onlineSum = 0;
+      let offlineSum = 0;
+      let disabledSum = 0;
+      let totalSum = 0;
+      let serverOnlineSum = 0;
+      let clientOnlineSum = 0;
       let rxSum = 0;
       let txSum = 0;
-      let wanRxSum = 0;
-      let wanTxSum = 0;
-      let connsSum = 0;
+      let cpuSum = 0;
+      let memSum = 0;
       let count = 0;
       let latestTs = 0;
 
@@ -370,14 +284,16 @@ class MikroTikManager {
         const offset = hist.length - maxLen + i;
         if (offset < 0 || offset >= hist.length) continue;
         const sample = hist[offset];
-        cpuSum += sample.cpuLoad || 0;
-        memSum += sample.memUsedPct || 0;
-        diskSum += sample.diskUsedPct || 0;
+        onlineSum += sample.online || 0;
+        offlineSum += sample.offline || 0;
+        disabledSum += sample.disabled || 0;
+        totalSum += sample.total || 0;
+        serverOnlineSum += sample.serverOnline || 0;
+        clientOnlineSum += sample.clientOnline || 0;
         rxSum += sample.totalRxBps || 0;
         txSum += sample.totalTxBps || 0;
-        wanRxSum += sample.wanRxBps || 0;
-        wanTxSum += sample.wanTxBps || 0;
-        connsSum += sample.activeConns || 0;
+        cpuSum += sample.cpuLoad || 0;
+        memSum += sample.memUsedPct || 0;
         if ((sample.ts || 0) > latestTs) latestTs = sample.ts;
         count += 1;
       }
@@ -385,15 +301,16 @@ class MikroTikManager {
       if (count > 0) {
         out.push({
           ts: latestTs || Date.now(),
-          cpuLoad: Math.round(cpuSum / count),
-          memUsedPct: Math.round((memSum / count) * 10) / 10,
-          diskUsedPct: Math.round((diskSum / count) * 10) / 10,
+          online: onlineSum,
+          offline: offlineSum,
+          disabled: disabledSum,
+          total: totalSum,
+          serverOnline: serverOnlineSum,
+          clientOnline: clientOnlineSum,
           totalRxBps: rxSum,
           totalTxBps: txSum,
-          wanRxBps: wanRxSum,
-          wanTxBps: wanTxSum,
-          activeConns: connsSum,
-          interfaces: {},
+          cpuLoad: Math.round(cpuSum / count),
+          memUsedPct: Math.round((memSum / count) * 10) / 10,
         });
       }
     }
@@ -423,30 +340,10 @@ class MikroTikManager {
     let cpuCount = 0;
     let totalMem = 0;
     let freeMem = 0;
-    let totalDisk = 0;
-    let freeDisk = 0;
 
-    const wanIps = [];
-    const wanIpHistory = [];
-    const netwatch = [];
-    const wireguardPeers = [];
     const health = [];
-    const devices = [];
-    const blacklistItems = [];
-    let blacklistTotal = 0;
-    const interfaces = [];
-    const interfaceEvents = [];
-    const allConnections = [];
-    const firewallNat = [];
-    const wirelessClients = [];
-    const pppActive = [];
-    const ipsecPeers = [];
-    const eoipTunnels = [];
-    const simpleQueues = [];
-    const routes = [];
-    const ipPools = [];
-    const dnsMap = new Map();
-    const summaries = [];
+    const ovpnConnections = [];
+    const profileMap = new Map();
 
     for (const svc of services) {
       const snap = svc.getSnapshot();
@@ -466,57 +363,27 @@ class MikroTikManager {
         }
         totalMem += Number(snap.system['total-memory']) || 0;
         freeMem += Number(snap.system['free-memory']) || 0;
-        totalDisk += Number(snap.system['total-hdd-space']) || 0;
-        freeDisk += Number(snap.system['free-hdd-space']) || 0;
       }
 
-      if (snap.wanIp) wanIps.push(`${rname}: ${snap.wanIp}`);
-      wanIpHistory.push(...tagItems(snap.wanIpHistory, rid, rname));
-      netwatch.push(...tagItems(snap.netwatch, rid, rname));
-      wireguardPeers.push(...tagItems(snap.wireguardPeers, rid, rname));
-      health.push(...tagItems(snap.health, rid, rname).map((h) => ({ ...h, name: `[${rname}] ${h.name}` })));
-      devices.push(...tagItems(snap.devices, rid, rname));
-      blacklistTotal += snap.blacklist?.total || 0;
-      blacklistItems.push(...tagItems(snap.blacklist?.items, rid, rname));
-      interfaces.push(...tagItems(snap.interfaces, rid, rname));
-      interfaceEvents.push(...tagItems(snap.interfaceEvents, rid, rname));
-      allConnections.push(...tagItems(snap.connections, rid, rname));
-      firewallNat.push(...tagItems(snap.firewallNat, rid, rname));
-      wirelessClients.push(...tagItems(snap.wirelessClients, rid, rname));
-      pppActive.push(...tagItems(snap.pppActive, rid, rname));
-      ipsecPeers.push(...tagItems(snap.ipsecPeers, rid, rname));
-      eoipTunnels.push(...tagItems(snap.eoipTunnels, rid, rname));
-      simpleQueues.push(...tagItems(snap.simpleQueues, rid, rname));
-      routes.push(...tagItems(snap.routes, rid, rname));
-      ipPools.push(...tagItems(snap.ipPools, rid, rname));
-
-      for (const d of snap.dnsTopDomains || []) {
-        const existing = dnsMap.get(d.name);
-        if (existing) existing.count += d.count || 1;
-        else dnsMap.set(d.name, { ...d });
+      for (const h of snap.health || []) {
+        health.push({ ...h, name: `[${rname}] ${h.name}`, sourceRouterId: rid, sourceRouterName: rname });
       }
-      summaries.push(snap.summary);
+      for (const p of snap.ovpnProfiles || []) {
+        if (p.name && !profileMap.has(p.name)) profileMap.set(p.name, p);
+      }
+      for (const c of snap.ovpnConnections || []) {
+        ovpnConnections.push(c);
+      }
     }
-
-    const connections = allConnections
-      .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0))
-      .slice(0, 200);
-
-    const dnsTopDomains = Array.from(dnsMap.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 40);
 
     const system = onlineCount > 0 || cpuCount > 0
       ? {
           'cpu-load': cpuCount > 0 ? String(Math.round(cpuSum / cpuCount)) : '0',
           'total-memory': String(totalMem),
           'free-memory': String(freeMem),
-          'total-hdd-space': String(totalDisk),
-          'free-hdd-space': String(freeDisk),
           'board-name': `${onlineCount}/${routers.length} routers online`,
           version: `${routers.length} equipos`,
           uptime: 'Flota',
-          'architecture-name': 'Multi-Router',
         }
       : null;
 
@@ -531,70 +398,24 @@ class MikroTikManager {
       routerIdentity,
       system,
       health: health.slice(0, 40),
-      wanIp: wanIps.length ? wanIps.join(' · ') : null,
-      wanIpHistory: wanIpHistory.slice(0, 30),
-      netwatch,
-      wireguardPeers,
-      devices,
-      blacklist: { total: blacklistTotal, items: blacklistItems.slice(0, 200) },
-      interfaces,
-      interfaceEvents: interfaceEvents
-        .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
-        .slice(0, 50),
-      monitoredInterfaces: [],
-      summary: this._aggregateFleetSummary(allConnections, summaries),
-      connections,
-      firewallNat: firewallNat.slice(0, 100),
-      wirelessClients,
-      pppActive,
-      ipsecPeers,
-      eoipTunnels,
-      simpleQueues: simpleQueues.slice(0, 80),
-      routes: routes.slice(0, 80),
-      ipPools,
-      dnsTopDomains,
+      ovpnServerConfig: null,
+      ovpnProfiles: Array.from(profileMap.values()),
+      ovpnConnections,
+      ovpnSummary: buildOvpnSummary(ovpnConnections, null),
       recentMetrics: this._aggregateRecentMetrics(services),
     };
   }
 
-  filterConnections(routerId, filters = {}) {
+  compareOvpn(routerId, filters = {}) {
     if (routerId === 'all') {
-      const direction = typeof filters.direction === 'string' ? filters.direction.trim() : '';
-      const srcIp = typeof filters.srcIp === 'string' ? filters.srcIp.trim() : '';
-      const dstIp = typeof filters.dstIp === 'string' ? filters.dstIp.trim() : '';
-      const protocol = typeof filters.protocol === 'string' ? filters.protocol.trim().toLowerCase() : '';
-      const port = typeof filters.port === 'string' || typeof filters.port === 'number' ? String(filters.port).trim() : '';
-
-      const merged = [];
-      for (const svc of this.services.values()) {
-        const res = svc.filterConnections({ direction, srcIp, dstIp, protocol, port });
-        const rname = svc.config.name || svc.state.routerIdentity || svc.config.id;
-        for (const c of res.connections) {
-          merged.push({ ...c, sourceRouterId: svc.config.id, sourceRouterName: rname });
-        }
-      }
-      const sorted = merged
-        .filter((c) => {
-          if (direction && direction !== 'all' && c.direction !== direction) return false;
-          if (protocol && protocol !== 'all' && c.protocol !== protocol) return false;
-          if (srcIp && !c.srcIp.includes(srcIp)) return false;
-          if (dstIp && !c.dstIp.includes(dstIp)) return false;
-          if (port && c.srcPort !== port && c.dstPort !== port) return false;
-          return true;
-        })
-        .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0));
-      return {
-        connections: sorted.slice(0, 200),
-        totalMatched: sorted.length,
-        summary: buildConnectionSummary(sorted),
-      };
+      const fleet = this.getFleetSnapshot();
+      return filterAndCompareOvpn(fleet.ovpnConnections, filters);
     }
-
     const svc = this.getService(routerId);
     if (!svc) {
-      return { connections: [], totalMatched: 0, summary: createEmptySnapshot().summary };
+      return filterAndCompareOvpn([], filters);
     }
-    return svc.filterConnections(filters);
+    return svc.compareOvpn(filters);
   }
 
   getMetricsHistory(routerId, rangeMs = 15 * 60 * 1000) {

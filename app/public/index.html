@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v2.2 — Centro de Monitorización MikroTik API</title>
-  <link rel="stylesheet" href="vendor/leaflet/leaflet.css"/>
-  <script src="vendor/leaflet/leaflet.js"></script>
+  <title>MikroVigia OVPN — Monitorización y Comparativa OpenVPN MikroTik API</title>
+  <script src="vendor/chart.umd.min.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <!-- Modal de Acceso -->
-  <div id="loginModal" class="login-overlay active" role="dialog" aria-modal="true" aria-label="Acceso a MikroVigia">
+  <div id="loginModal" class="login-overlay active" role="dialog" aria-modal="true" aria-label="Acceso a MikroVigia OVPN">
     <div class="login-panel">
       <div class="login-icon">
         <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-          <circle cx="12" cy="11" r="3"></circle>
+          <path d="M9 12l2 2 4-4"></path>
         </svg>
       </div>
-      <h2>MikroVigia</h2>
-      <p>Centro Visual de Monitorización para MikroTik RouterOS (API)</p>
+      <h2>MikroVigia <span class="brand-ovpn-tag">OVPN</span></h2>
+      <p>Auditoría Operativa, Comparativa Online/Offline y Última Conexión vía API MikroTik</p>
       <form id="loginForm">
         <input type="password" id="loginPassword" placeholder="Contrasena de acceso" autocomplete="current-password" required />
-        <button type="submit" id="btnLogin" class="btn btn-primary">Entrar al Panel</button>
+        <button type="submit" id="btnLogin" class="btn btn-primary">Entrar al Panel OVPN</button>
       </form>
       <p id="loginError" class="login-error"></p>
     </div>
@@ -33,14 +32,14 @@
     <header class="navbar">
       <div class="brand">
         <div class="logo-icon">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-            <polyline points="9 12 11 14 15 10"></polyline>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v2.1</span></h1>
-          <p class="subtitle">Equipos, Tráfico, Radar y Logs vía API MikroTik</p>
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">OVPN v1.0</span></h1>
+          <p class="subtitle">Análisis de Túneles OpenVPN, Comparativa Online/Offline y Última Conexión (API MikroTik)</p>
         </div>
       </div>
 
@@ -50,1340 +49,643 @@
           <span class="status-text">Conectando...</span>
         </div>
 
-        <div class="router-switcher" id="apiStatusBanner" title="Selecciona el router activo o gestiona tu flota MikroTik">
+        <div class="router-switcher" id="apiStatusBanner" title="Selecciona el router MikroTik activo o vista de flota">
           <span class="api-dot" id="apiStatusDot"></span>
           <select id="routerSelector" class="router-select" aria-label="Seleccionar router MikroTik">
             <option value="default">API: Sin configurar</option>
           </select>
-          <button type="button" class="router-manage-btn" id="btnManageRouters" title="Gestionar routers MikroTik (añadir, editar, TLS)">⚙️</button>
+          <button type="button" class="router-manage-btn" id="btnManageRouters" title="Gestionar routers MikroTik">⚙️</button>
         </div>
 
         <div class="refresh-rate-control" title="Intervalo de refresco de la interfaz">
           <span class="refresh-rate-label">↻</span>
           <select id="refreshIntervalSelect" class="refresh-rate-select" aria-label="Tiempo de refresco">
             <option value="5000">5 seg</option>
+            <option value="15000">15 seg</option>
+            <option value="60000">1 min</option>
             <option value="300000">5 min</option>
-            <option value="600000">10 min</option>
-            <option value="1800000">30 min</option>
           </select>
         </div>
 
-        <button type="button" class="btn btn-secondary" id="btnQuickGuide" title="Guia rapida para conectar tu MikroTik por API">
-          📖 Primeros Pasos
+        <button type="button" class="btn btn-secondary" id="btnQuickGuide" title="Comandos RouterOS para monitorizar OpenVPN">
+          📖 Guía OVPN
         </button>
 
         <div class="dropdown">
           <button type="button" class="btn btn-secondary" id="btnMenuToggle" aria-label="Abrir menú de opciones" aria-haspopup="true">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
-            Opciones
+            Opciones ▾
           </button>
           <div class="dropdown-menu" id="dropdownMenu">
             <button type="button" class="dropdown-item" id="btnApiConfigOpen">🔌 Gestionar Routers MikroTik</button>
-            <button type="button" class="dropdown-item" id="btnGuide">📖 Guia de Comandos RouterOS</button>
-            <button type="button" class="dropdown-item" id="btnLoadDemoMenu">✨ Cargar Datos de Ejemplo</button>
+            <button type="button" class="dropdown-item" id="btnGuide">📖 Comandos RouterOS API OVPN</button>
+            <button type="button" class="dropdown-item" id="btnLoadDemoMenu">✨ Activar / Salir Modo Demo</button>
             <div class="dropdown-divider"></div>
-            <button type="button" class="dropdown-item" id="btnSettings">⚙️ Ajustes y Radar Mundial</button>
-            <button type="button" class="dropdown-item" id="btnAlias">🏷️ Alias de Puertos</button>
             <button type="button" class="dropdown-item" id="btnTokensOpen">🔑 API Keys (Tokens)</button>
-            <button type="button" class="dropdown-item" id="btnHistory">🕰️ Buscador Historico (DB)</button>
-            <button type="button" class="dropdown-item" id="btnExportCsv">📥 Exportar Logs (CSV)</button>
+            <button type="button" class="dropdown-item" id="btnExportCsvMenu">📥 Exportar Comparativa (CSV)</button>
             <button type="button" class="dropdown-item" id="btnSocMode">🖥️ Pantalla Completa</button>
-            <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Activar Alertas de Sonido</button>
+            <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Alertas de Desconexión</button>
             <div class="dropdown-divider"></div>
-            <button type="button" class="dropdown-item text-danger" id="btnClearLogs">🗑️ Vaciar Panel Actual</button>
-            <button type="button" class="dropdown-item text-danger" id="btnLogout">🚪 Cerrar Sesion</button>
+            <button type="button" class="dropdown-item text-danger" id="btnLogout">🚪 Cerrar Sesión</button>
             <button type="button" class="dropdown-item text-danger" id="btnLogoutAll">🔒 Cerrar Todas las Sesiones</button>
           </div>
         </div>
       </div>
     </header>
 
-    <!-- Barra de Navegacion Principal (4 Pestanas Unificadas) -->
+    <!-- Barra Demo Banner (si esta activo) -->
+    <div class="demo-banner hidden" id="demoBanner">
+      <span>✨ <strong>Modo Demo activo</strong> — Mostrando 12 conexiones OpenVPN simuladas (usuarios server + túneles client) para explorar la comparativa y última conexión.</span>
+      <button type="button" class="btn btn-secondary btn-xs" id="btnExitDemo">Salir de Demo</button>
+    </div>
+
+    <!-- Barra de Navegacion Principal (4 Pestanas) -->
     <nav class="main-tabs-bar" id="mainTabsBar" role="tablist">
       <button type="button" class="main-tab active" data-tab="overview" role="tab" aria-selected="true">
-        <span class="tab-icon">🌐</span>
-        <span>Resumen &amp; Radar</span>
+        <span class="tab-icon">🛡️</span>
+        <span>Resumen &amp; Operativas</span>
+        <span class="tab-badge badge-green" id="tabBadgeOnline">0</span>
       </button>
-      <button type="button" class="main-tab" data-tab="devices" role="tab" aria-selected="false">
-        <span class="tab-icon">💻</span>
-        <span>Equipos de la Red</span>
-        <span class="tab-badge" id="tabBadgeDevices">0</span>
+      <button type="button" class="main-tab" data-tab="compare" role="tab" aria-selected="false">
+        <span class="tab-icon">⚖️</span>
+        <span>Comparativa Online vs Offline</span>
+        <span class="tab-badge" id="tabBadgeTotal">0</span>
       </button>
-      <button type="button" class="main-tab" data-tab="traffic" role="tab" aria-selected="false">
-        <span class="tab-icon">📡</span>
-        <span>Tráfico &amp; Interfaces</span>
-        <span class="tab-badge" id="tabBadgeTraffic">0</span>
+      <button type="button" class="main-tab" data-tab="audit" role="tab" aria-selected="false">
+        <span class="tab-icon">🕒</span>
+        <span>Última Conexión &amp; Auditoría</span>
+        <span class="tab-badge badge-amber" id="tabBadgeOffline">0</span>
       </button>
-      <button type="button" class="main-tab" data-tab="logs" role="tab" aria-selected="false">
+      <button type="button" class="main-tab" data-tab="events" role="tab" aria-selected="false">
         <span class="tab-icon">📜</span>
-        <span>Logs &amp; Sistema</span>
-        <span class="tab-badge" id="tabBadgeLogs">0</span>
+        <span>Eventos &amp; Logs OVPN</span>
+        <span class="tab-badge" id="tabBadgeEvents">0</span>
       </button>
     </nav>
 
     <!-- =================================================================== -->
-    <!-- PESTANA 1: RESUMEN & RADAR                                          -->
+    <!-- PESTANA 1: RESUMEN & OPERATIVAS                                     -->
     <!-- =================================================================== -->
     <section class="tab-panel active" id="panel-overview" data-tab-panel="overview">
-      <!-- Tarjeta de Bienvenida para Principiantes -->
+      <!-- Tarjeta de Bienvenida -->
       <div class="welcome-card" id="welcomeCard">
         <div class="welcome-top">
           <div>
-            <h3>👋 Bienvenido a MikroVigia v2.1 — Conecta tu MikroTik por API</h3>
-            <p>Observa equipos conectados, tráfico por interfaz en tiempo real, conexiones activas, bloqueos del firewall y salud del router sin necesidad de Syslog ni scripts externos.</p>
+            <h3>👋 Bienvenido a MikroVigia OVPN — Control total de tus túneles OpenVPN</h3>
+            <p>Analiza todas las conexiones OVPN operativas en tiempo real, compara las existentes (en línea vs fuera de línea) y audita la fecha y motivo de la última conexión directamente desde la API binaria de RouterOS.</p>
           </div>
-          <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida">&times;</button>
-        </div>
-        <div class="welcome-steps">
-          <div class="welcome-step">
-            <span class="step-num">1</span>
-            <div>
-              <strong>Habilita la API en tu MikroTik</strong>
-              <p>Crea un usuario de solo lectura (<code>read,api</code>) en RouterOS desde la guía integrada.</p>
-            </div>
-          </div>
-          <div class="welcome-step">
-            <span class="step-num">2</span>
-            <div>
-              <strong>Introduce la IP y credenciales</strong>
-              <p>Pulsa en <em>Configurar API MikroTik</em> para empezar a capturar inventario, tráfico y logs.</p>
-            </div>
-          </div>
-          <div class="welcome-step">
-            <span class="step-num">3</span>
-            <div>
-              <strong>¿Aún no conectas el router?</strong>
-              <p>Carga un paquete de eventos de ejemplo para explorar el Radar y los gráficos al instante.</p>
-            </div>
-          </div>
+          <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar bienvenida">&times;</button>
         </div>
         <div class="welcome-actions">
-          <button type="button" class="btn btn-primary" id="btnWelcomeConfigApi">🔌 Configurar API MikroTik</button>
-          <button type="button" class="btn btn-secondary" id="btnWelcomeGuide">📖 Ver Comandos RouterOS</button>
-          <button type="button" class="btn btn-secondary" id="btnWelcomeDemo">✨ Cargar Datos de Ejemplo</button>
+          <button type="button" class="btn btn-primary" id="btnWelcomeConfigApi">🔌 Conectar Router MikroTik</button>
+          <button type="button" class="btn btn-secondary" id="btnWelcomeGuide">📖 Ver Permisos RouterOS</button>
+          <button type="button" class="btn btn-secondary" id="btnWelcomeDemo">✨ Cargar Datos Demo OVPN</button>
         </div>
       </div>
 
-      <!-- Flota Multi-Router (visible cuando hay 2+ routers) -->
+      <!-- Flota Multi-Router -->
       <section class="fleet-overview hidden" id="fleetOverviewSection">
         <div class="fleet-overview-header">
           <div class="fleet-overview-title-wrap">
-            <h3>🛰️ Flota de Routers MikroTik</h3>
+            <h3>🛰️ Flota de Routers OVPN</h3>
             <span class="tab-badge" id="fleetSummaryBadge">0/0 online</span>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnFleetAddRouter">+ Añadir Router</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="btnFleetAddRouter">+ Añadir Router</button>
         </div>
         <div class="fleet-cards-grid" id="fleetCardsGrid"></div>
       </section>
 
-      <!-- Salud y Parametros del Router (API MikroTik) -->
-      <details class="telemetry-collapsible router-health-top" id="apiRouterHealthPanel" open>
-        <summary class="telemetry-summary">
-          <span class="telemetry-summary-title">
-            <span class="telemetry-chevron" aria-hidden="true">▾</span>
-            <svg class="telemetry-summary-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="3" width="20" height="8" rx="2" ry="2"></rect>
-              <rect x="2" y="13" width="20" height="8" rx="2" ry="2"></rect>
-              <line x1="6" y1="7" x2="6.01" y2="7"></line>
-              <line x1="6" y1="17" x2="6.01" y2="17"></line>
-            </svg>
-            <span>Salud del Router (API MikroTik)</span>
-          </span>
-          <span class="telemetry-summary-hint">CPU, RAM, Disco, Uptime, IP WAN, Netwatch, WireGuard y Sensores</span>
-        </summary>
-        <div class="telemetry-grid">
-          <div class="telemetry-card router-health-primary">
-            <div class="tel-card-top">
-              <span class="tel-title-wrap">
-                <span class="tel-title-icon" aria-hidden="true">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-                  </svg>
-                </span>
-                <span class="tel-title">Recursos del Router</span>
-              </span>
-              <span class="tel-badge-neutral tel-arch-pill" id="apiRouterArch">--</span>
-            </div>
-            <div class="tel-health-stats">
-              <div class="health-stat-tile" id="apiRouterCpuTile">
-                <span class="tel-k">CPU</span>
-                <strong class="health-stat-val mono" id="apiRouterCpu">--</strong>
-                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterCpuBar"></div></div>
-                <span class="health-stat-sub mono" id="apiRouterCpuSub">--</span>
-              </div>
-              <div class="health-stat-tile" id="apiRouterMemTile">
-                <span class="tel-k">RAM</span>
-                <strong class="health-stat-val mono" id="apiRouterMem">--</strong>
-                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterMemBar"></div></div>
-                <span class="health-stat-sub mono" id="apiRouterMemSub">--</span>
-              </div>
-              <div class="health-stat-tile" id="apiRouterDiskTile">
-                <span class="tel-k">Disco</span>
-                <strong class="health-stat-val mono" id="apiRouterDisk">--</strong>
-                <div class="health-bar-track"><div class="health-bar-fill" id="apiRouterDiskBar"></div></div>
-                <span class="health-stat-sub mono" id="apiRouterDiskSub">--</span>
-              </div>
-            </div>
-            <div class="router-sparklines-row">
-              <div class="sparkline-box" id="sparkCpuBox">
-                <div class="sparkline-header">
-                  <span class="sparkline-lbl"><span class="spark-live-dot cpu" aria-hidden="true"></span>CPU</span>
-                  <span class="sparkline-val mono" id="sparkCpuNow">--</span>
-                </div>
-                <canvas id="routerSparklineCpu" width="180" height="42"></canvas>
-                <div class="sparkline-foot">
-                  <span class="sparkline-meta">En vivo</span>
-                  <span class="sparkline-meta mono" id="sparkCpuPeak">máx --</span>
-                </div>
-              </div>
-              <div class="sparkline-box" id="sparkWanBox">
-                <div class="sparkline-header">
-                  <span class="sparkline-lbl"><span class="spark-live-dot wan" aria-hidden="true"></span>WAN</span>
-                  <span class="sparkline-val mono" id="sparkWanNow">--</span>
-                </div>
-                <canvas id="routerSparklineWan" width="180" height="42"></canvas>
-                <div class="sparkline-foot">
-                  <span class="sparkline-meta mono" id="sparkWanSplit">↓ -- · ↑ --</span>
-                  <span class="sparkline-meta mono" id="sparkWanPeak">máx --</span>
-                </div>
-              </div>
-            </div>
-            <div class="tel-meta router-health-footer">
-              <span class="router-uptime-wrap">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <polyline points="12 6 12 12 16 14"></polyline>
-                </svg>
-                Uptime <strong class="mono" id="apiRouterUptime">--</strong>
-              </span>
-              <span class="router-version-pill mono" id="apiRouterVersion">--</span>
-            </div>
-          </div>
-
-          <div class="telemetry-card">
-            <div class="tel-card-top">
-              <span class="tel-title">🌐 IP WAN Pública</span>
-              <span class="tel-status-pill unknown" id="apiRouterWanBadge">API</span>
-            </div>
-            <div class="tel-main-value mono" id="apiRouterWanIp">Sin detectar</div>
-            <div class="tel-meta">
-              <span>Modelo: <strong id="apiRouterBoard">--</strong></span>
-              <button type="button" class="tel-link-btn" id="apiRouterWanChanges" title="Ver historial de cambios de IP WAN">0 cambios</button>
-            </div>
-          </div>
-
-          <div class="telemetry-card">
-            <div class="tel-card-top">
-              <span class="tel-title">📡 Netwatch &amp; VPN WireGuard</span>
-              <button type="button" class="tel-badge-neutral tel-link-btn" id="apiRouterWireguardBadge" title="Ver detalle de túneles VPN">WG: 0 peers</button>
-            </div>
-            <div id="apiRouterNetwatch" class="api-list">
-              <div class="muted">Sin sondas Netwatch configuradas</div>
-            </div>
-            <div id="apiRouterWireguardList" class="api-list wg-mini-list"></div>
-          </div>
-
-          <div class="telemetry-card">
-            <div class="tel-card-top">
-              <span class="tel-title">🌡️ Sensores &amp; Address-Lists</span>
-              <button type="button" class="tel-badge-danger tel-link-btn" id="apiRouterBlacklistBadge" title="Ver Address-Lists bloqueadas">BL: 0 IPs</button>
-            </div>
-            <div id="apiRouterSensors" class="api-list">
-              <div class="muted">Sin sensores disponibles</div>
-            </div>
-          </div>
+      <!-- Estado del Router y Servidor OVPN -->
+      <div class="server-status-bar" id="ovpnServerStatusBar">
+        <div class="srv-item">
+          <span class="srv-label">Router / Identidad</span>
+          <strong id="srvIdentity">--</strong>
         </div>
-      </details>
-
-      <!-- 4 Metricas Clave -->
-      <section class="metrics-grid">
-        <div class="metric-card cyan">
-          <div class="metric-icon">📊</div>
-          <div class="metric-content">
-            <span class="metric-label">Eventos / Logs</span>
-            <span class="metric-value" id="statTotal">0</span>
-          </div>
+        <div class="srv-item">
+          <span class="srv-label">Servidor OVPN</span>
+          <strong id="srvEnabled">--</strong>
         </div>
-        <div class="metric-card red">
-          <div class="metric-icon">🛡️</div>
-          <div class="metric-content">
-            <span class="metric-label">Bloqueos Firewall</span>
-            <span class="metric-value" id="statFirewall">0</span>
-          </div>
+        <div class="srv-item">
+          <span class="srv-label">Puerto / Protocolo</span>
+          <strong class="mono" id="srvPortProto">--</strong>
         </div>
-        <div class="metric-card blue">
-          <div class="metric-icon">💻</div>
-          <div class="metric-content">
-            <span class="metric-label">Equipos Detectados</span>
-            <span class="metric-value" id="statDevices">0</span>
-          </div>
+        <div class="srv-item">
+          <span class="srv-label">Certificado / Auth</span>
+          <strong class="mono" id="srvCertAuth">--</strong>
         </div>
-        <div class="metric-card amber">
-          <div class="metric-icon">⚠️</div>
-          <div class="metric-content">
-            <span class="metric-label">Alertas / Errores</span>
-            <span class="metric-value" id="statWarnings">0</span>
-          </div>
+        <div class="srv-item">
+          <span class="srv-label">CPU / RAM Router</span>
+          <strong class="mono" id="srvCpuMem">--</strong>
         </div>
-      </section>
-
-      <!-- Radar Mundial + Top IPs Bloqueadas -->
-      <section class="threat-hero-grid">
-        <div class="chart-card radar-hero-card">
-          <div class="chart-header radar-header">
-            <h4>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/>
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-              </svg>
-              Radar Mundial de Intentos Externos
-            </h4>
-            <div class="radar-controls">
-              <span class="radar-legend-item"><span class="legend-dot crit"></span>Critico</span>
-              <span class="radar-legend-item"><span class="legend-dot warn"></span>Firewall Drop / Blacklist</span>
-              <span class="radar-counter-pill" id="radarThreatCount">0 IPs externas</span>
-              <select id="radarArcTtl" class="radar-ttl-select" title="Duracion de las lineas activas">
-                <option value="5">⏱ 5 min</option>
-                <option value="10" selected>⏱ 10 min</option>
-                <option value="15">⏱ 15 min</option>
-                <option value="30">⏱ 30 min</option>
-              </select>
-              <button type="button" class="btn-radar-reset" id="btnResetRadar" title="Centrar mapa">⌖ Centrar</button>
-            </div>
-          </div>
-          <div class="radar-countries-bar" id="radarTopCountries">
-            <span class="radar-countries-label">Top Paises:</span>
-            <span class="radar-countries-empty">Esperando trafico externo...</span>
-          </div>
-          <div class="chart-body radar-body">
-            <div id="worldMap" class="world-map-canvas"></div>
-          </div>
-        </div>
-
-        <div class="chart-card top-ips-card">
-          <div class="chart-header top-ips-header">
-            <div class="top-ips-title-row">
-              <h4>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                </svg>
-                Top IPs Bloqueadas
-              </h4>
-              <span class="top-ips-window-badge">API + Logs</span>
-            </div>
-            <div class="ip-filter-tabs" id="ipScopeTabs" role="tablist">
-              <button type="button" class="ip-tab active" data-ip-scope="all">Todas <span class="ip-tab-count" id="ipCountAll">0</span></button>
-              <button type="button" class="ip-tab" data-ip-scope="external">🌍 Externas <span class="ip-tab-count" id="ipCountExt">0</span></button>
-              <button type="button" class="ip-tab" data-ip-scope="internal">🏠 Internas <span class="ip-tab-count" id="ipCountInt">0</span></button>
-            </div>
-          </div>
-          <div class="chart-body top-ips-body" id="topAttackersBody">
-            <div class="empty-placeholder">Esperando eventos de Firewall o Address-List...</div>
-          </div>
-        </div>
-      </section>
-    </section>
-
-    <!-- =================================================================== -->
-    <!-- PESTANA 2: EQUIPOS DE LA RED                                        -->
-    <!-- =================================================================== -->
-    <section class="tab-panel" id="panel-devices" data-tab-panel="devices">
-      <div class="section-intro-bar">
-        <div>
-          <h2>💻 Equipos Detectados en tu Red</h2>
-          <p>Inventario unificado desde DHCP Leases, tabla ARP, conexiones activas y logs de MikroTik, junto con su consumo acumulado (24h). Haz clic en cualquier equipo para asignarle nombre e icono.</p>
-        </div>
-        <div class="devices-search-wrap">
-          <input type="text" id="deviceSearchInput" class="form-input" placeholder="Buscar por nombre, IP o MAC...">
+        <div class="srv-item">
+          <span class="srv-label">Último Sondeo API</span>
+          <strong id="srvLastUpdated">--</strong>
         </div>
       </div>
 
-      <div class="devices-summary-strip">
-        <div class="summary-pill cyan">
-          <span>Total equipos</span>
-          <strong id="devStatTotal">0</strong>
+      <!-- 6 Tarjetas KPI -->
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Total Existentes</span>
+          <strong class="kpi-value" id="kpiTotal">0</strong>
+          <span class="kpi-sub" id="kpiTotalBreakdown">0 server · 0 client</span>
         </div>
-        <div class="summary-pill green">
-          <span>🟢 Activos / Online</span>
-          <strong id="devStatNew">0</strong>
+        <div class="kpi-card kpi-green">
+          <span class="kpi-label">Operativas (En Línea)</span>
+          <strong class="kpi-value text-success" id="kpiOnline">0</strong>
+          <span class="kpi-sub" id="kpiOperationalPct">0% operatividad</span>
         </div>
-        <div class="summary-pill red">
-          <span>🛡️ Con bloqueos recientes</span>
-          <strong id="devStatBlocked">0</strong>
+        <div class="kpi-card kpi-red">
+          <span class="kpi-label">Fuera de Línea</span>
+          <strong class="kpi-value text-danger" id="kpiOffline">0</strong>
+          <span class="kpi-sub" id="kpiOfflineBreakdown">0 server · 0 client</span>
         </div>
-        <div class="summary-pill blue">
-          <span>📡 Con MAC (DHCP / ARP)</span>
-          <strong id="devStatDhcp">0</strong>
+        <div class="kpi-card kpi-muted">
+          <span class="kpi-label">Deshabilitadas</span>
+          <strong class="kpi-value" id="kpiDisabled">0</strong>
+          <span class="kpi-sub">Secrets o interfaces desact.</span>
         </div>
-      </div>
-
-      <div class="devices-controls-bar">
-        <div class="device-filter-chips" id="deviceFilterChips" role="tablist">
-          <button type="button" class="chip active" data-dev-filter="all">Todos</button>
-          <button type="button" class="chip" data-dev-filter="online">🟢 Online</button>
-          <button type="button" class="chip" data-dev-filter="blocked">🛡️ Con bloqueos</button>
-          <button type="button" class="chip" data-dev-filter="dhcp">📡 DHCP</button>
-          <button type="button" class="chip" data-dev-filter="arp">🔗 ARP</button>
-          <button type="button" class="chip" data-dev-filter="wifi">📶 Wi-Fi</button>
+        <div class="kpi-card kpi-cyan">
+          <span class="kpi-label">Tráfico OVPN en Vivo</span>
+          <strong class="kpi-value mono" id="kpiTraffic">0 bps</strong>
+          <span class="kpi-sub mono" id="kpiTrafficSplit">↓ 0 · ↑ 0</span>
         </div>
-        <div class="device-sort-wrap">
-          <label for="deviceSortSelect">Ordenar:</label>
-          <select id="deviceSortSelect" class="time-select">
-            <option value="traffic">Mayor tráfico 24h</option>
-            <option value="recent">Visto recientemente</option>
-            <option value="ip">Dirección IP</option>
-            <option value="name">Nombre / Alias</option>
-          </select>
+        <div class="kpi-card kpi-amber">
+          <span class="kpi-label">Inactivas &gt; 7 días</span>
+          <strong class="kpi-value text-amber" id="kpiStale">0</strong>
+          <span class="kpi-sub" id="kpiNeverCount">0 nunca conectadas</span>
         </div>
       </div>
 
-      <div class="devices-grid" id="devicesGrid">
-        <div class="empty-card">
-          <h4>Aún no se han detectado equipos locales</h4>
-          <p>Conecta la API de tu MikroTik (o carga los datos de ejemplo desde Resumen) para ver tus dispositivos DHCP/ARP y su consumo.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- =================================================================== -->
-    <!-- PESTANA 3: TRAFICO & INTERFACES (UNIFICADA API + FLUJOS)            -->
-    <!-- =================================================================== -->
-    <section class="tab-panel" id="panel-traffic" data-tab-panel="traffic">
-      <div class="api-subtabs" id="apiSubtabs">
-        <button type="button" class="api-subtab active" data-subtab="wan-lan">🌍 Tráfico &amp; Flujos (WAN / LAN)</button>
-        <button type="button" class="api-subtab" data-subtab="interfaces">🔌 Por Interfaces</button>
-        <button type="button" class="api-subtab" data-subtab="security">🛡️ NAT &amp; VPN</button>
-        <button type="button" class="api-subtab" data-subtab="network-services">📶 Wi-Fi, DHCP &amp; Red</button>
-        <button type="button" class="btn-secondary mv-ml-auto" id="btnApiRefresh">🔄 Actualizar</button>
-      </div>
-
-      <!-- Sub-vista 1: Internet (WAN) vs Red Interna (LAN) + Flujos -->
-      <div class="api-subpanel active" id="subpanel-wan-lan">
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">Tráfico hacia/desde Internet (WAN)</div>
-            <div class="kpi-value" id="apiKpiInternetBytes">0 B</div>
-            <div class="kpi-sub" id="apiKpiInternetConns">0 conexiones activas</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Tráfico Red Interna (LAN)</div>
-            <div class="kpi-value" id="apiKpiInternalBytes">0 B</div>
-            <div class="kpi-sub" id="apiKpiInternalConns">0 conexiones activas</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Total Conexiones Activas</div>
-            <div class="kpi-value" id="apiKpiTotalConns">0</div>
-            <div class="kpi-sub" id="apiKpiLastUpdated">Sin datos</div>
-          </div>
-        </div>
-
-        <!-- 3 Tarjetas de Direccion del Trafico -->
-        <div class="direction-grid mv-mt-14">
-          <div class="direction-card inbound">
-            <div class="dir-top">
-              <span class="dir-icon">⬇️</span>
-              <div>
-                <h4>Entrante (Internet &rarr; Casa)</h4>
-                <p>Conexiones o intentos que llegan desde Internet hacia tu red.</p>
-              </div>
-            </div>
-            <div class="dir-stats">
-              <strong id="dirInboundCount">0</strong>
-              <span id="dirInboundPct">0%</span>
-            </div>
-            <div class="dir-bar"><div class="dir-bar-fill" id="dirInboundBar"></div></div>
-          </div>
-
-          <div class="direction-card outbound">
-            <div class="dir-top">
-              <span class="dir-icon">⬆️</span>
-              <div>
-                <h4>Saliente (Casa &rarr; Internet)</h4>
-                <p>Conexiones iniciadas por tus equipos locales hacia servidores externos.</p>
-              </div>
-            </div>
-            <div class="dir-stats">
-              <strong id="dirOutboundCount">0</strong>
-              <span id="dirOutboundPct">0%</span>
-            </div>
-            <div class="dir-bar"><div class="dir-bar-fill" id="dirOutboundBar"></div></div>
-          </div>
-
-          <div class="direction-card lateral">
-            <div class="dir-top">
-              <span class="dir-icon">↔️</span>
-              <div>
-                <h4>Lateral (Dentro de la Red)</h4>
-                <p>Tráfico entre tus propios dispositivos locales o distintas VLANs.</p>
-              </div>
-            </div>
-            <div class="dir-stats">
-              <strong id="dirLateralCount">0</strong>
-              <span id="dirLateralPct">0%</span>
-            </div>
-            <div class="dir-bar"><div class="dir-bar-fill" id="dirLateralBar"></div></div>
-          </div>
-        </div>
-
-        <div class="api-two-col mv-mt-14">
-          <div class="panel-card">
-            <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
-              <div>
-                <h3 class="mv-m-0">🔝 Consumo por Equipo</h3>
-                <div class="muted mv-text-xs mv-mt-2" id="apiDeviceTrafficWindow">Ventana 24h</div>
-              </div>
-              <div class="mv-flex-center mv-gap-6 mv-flex-wrap">
-                <button type="button" class="btn btn-sm active" id="btnTraffic24h">24h</button>
-                <button type="button" class="btn btn-sm" id="btnTrafficTotal">Total Histórico</button>
-                <button type="button" class="btn btn-sm" id="btnTrafficReset" title="Reiniciar contadores">🗑️ Reiniciar</button>
-              </div>
-            </div>
-            <div id="apiTopTalkers" class="api-list"></div>
-          </div>
-          <div class="panel-card">
-            <h3>🎯 Top Destinos (En Vivo)</h3>
-            <div id="apiTopDestinations" class="api-list"></div>
-          </div>
-        </div>
-
-        <!-- Protocolos y Servicios en Lenguaje Humano -->
-        <div class="analytics-row mv-mt-14">
-          <div class="chart-card">
-            <div class="chart-header">
-              <h4>📦 Distribución por Protocolo (Conexiones Activas)</h4>
-            </div>
-            <div class="chart-body">
-              <canvas id="protocolsChart"></canvas>
-            </div>
-          </div>
-
-          <div class="chart-card">
-            <div class="chart-header">
-              <h4>🎯 Servicios y Puertos más Usados</h4>
-            </div>
-            <div class="chart-body services-list-body" id="topServicesList">
-              <div class="empty-placeholder">Sin datos de servicios todavía.</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Mapa de Calor Horario (Heatmap 24h) -->
-        <div class="chart-card heatmap-card mv-mt-14">
-          <div class="chart-header">
-            <h4>🔥 Mapa de Calor Horario (Últimas 24 horas)</h4>
-            <span class="flow-subtitle">Actividad detectada por franja horaria en logs y eventos</span>
-          </div>
-          <div class="heatmap-wrapper" id="heatmapContainer">
-            <div class="empty-placeholder">Esperando eventos para construir el mapa de calor...</div>
-          </div>
-        </div>
-
-        <!-- Conexiones Activas en Vivo (Filtro directo) -->
-        <div class="panel-card mv-mt-14" id="liveConnectionsCard">
-          <div class="live-conn-header">
+      <!-- Graficos -->
+      <div class="charts-grid">
+        <div class="panel-card">
+          <div class="panel-card-header">
             <div>
-              <h3 class="mv-m-0">⚡ Conexiones Activas en Vivo</h3>
-              <div class="muted mv-text-sm mv-mt-2" id="liveConnCount">0 conexiones mostradas</div>
+              <h3>📈 Evolución Online vs Offline y Tráfico OVPN</h3>
+              <p class="panel-sub">Sesiones operativas frente a caídas y ancho de banda agregado</p>
             </div>
-            <div class="live-conn-filters">
-              <input type="text" id="liveConnSearch" class="form-input" placeholder="Filtrar IP, alias o puerto...">
-              <select id="liveConnDir" class="time-select">
-                <option value="all">Todas las direcciones</option>
-                <option value="outbound">⬆️ Saliente</option>
-                <option value="inbound">⬇️ Entrante</option>
-                <option value="lateral">↔️ Lateral</option>
-              </select>
-              <select id="liveConnProto" class="time-select">
-                <option value="all">Todos los protocolos</option>
-                <option value="tcp">TCP</option>
-                <option value="udp">UDP</option>
-                <option value="icmp">ICMP</option>
-              </select>
+            <div class="range-pills" id="metricsRangePills">
+              <button type="button" class="range-pill active" data-range="15m">15m</button>
+              <button type="button" class="range-pill" data-range="1h">1h</button>
+              <button type="button" class="range-pill" data-range="6h">6h</button>
+              <button type="button" class="range-pill" data-range="24h">24h</button>
             </div>
           </div>
-          <div class="table-responsive mv-mt-10 mv-scroll-360">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Dirección</th>
-                  <th>Protocolo</th>
-                  <th>Origen</th>
-                  <th>Destino</th>
-                  <th>Volumen</th>
-                  <th>Estado TCP</th>
-                </tr>
-              </thead>
-              <tbody id="liveConnectionsBody">
-                <tr><td colspan="6" class="muted">Sin conexiones activas registradas</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <!-- Sub-vista 2: Por Interfaces -->
-      <div class="api-subpanel" id="subpanel-interfaces">
-        <div class="panel-card mv-mb-14 mv-p-12-16">
-          <div class="mv-flex-between mv-gap-10 mv-flex-wrap">
-            <div>
-              <strong>🎯 Interfaces Activas Monitorizadas:</strong>
-              <span class="muted mv-ml-6" id="apiIfaceFilterSummary">Monitorizando todas las interfaces (sin filtro)</span>
-            </div>
-            <button type="button" class="btn-secondary" id="btnToggleIfaceSelector">⚙️ Seleccionar Interfaces Activas</button>
-          </div>
-          <div id="ifaceSelectorPanel" class="hidden iface-selector-panel">
-            <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
-              <span class="muted mv-text-base">Marca las interfaces que tienes activas para analizar solo esas y evitar falsas caídas en puertos sin uso:</span>
-              <div class="mv-flex mv-gap-6 mv-flex-wrap">
-                <button type="button" class="btn btn-sm" id="btnIfaceSelectRunning">✅ Solo activas actuales</button>
-                <button type="button" class="btn btn-sm" id="btnIfaceSelectAll">☑️ Todas</button>
-                <button type="button" class="btn btn-sm" id="btnIfaceSelectNone">🧹 Limpiar</button>
-                <button type="button" class="btn-primary btn-sm" id="btnIfaceSaveSelection">💾 Guardar selección</button>
-              </div>
-            </div>
-            <div id="ifaceSelectorGrid" class="iface-selector-grid"></div>
-            <div id="ifaceSelectorFeedback" class="muted mv-mt-8 mv-text-base"></div>
-          </div>
-        </div>
-
-        <div class="kpi-grid mv-mb-14">
-          <div class="kpi-card">
-            <span class="kpi-label">Interfaces Activas (Running)</span>
-            <strong class="kpi-value" id="apiIfaceCountUp">0</strong>
-            <span class="kpi-sub" id="apiIfaceCountTotal">0 totales</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Interfaces Caídas / Sin enlace</span>
-            <strong class="kpi-value" id="apiIfaceCountDown">0</strong>
-            <span class="kpi-sub" id="apiIfaceDownWan">0 WAN afectadas</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Tráfico Total Actual (Rx / Tx)</span>
-            <strong class="kpi-value" id="apiIfaceTotalBps">0 bps</strong>
-            <span class="kpi-sub" id="apiIfaceTotalBpsSub">Rx 0 bps · Tx 0 bps</span>
-          </div>
-        </div>
-
-        <div class="panel-card mv-mb-14">
-          <div class="iface-history-header">
-            <div>
-              <h3 class="mv-m-0">📈 Evolución de Ancho de Banda (Rx / Tx bps)</h3>
-              <div class="muted mv-text-sm mv-mt-2">Serie temporal de velocidad en tiempo real e histórico guardado</div>
-            </div>
-            <div class="iface-history-controls">
-              <select id="ifaceChartSelect" class="time-select">
-                <option value="all">Todas las interfaces (Rx / Tx)</option>
-              </select>
-              <div class="iface-range-pills" id="ifaceChartRanges">
-                <button type="button" class="btn btn-sm active" data-range="15m">15m</button>
-                <button type="button" class="btn btn-sm" data-range="1h">1h</button>
-                <button type="button" class="btn btn-sm" data-range="6h">6h</button>
-                <button type="button" class="btn btn-sm" data-range="24h">24h</button>
-              </div>
-            </div>
-          </div>
-          <div class="iface-history-canvas-wrap">
-            <canvas id="ifaceTrafficHistoryChart"></canvas>
-          </div>
-        </div>
-
-        <div class="api-two-col mv-mb-14">
-          <div class="panel-card">
-            <h3>📊 Comparativa de Tráfico por Interfaz</h3>
-            <div id="apiIfaceTrafficBars" class="api-list">
-              <div class="muted">Esperando datos de interfaces...</div>
-            </div>
-          </div>
-          <div class="panel-card">
-            <h3>🚨 Historial de Caídas y Recuperaciones</h3>
-            <div id="apiIfaceEventsList" class="api-list">
-              <div class="muted">Sin cambios de estado registrados</div>
-            </div>
+          <div class="chart-wrap">
+            <canvas id="ovpnTimelineChart"></canvas>
           </div>
         </div>
 
         <div class="panel-card">
-          <div class="mv-flex-between mv-gap-10 mv-flex-wrap mv-mb-10">
-            <h3 class="mv-m-0">🔌 Tráfico en Tiempo Real por Interfaz</h3>
-            <label class="iface-toggle-label">
-              <input type="checkbox" id="chkShowUnmonitoredIfaces" />
-              <span>Mostrar no monitorizadas</span>
-            </label>
+          <div class="panel-card-header">
+            <div>
+              <h3>🍩 Distribución de Estado e Inactividad</h3>
+              <p class="panel-sub">Proporción operativa y antigüedad desde la última conexión</p>
+            </div>
           </div>
-          <div class="table-responsive">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Interfaz</th>
-                  <th>Tipo</th>
-                  <th>Estado</th>
-                  <th>Rx (Bajada)</th>
-                  <th>Tx (Subida)</th>
-                  <th>Total Rx</th>
-                  <th>Total Tx</th>
-                  <th>Errores (Rx/Tx)</th>
-                  <th>Drops</th>
-                  <th>Caídas</th>
-                </tr>
-              </thead>
-              <tbody id="apiInterfacesBody"></tbody>
-            </table>
+          <div class="chart-wrap">
+            <canvas id="ovpnStatusDonutChart"></canvas>
           </div>
         </div>
       </div>
 
-      <!-- Sub-vista: NAT y VPN -->
-      <div class="api-subpanel" id="subpanel-security">
-        <div class="panel-card mv-mb-14">
-          <div class="api-views-header">
-            <div>
-              <h3 class="mv-m-0">🚪 Puertos Expuestos (NAT / Port-Forwarding)</h3>
-              <div class="muted mv-text-sm-alt">Reglas <code>dst-nat</code> activas en tu firewall que redirigen puertos desde el exterior hacia equipos internos.</div>
-            </div>
-            <span class="tel-badge-neutral" id="natForwardCount">0 reglas</span>
+      <!-- Tabla de Conexiones Operativas en Vivo -->
+      <div class="panel-card">
+        <div class="panel-card-header">
+          <div>
+            <h3>🟢 Conexiones OpenVPN Operativas (En Línea Ahora)</h3>
+            <p class="panel-sub">Túneles activos en este momento con IP origen, IP túnel, cifrado, uptime y tráfico RX/TX en tiempo real</p>
           </div>
-          <div class="table-responsive mv-mt-10">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Estado</th>
-                  <th>Proto</th>
-                  <th>Puerto Ext.</th>
-                  <th>Destino Interno</th>
-                  <th>Entrada</th>
-                  <th>Paquetes / Bytes</th>
-                  <th>Comentario</th>
-                </tr>
-              </thead>
-              <tbody id="natPortForwardBody">
-                <tr><td colspan="7" class="muted">Sin reglas de Port-Forwarding detectadas</td></tr>
-              </tbody>
-            </table>
-          </div>
+          <button type="button" class="btn btn-secondary btn-xs" id="btnGoToCompare">Ir a Comparativa Completa →</button>
         </div>
-
-        <div class="api-two-col">
-          <div class="panel-card">
-            <h3>🔐 Peers WireGuard</h3>
-            <div class="table-responsive">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Peer</th>
-                    <th>Estado</th>
-                    <th>Endpoint</th>
-                    <th>Handshake</th>
-                    <th>Rx / Tx</th>
-                  </tr>
-                </thead>
-                <tbody id="vpnWireguardBody">
-                  <tr><td colspan="5" class="muted">Sin peers WireGuard</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="panel-card">
-            <h3>🔑 Sesiones PPP &amp; IPsec</h3>
-            <div class="table-responsive mv-mb-10">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Usuario PPP</th>
-                    <th>Servicio</th>
-                    <th>IP / Origen</th>
-                    <th>Uptime</th>
-                  </tr>
-                </thead>
-                <tbody id="vpnPppBody">
-                  <tr><td colspan="4" class="muted">Sin sesiones PPP activas</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="table-responsive">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>IPsec Peer Remoto</th>
-                    <th>Estado</th>
-                    <th>Uptime</th>
-                    <th>Rx / Tx</th>
-                  </tr>
-                </thead>
-                <tbody id="vpnIpsecBody">
-                  <tr><td colspan="4" class="muted">Sin túneles IPsec activos</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <div class="panel-card mv-mt-14">
-          <div class="api-views-header">
-            <div>
-              <h3 class="mv-m-0">🔗 Túneles EoIP</h3>
-              <div class="muted mv-text-sm-alt">Estado, endpoint remoto, Tunnel ID, cifrado IPsec y tráfico en tiempo real.</div>
-            </div>
-            <span class="tel-badge-neutral" id="vpnEoipCount">0 túneles</span>
-          </div>
-          <div class="table-responsive mv-mt-10">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Túnel / ID</th>
-                  <th>Estado</th>
-                  <th>Remoto / Local</th>
-                  <th>IPsec / Keepalive</th>
-                  <th>Velocidad (Rx / Tx)</th>
-                  <th>Tráfico Total / Caídas</th>
-                </tr>
-              </thead>
-              <tbody id="vpnEoipBody">
-                <tr><td colspan="6" class="muted">Sin túneles EoIP configurados</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <!-- Sub-vista: Wi-Fi, DHCP, Colas, Rutas y DNS -->
-      <div class="api-subpanel" id="subpanel-network-services">
-        <div class="panel-card mv-mb-14">
-          <div class="api-views-header">
-            <div>
-              <h3 class="mv-m-0">📶 Clientes Wi-Fi / CAPsMAN</h3>
-              <div class="muted mv-text-sm-alt">Intensidad de señal RSSI, banda y velocidad de enlace inalámbrico.</div>
-            </div>
-            <span class="tel-badge-neutral" id="wifiClientsCount">0 clientes</span>
-          </div>
-          <div class="table-responsive mv-mt-10">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Equipo / MAC</th>
-                  <th>Interfaz / SSID</th>
-                  <th>Señal (RSSI)</th>
-                  <th>Tx / Rx Rate</th>
-                  <th>Banda</th>
-                  <th>Uptime</th>
-                </tr>
-              </thead>
-              <tbody id="wifiClientsBody">
-                <tr><td colspan="6" class="muted">Sin clientes Wi-Fi conectados o router sin radio</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="api-two-col mv-mb-14">
-          <div class="panel-card">
-            <div class="api-views-header mv-mb-8">
-              <h3 class="mv-m-0">📋 Ocupación de Pools DHCP</h3>
-              <span class="muted mv-text-sm" id="dhcpLeaseStats">0 estáticos · 0 dinámicos</span>
-            </div>
-            <div id="dhcpPoolsList" class="api-list">
-              <div class="muted">Sin pools IP configurados</div>
-            </div>
-          </div>
-
-          <div class="panel-card">
-            <h3>⚖️ Colas de Ancho de Banda (Simple Queues)</h3>
-            <div id="simpleQueuesList" class="api-list">
-              <div class="muted">Sin Simple Queues configuradas</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="api-two-col">
-          <div class="panel-card">
-            <h3>🧭 Rutas Activas / Dual-WAN</h3>
-            <div class="table-responsive mv-scroll-300">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Destino</th>
-                    <th>Gateway</th>
-                    <th>Dist.</th>
-                    <th>Estado</th>
-                  </tr>
-                </thead>
-                <tbody id="ipRoutesBody">
-                  <tr><td colspan="4" class="muted">Sin rutas disponibles</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="panel-card">
-            <div class="api-views-header mv-mb-8">
-              <h3 class="mv-m-0">🔎 Top Dominios en Caché DNS</h3>
-              <input type="text" id="dnsCacheSearch" class="form-input input-max-190" placeholder="Buscar dominio...">
-            </div>
-            <div id="dnsCacheList" class="api-list mv-scroll-280">
-              <div class="muted">Sin registros en caché DNS</div>
-            </div>
-          </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Nombre / Usuario</th>
+                <th>Tipo</th>
+                <th>Router</th>
+                <th>IP Origen / Destino</th>
+                <th>IP Túnel</th>
+                <th>Cifrado</th>
+                <th>Uptime</th>
+                <th>Tráfico RX / TX</th>
+              </tr>
+            </thead>
+            <tbody id="operationalTableBody">
+              <tr><td colspan="8" class="empty-cell">Esperando datos del router MikroTik...</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
 
     <!-- =================================================================== -->
-    <!-- PESTANA 4: LOGS & SISTEMA (API /log/print + ESTADO VM)              -->
+    <!-- PESTANA 2: COMPARATIVA ONLINE VS OFFLINE                            -->
     <!-- =================================================================== -->
-    <section class="tab-panel" id="panel-logs" data-tab-panel="logs">
-      <!-- Estado de la VM / Host -->
-      <details class="telemetry-collapsible" id="vmStatusCard">
-        <summary class="telemetry-summary">
-          <span class="telemetry-summary-title">
-            <span class="telemetry-chevron" aria-hidden="true">▾</span>
-            <span>💻 Estado del Servidor / Contenedor MikroVigia</span>
-          </span>
-          <span class="telemetry-summary-hint">CPU, Memoria RAM, Disco y Uptime del host</span>
-        </summary>
-        <div class="kpi-grid mv-p-12-16">
-          <div class="kpi-card">
-            <div class="kpi-label">CPU de la VM</div>
-            <div class="kpi-value" id="vmCpuUsage">0%</div>
-            <div class="kpi-sub" id="vmCpuMeta">-- núcleos · Load: --</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Memoria RAM</div>
-            <div class="kpi-value" id="vmRamUsage">0%</div>
-            <div class="kpi-sub" id="vmRamMeta">-- / --</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Disco (/)</div>
-            <div class="kpi-value" id="vmDiskUsage">0%</div>
-            <div class="kpi-sub" id="vmDiskMeta">-- / --</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Sistema &amp; Uptime</div>
-            <div class="kpi-value" id="vmUptime">--</div>
-            <div class="kpi-sub" id="vmHostMeta">--</div>
-          </div>
-        </div>
-      </details>
+    <section class="tab-panel" id="panel-compare" data-tab-panel="compare">
+      <!-- Barra de Filtros -->
+      <div class="filter-bar">
+        <input type="search" id="filterSearch" class="filter-input" placeholder="Buscar por nombre, IP, perfil, comentario..." />
+        <select id="filterRole" class="filter-select" aria-label="Filtrar por tipo de conexión">
+          <option value="all">Todos los tipos</option>
+          <option value="server_user">Usuarios Server (/ppp/secret)</option>
+          <option value="client_tunnel">Túneles Client (/ovpn-client)</option>
+        </select>
+        <select id="filterStatus" class="filter-select" aria-label="Filtrar por estado">
+          <option value="all">Todos los estados</option>
+          <option value="online">Solo En Línea</option>
+          <option value="offline">Solo Fuera de Línea</option>
+          <option value="disabled">Solo Deshabilitadas</option>
+        </select>
+        <select id="filterInactivity" class="filter-select" aria-label="Filtrar por última conexión">
+          <option value="all">Cualquier última conexión</option>
+          <option value="online">Conectadas ahora</option>
+          <option value="under24h">Offline &lt; 24 horas</option>
+          <option value="days1to7">Offline 1 a 7 días</option>
+          <option value="over7d">Offline &gt; 7 días</option>
+          <option value="never">Nunca conectadas</option>
+        </select>
+        <select id="filterSort" class="filter-select" aria-label="Ordenar conexiones">
+          <option value="status_online">Orden: En línea primero</option>
+          <option value="status_offline">Orden: Fuera de línea primero</option>
+          <option value="last_seen_desc">Última conexión (más reciente)</option>
+          <option value="last_seen_asc">Última conexión (más antigua)</option>
+          <option value="uptime_desc">Mayor uptime</option>
+          <option value="traffic_desc">Mayor tráfico</option>
+          <option value="name_asc">Nombre (A-Z)</option>
+        </select>
+        <label class="filter-checkbox" title="En RouterOS muchos secrets OVPN usan service=any">
+          <input type="checkbox" id="filterIncludeAny" checked />
+          <span>Incluir <code>service=any</code></span>
+        </label>
+        <button type="button" class="btn btn-secondary btn-xs" id="btnExportCsv">📥 CSV</button>
+      </div>
 
-      <!-- Graficas rapidas de actividad -->
-      <section class="analytics-row">
-        <div class="chart-card">
-          <div class="chart-header">
-            <h4>📈 Actividad por Hora (Últimas 24h)</h4>
+      <!-- Barra Segmentada Online vs Offline vs Disabled + Selector de Vista -->
+      <div class="panel-card compare-summary-card">
+        <div class="compare-bar-header">
+          <div class="compare-legend">
+            <span class="legend-chip chip-online" id="cmpChipOnline">0 En Línea (0%)</span>
+            <span class="legend-chip chip-offline" id="cmpChipOffline">0 Fuera de Línea (0%)</span>
+            <span class="legend-chip chip-disabled" id="cmpChipDisabled">0 Deshabilitadas</span>
           </div>
-          <div class="chart-body">
-            <canvas id="activityChart"></canvas>
-          </div>
-        </div>
-        <div class="chart-card">
-          <div class="chart-header">
-            <h4>🎯 Top Puertos Bloqueados</h4>
-          </div>
-          <div class="chart-body">
-            <canvas id="portsChart"></canvas>
+          <div class="view-mode-toggle">
+            <button type="button" class="view-btn active" id="btnViewSplit">Lado a Lado (Online vs Offline)</button>
+            <button type="button" class="view-btn" id="btnViewTable">Tabla Unificada</button>
           </div>
         </div>
-      </section>
+        <div class="segmented-bar" aria-label="Proporción Online vs Offline vs Deshabilitadas">
+          <div class="seg-fill seg-online" id="segBarOnline" data-pct="0"></div>
+          <div class="seg-fill seg-offline" id="segBarOffline" data-pct="0"></div>
+          <div class="seg-fill seg-disabled" id="segBarDisabled" data-pct="0"></div>
+        </div>
+      </div>
 
-      <!-- Barra de Busqueda y Filtros -->
-      <section class="toolbar-card">
-        <div class="search-box">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-          </svg>
-          <input type="text" id="searchInput" placeholder="Buscar (ej: 8291, drop, src_ip=1.2.3.4, dst_port=22, proto=tcp)...">
+      <!-- Comparador Directo Lado a Lado (2-4 seleccionadas) -->
+      <div class="panel-card hidden" id="sideBySideTray">
+        <div class="panel-card-header">
+          <div>
+            <h3>🔍 Comparación Directa entre Conexiones Seleccionadas (<span id="selectedCompareCount">0</span>/4)</h3>
+            <p class="panel-sub">Compara estado, última conexión, IP origen, uptime, tráfico y disponibilidad campo a campo</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-xs" id="btnClearCompareSelection">Limpiar selección</button>
         </div>
+        <div class="table-scroll" id="sideBySideDiffWrap"></div>
+      </div>
 
-        <div class="time-filter">
-          <select id="timeRangeSelect" class="time-select">
-            <option value="all">🕒 Todo el panel</option>
-            <option value="15">Últimos 15 min</option>
-            <option value="60">Última 1 hora</option>
-            <option value="360">Últimas 6 horas</option>
-            <option value="1440">Últimas 24 horas</option>
-          </select>
-        </div>
-
-        <div class="filter-badges" id="filterBadges">
-          <button type="button" class="chip active" data-filter="all">Todos</button>
-          <button type="button" class="chip" data-filter="firewall">🛡️ Firewall</button>
-          <button type="button" class="chip" data-filter="dhcp">📡 DHCP</button>
-          <button type="button" class="chip" data-filter="vpn">🔐 VPN</button>
-          <button type="button" class="chip" data-filter="warning">⚠️ Warning</button>
-          <button type="button" class="chip" data-filter="error">🚨 Error</button>
-          <button type="button" class="chip" data-filter="info">ℹ️ Info</button>
+      <!-- Vista Split: Online vs Offline -->
+      <div class="compare-split-grid" id="compareSplitContainer">
+        <div class="panel-card split-col split-col-online">
+          <div class="panel-card-header">
+            <h3>🟢 En Línea (<span id="splitOnlineCount">0</span>)</h3>
+            <span class="panel-sub">Activas ahora mismo</span>
+          </div>
+          <div class="split-cards-list" id="splitOnlineList"></div>
         </div>
 
-        <div class="stream-controls">
-          <button type="button" class="btn btn-toggle-stream active" id="btnToggleStream">
-            <span class="pause-icon">⏸ Pausar</span>
-            <span class="play-icon hidden">▶ Reanudar</span>
-          </button>
+        <div class="panel-card split-col split-col-offline">
+          <div class="panel-card-header">
+            <h3>🔴 Fuera de Línea / Deshabilitadas (<span id="splitOfflineCount">0</span>)</h3>
+            <span class="panel-sub">Con fecha exacta de última conexión</span>
+          </div>
+          <div class="split-cards-list" id="splitOfflineList"></div>
         </div>
-      </section>
+      </div>
 
-      <!-- Tabla de Logs -->
-      <main class="main-content">
-        <div class="logs-status-bar">
-          <span class="muted" id="logsCountBanner">Mostrando 0 de 0 eventos</span>
-          <button type="button" class="btn btn-secondary btn-sm hidden" id="btnLoadMoreLogs">Cargar +400 eventos</button>
-        </div>
-        <div class="table-container">
-          <table class="logs-table">
+      <!-- Vista Tabla Unificada -->
+      <div class="panel-card hidden" id="compareTableContainer">
+        <div class="table-scroll">
+          <table class="data-table">
             <thead>
               <tr>
-                <th width="150">Hora</th>
-                <th width="150">Router / Fuente</th>
-                <th width="140">Tópico</th>
-                <th width="105">Nivel</th>
-                <th>Mensaje de Evento</th>
+                <th>Cmp</th>
+                <th>Nombre</th>
+                <th>Tipo</th>
+                <th>Estado</th>
+                <th>Perfil</th>
+                <th>IP Origen / Destino</th>
+                <th>IP Túnel</th>
+                <th>Uptime</th>
+                <th>Última Conexión</th>
+                <th>Tráfico RX/TX</th>
+                <th>Disp.</th>
               </tr>
             </thead>
-            <tbody id="logsTbody">
-              <tr class="empty-row">
-                <td colspan="5">Esperando eventos desde la API de tu router MikroTik...</td>
-              </tr>
-            </tbody>
+            <tbody id="compareTableBody"></tbody>
           </table>
         </div>
-      </main>
+      </div>
     </section>
 
-    <footer class="footer">
-      <span>MikroVigia v2.3 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
-    </footer>
-  </div>
-
-  <!-- Modal Gestionar Routers MikroTik (Multi-Router) -->
-  <div id="apiConfigModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Gestionar Routers MikroTik">
-    <div class="modal-content modal-routers">
-      <div class="modal-header mv-mb-12">
-        <h3>🔌 Gestor de Routers MikroTik</h3>
-        <button type="button" class="close-btn" id="btnApiConfigCloseIcon" aria-label="Cerrar">&times;</button>
+    <!-- =================================================================== -->
+    <!-- PESTANA 3: ULTIMA CONEXION & AUDITORIA                              -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-audit" data-tab-panel="audit">
+      <div class="audit-highlights-grid">
+        <div class="highlight-card">
+          <span class="hl-label">🏆 Mayor Uptime Activo</span>
+          <strong class="hl-title" id="hlLongestName">--</strong>
+          <span class="hl-meta mono" id="hlLongestMeta">Sin sesiones activas</span>
+        </div>
+        <div class="highlight-card">
+          <span class="hl-label">⏱️ Desconexión Más Reciente</span>
+          <strong class="hl-title" id="hlRecentName">--</strong>
+          <span class="hl-meta" id="hlRecentMeta">Sin desconexiones recientes</span>
+        </div>
+        <div class="highlight-card">
+          <span class="hl-label">⚠️ Inactivas &gt; 7 Días</span>
+          <strong class="hl-title text-amber" id="hlStaleCount">0 conexiones</strong>
+          <span class="hl-meta">Candidatas a revisión o limpieza</span>
+        </div>
+        <div class="highlight-card">
+          <span class="hl-label">🕳️ Nunca Conectadas</span>
+          <strong class="hl-title" id="hlNeverCount">0 conexiones</strong>
+          <span class="hl-meta">Sin registro histórico de login</span>
+        </div>
       </div>
-      <div class="routers-manager-layout">
-        <aside class="routers-list-col">
-          <div class="routers-list-header">
-            <span>Equipos</span>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnNewRouter">+ Nuevo</button>
+
+      <div class="panel-card">
+        <div class="panel-card-header">
+          <div>
+            <h3>🕒 Auditoría de Última Conexión e Inactividad</h3>
+            <p class="panel-sub">Correlación automática de sesiones en vivo, <code>last-logged-out</code> de RouterOS, estado de interfaz, logs y base de datos histórica</p>
           </div>
-          <div id="routersManagerList" class="routers-manager-list">
-            <div class="muted mv-text-md">Sin routers configurados</div>
+          <div class="audit-actions">
+            <select id="auditFilterSelect" class="filter-select" aria-label="Filtro de auditoría">
+              <option value="all">Todas las conexiones</option>
+              <option value="offline">Solo fuera de línea</option>
+              <option value="over7d">Inactivas &gt; 7 días</option>
+              <option value="never">Nunca conectadas</option>
+            </select>
           </div>
-        </aside>
-        <div class="routers-form-col">
-          <h4 id="routerFormTitle" class="router-form-title">Configurar Router</h4>
-          <form id="apiConfigForm" class="api-form">
-            <input type="hidden" id="cfgRouterId" value="" />
-            <div class="api-form-grid">
-              <label>Nombre / Etiqueta
-                <input type="text" id="cfgName" maxlength="48" placeholder="Ej. Casa, Oficina, Sucursal" />
-              </label>
-              <label>Host / IP del Router
-                <input type="text" id="cfgHost" placeholder="192.168.88.1" required />
-              </label>
-            </div>
-            <div class="api-form-grid">
-              <label>Puerto API
-                <input type="number" id="cfgPort" value="8729" required />
-              </label>
-              <label>Usar TLS (8729)
-                <select id="cfgTls">
-                  <option value="true" selected>Sí (8729 · Recomendado)</option>
-                  <option value="false">No (8728 · Sin cifrar)</option>
-                </select>
-              </label>
-            </div>
-            <div id="cfgTlsWarning" class="muted hidden mv-text-sm-alt mv-text-warn mv-mb-4">
-              ⚠️ Sin TLS, la contraseña de RouterOS viaja sin cifrar por la red. Usa API-SSL (8729) siempre que sea posible.
-            </div>
-            <div class="api-form-grid">
-              <label>Verificación TLS
-                <select id="cfgTlsVerifyMode">
-                  <option value="tofu" selected>TOFU (Aprender huella en 1ª conexión)</option>
-                  <option value="pin">Pinning estricto (Exigir huella SHA-256)</option>
-                  <option value="strict">CA Pública / Sistema (Strict)</option>
-                  <option value="insecure">Sin verificar certificado (No recomendado)</option>
-                </select>
-              </label>
-              <label>Huella TLS SHA-256
-                <div class="tls-fp-row">
-                  <input type="text" id="cfgTlsFingerprint" placeholder="Aprendida automáticamente (TOFU)" class="tls-fp-input" />
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnResetTlsFingerprint" title="Olvidar huella TLS guardada">🔄</button>
-                </div>
-              </label>
-            </div>
-            <div class="api-form-grid">
-              <label class="full-span">Certificado CA TLS personalizado (PEM, opcional)
-                <textarea id="cfgTlsCaCert" rows="3" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea>
-                <span class="muted" id="cfgTlsCaStatus">Sin certificado CA personalizado</span>
-              </label>
-            </div>
-            <div class="api-form-grid">
-              <label>Usuario
-                <input type="text" id="cfgUser" value="mikrovigia" required />
-              </label>
-              <label>Contraseña
-                <input type="password" id="cfgPassword" placeholder="(dejar vacío para mantener)" />
-              </label>
-            </div>
-            <div class="api-form-grid">
-              <label>Interfaces WAN (separadas por coma)
-                <input type="text" id="cfgWan" placeholder="ether1,pppoe-out1" />
-              </label>
-              <label>Sincronización (seg)
-                <input type="number" id="cfgPollInterval" min="2" max="3600" value="5" required />
-              </label>
-            </div>
-            <div class="api-form-grid">
-              <label>Estado del polling
-                <select id="cfgEnabled">
-                  <option value="true">Activo</option>
-                  <option value="false">Pausado</option>
-                </select>
-              </label>
-            </div>
-            <div id="apiConfigFeedback" class="muted"></div>
-            <details class="cfg-help-details">
-              <summary class="cfg-help-summary">📖 ¿Qué tengo que configurar en MikroTik?</summary>
-              <div class="cfg-help-box">
-                <p class="cfg-help-intro">Ejecuta estos comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu MikroTik (cambia <code>IP_SERVIDOR</code> por la IP donde corre MikroVigia):</p>
-                <pre id="cfgHelpSnippet" class="cfg-help-pre">/ip service enable api
-/ip service set api port=8728 address=IP_SERVIDOR/32
-/user group add name=mikrovigia policy=read,api
-/user add name=mikrovigia group=mikrovigia password="TU_PASSWORD"</pre>
-              </div>
-            </details>
-            <div class="api-form-actions mv-flex-wrap">
-              <button type="button" class="btn-secondary text-danger hidden mv-mr-auto" id="btnApiDeleteRouter">🗑️ Eliminar</button>
-              <button type="button" class="btn-secondary" id="btnApiTest">🧪 Probar Conexión</button>
-              <button type="button" class="btn-secondary" id="btnApiConfigClose">Cerrar</button>
-              <button type="submit" class="btn-primary">Guardar</button>
-            </div>
-          </form>
         </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Panel Lateral (Detalles de Log o Ficha de Equipo) -->
-  <div class="side-panel-overlay" id="sidePanelOverlay"></div>
-  <div class="side-panel" id="sidePanel" role="dialog" aria-modal="true" aria-labelledby="sidePanelTitle">
-    <div class="side-panel-header">
-      <div class="side-panel-title" id="sidePanelTitle">Detalles del Evento</div>
-      <button type="button" class="close-btn" id="btnCloseSidePanel">&times;</button>
-    </div>
-    <div class="side-panel-body" id="sidePanelBody"></div>
-  </div>
-
-  <!-- Modal Guia MikroTik API -->
-  <div class="modal-overlay" id="guideModal" role="dialog" aria-modal="true" aria-label="Guía de configuración API MikroTik">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>📖 Configuración de la API en MikroTik RouterOS</h3>
-        <button type="button" class="close-btn" id="btnCloseModal">&times;</button>
-      </div>
-      <div class="modal-body">
-        <p>Elige el modo de conexión y pega los comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu router MikroTik:</p>
-
-        <div class="guide-tabs" id="guideTabs">
-          <button type="button" class="guide-tab active" data-guide="tls">🔐 API-SSL Segura (8729)</button>
-          <button type="button" class="guide-tab" data-guide="api">🟡 API Estándar (8728)</button>
-          <button type="button" class="guide-tab" data-guide="firewall">🛡️ Logs Firewall para Radar</button>
-        </div>
-
-        <p class="guide-desc" id="guideDesc">Habilita el servicio API en red local y crea un usuario dedicado de solo lectura (read,api) para MikroVigia.</p>
-
-        <div class="code-block-header">
-          <span>RouterOS CLI Script</span>
-          <button type="button" class="btn-copy" id="btnCopyScript">Copiar Comandos</button>
-        </div>
-        <pre class="code-snippet" id="scriptSnippet"></pre>
-        <p class="note">⚠️ Verifica que la IP mostrada (<code id="detectedHostIp">IP_DEL_SERVIDOR</code>) corresponde a la IP LAN del equipo donde corre Docker y que el router es accesible en el puerto <strong>8728</strong> (o <strong>8729</strong> con TLS).</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal Ajustes -->
-  <div class="modal-overlay" id="settingsModal" role="dialog" aria-modal="true" aria-label="Ajustes de MikroVigia">
-    <div class="modal-card modal-card-sm">
-      <div class="modal-header">
-        <h3>⚙️ Ajustes y Ubicación del Radar</h3>
-        <button type="button" class="close-btn" id="btnCloseSettings">&times;</button>
-      </div>
-      <div class="modal-body">
-        <div class="settings-form">
-          <div class="settings-divider">📍 Ubicación Base del Radar Mundial</div>
-          <label class="settings-field">
-            <span>Nombre de tu Router / Casa</span>
-            <input type="text" id="inputHomeLabel" class="form-input" placeholder="Ej: Mi Router">
-          </label>
-          <div class="coords-row">
-            <label class="settings-field">
-              <span>Latitud</span>
-              <input type="number" step="0.0001" id="inputHomeLat" class="form-input">
-            </label>
-            <label class="settings-field">
-              <span>Longitud</span>
-              <input type="number" step="0.0001" id="inputHomeLng" class="form-input">
-            </label>
-          </div>
-
-          <button type="button" class="btn btn-primary mv-w-full mv-justify-center" id="btnSaveSettings">Guardar Ajustes</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal Alias de Puertos -->
-  <div class="modal-overlay" id="aliasModal" role="dialog" aria-modal="true" aria-label="Gestión de alias de puertos">
-    <div class="modal-card modal-card-md">
-      <div class="modal-header">
-        <h3>🏷️ Alias de Puertos</h3>
-        <button type="button" class="close-btn" id="btnCloseAliasModal">&times;</button>
-      </div>
-      <div class="modal-body">
-        <p>Asocia nombres claros a los puertos de red para leer las gráficas y flujos en lenguaje humano.</p>
-        <div class="alias-add-row">
-          <input type="number" id="newAliasPort" placeholder="Puerto (ej: 8291)" class="form-input input-w-130">
-          <input type="text" id="newAliasName" placeholder="Nombre (ej: WinBox)" class="form-input mv-flex-1">
-          <button type="button" class="btn btn-primary" id="btnAddAlias">Añadir</button>
-        </div>
-        <div class="table-container mv-scroll-240">
-          <table class="logs-table mv-min-w-full">
+        <div class="table-scroll">
+          <table class="data-table">
             <thead>
               <tr>
-                <th width="95">Puerto</th>
-                <th>Servicio</th>
-                <th width="80">Acción</th>
+                <th>Conexión</th>
+                <th>Estado</th>
+                <th>Última Conexión</th>
+                <th>Última Desconexión</th>
+                <th>Tiempo Inactivo</th>
+                <th>Fuente</th>
+                <th>Última IP Origen</th>
+                <th>Motivo Desconexión</th>
+                <th>Sesiones / Disp.</th>
               </tr>
             </thead>
-            <tbody id="aliasTbody"></tbody>
-          </table>
-        </div>
-        <div class="modal-footer-actions">
-          <button type="button" class="btn btn-secondary" id="btnCancelAlias">Cancelar</button>
-          <button type="button" class="btn btn-primary" id="btnSaveAlias">Guardar Cambios</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal Buscador Historico -->
-  <div class="modal-overlay" id="historyModal" role="dialog" aria-modal="true" aria-label="Histórico de logs">
-    <div class="modal-card history-modal-card">
-      <div class="modal-header">
-        <h3>🕰️ Buscador Histórico (MongoDB — 90 días)</h3>
-        <button type="button" class="close-btn" id="btnCloseHistory">&times;</button>
-      </div>
-      <div class="modal-body history-modal-body">
-        <div class="history-filters">
-          <label>
-            <span>Desde</span>
-            <input type="datetime-local" id="histDateFrom" class="form-input">
-          </label>
-          <label>
-            <span>Hasta</span>
-            <input type="datetime-local" id="histDateTo" class="form-input">
-          </label>
-          <label class="history-query-label">
-            <span>Búsqueda</span>
-            <div class="history-search-row">
-              <input type="text" id="histSearch" class="form-input" placeholder="IP, MAC, puerto o texto (ej: 8291, dhcp, drop)">
-              <button type="button" class="btn btn-primary" id="btnHistSearch">Buscar</button>
-            </div>
-          </label>
-          <label class="history-demo-label">
-            <input type="checkbox" id="chkHistDemo"> Incluir datos demo
-          </label>
-        </div>
-        <div class="table-container history-table-wrap">
-          <table class="logs-table">
-            <thead>
-              <tr>
-                <th width="150">Hora</th>
-                <th width="140">Router</th>
-                <th width="140">Tópico</th>
-                <th width="105">Nivel</th>
-                <th>Mensaje</th>
-              </tr>
-            </thead>
-            <tbody id="histLogsTbody">
-              <tr class="empty-row">
-                <td colspan="5">Usa los filtros superiores para consultar el histórico guardado en base de datos.</td>
-              </tr>
+            <tbody id="auditTableBody">
+              <tr><td colspan="9" class="empty-cell">Sin datos de auditoría todavía.</td></tr>
             </tbody>
           </table>
         </div>
-        <div class="history-pagination">
-          <button type="button" class="btn btn-ghost btn-sm" id="btnHistPrev" disabled>← Anterior</button>
-          <span id="histPageInfo" class="mv-text-sm-alt mv-text-muted">Página 1</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="btnHistNext" disabled>Siguiente →</button>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PESTANA 4: EVENTOS & LOGS OVPN                                      -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-events" data-tab-panel="events">
+      <div class="filter-bar">
+        <input type="search" id="eventSearchInput" class="filter-input" placeholder="Buscar eventos por usuario, IP, motivo o mensaje..." />
+        <select id="eventTypeFilter" class="filter-select" aria-label="Filtrar por tipo de evento">
+          <option value="all">Todos los eventos</option>
+          <option value="state_up">Subidas detectadas (Online)</option>
+          <option value="state_down">Caídas detectadas (Offline)</option>
+          <option value="connect">Log: Conexión</option>
+          <option value="disconnect">Log: Desconexión</option>
+          <option value="auth_failed">Log: Error Autenticación</option>
+        </select>
+        <button type="button" class="btn btn-secondary btn-xs" id="btnRefreshEvents">↻ Actualizar</button>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-card-header">
+          <div>
+            <h3>📜 Línea Temporal de Eventos OpenVPN</h3>
+            <p class="panel-sub">Cambios de estado detectados en tiempo real y registros OVPN/PPP del router</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Fecha / Hora</th>
+                <th>Router</th>
+                <th>Evento</th>
+                <th>Conexión</th>
+                <th>IP Origen / Túnel</th>
+                <th>Detalle / Motivo</th>
+                <th>Origen</th>
+              </tr>
+            </thead>
+            <tbody id="eventsTableBody">
+              <tr><td colspan="7" class="empty-cell">No hay eventos OVPN registrados todavía.</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
+    </section>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODAL: DETALLE DE CONEXION OVPN                                         -->
+  <!-- ======================================================================= -->
+  <div id="connDetailModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="connModalTitle">
+    <div class="modal-panel modal-lg">
+      <div class="modal-header">
+        <h3 id="connModalTitle">Detalle de Conexión OVPN</h3>
+        <button type="button" class="btn-icon-close" id="btnCloseConnModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body" id="connModalBody"></div>
     </div>
   </div>
 
-  <!-- Modal de API Keys (Tokens) -->
-  <div id="tokensModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Gestión de API Keys">
-    <div class="modal-backdrop"></div>
-    <div class="modal-card modal-card-wide">
+  <!-- ======================================================================= -->
+  <!-- MODAL: GESTION DE ROUTERS MIKROTIK                                      -->
+  <!-- ======================================================================= -->
+  <div id="routerModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Gestionar routers MikroTik">
+    <div class="modal-panel modal-lg">
       <div class="modal-header">
-        <h3>🔑 API Keys (Tokens de Integración)</h3>
-        <button type="button" class="close-btn" id="btnCloseTokensModal" aria-label="Cerrar">&times;</button>
+        <h3>🔌 Routers MikroTik (API RouterOS)</h3>
+        <button type="button" class="btn-icon-close" id="btnCloseRouterModal" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
-        <form id="tokenCreateForm" class="tokens-create-form">
-          <div class="api-form-grid">
-            <label>Nombre del Token
-              <input type="text" id="tokenNameInput" placeholder="ej. Prometheus / Grafana" maxlength="64" required />
+        <div class="router-modal-top">
+          <h4>Routers Configurados</h4>
+          <button type="button" class="btn btn-secondary btn-xs" id="btnNewRouter">+ Nuevo Router</button>
+        </div>
+        <div id="routerModalList" class="router-modal-list"></div>
+
+        <form id="routerForm" class="router-form">
+          <input type="hidden" id="routerEditId" />
+          <div class="form-grid">
+            <label class="form-field">
+              <span>Nombre descriptivo</span>
+              <input type="text" id="routerName" placeholder="Ej: Core-Oficina" maxlength="48" />
             </label>
-            <label>Expiración (días, 0 = sin caducidad)
-              <input type="number" id="tokenExpiresInput" min="0" max="3650" value="90" />
+            <label class="form-field">
+              <span>Host / IP del Router *</span>
+              <input type="text" id="routerHost" placeholder="192.168.88.1" required />
             </label>
+            <label class="form-field">
+              <span>Puerto API</span>
+              <input type="number" id="routerPort" min="1" max="65535" value="8729" />
+            </label>
+            <label class="form-field">
+              <span>Usuario API</span>
+              <input type="text" id="routerUser" value="mikrovigia" required />
+            </label>
+            <label class="form-field">
+              <span>Contraseña API</span>
+              <input type="password" id="routerPassword" placeholder="Contrasena API RouterOS" autocomplete="new-password" />
+            </label>
+            <label class="form-field">
+              <span>Verificación TLS</span>
+              <select id="routerTlsVerifyMode">
+                <option value="tofu">TOFU (Confianza primer uso)</option>
+                <option value="pin">Pinning SHA-256</option>
+                <option value="strict">Estricta (CA pública/propia)</option>
+                <option value="insecure">Sin verificar certificado</option>
+              </select>
+            </label>
+            <label class="form-field form-field-wide">
+              <span>Huella SHA-256 TLS (opcional / auto TOFU)</span>
+              <input type="text" id="routerTlsFingerprint" class="mono" placeholder="AA:BB:CC:..." />
+            </label>
+            <label class="form-field">
+              <span>Intervalo de sondeo (ms)</span>
+              <input type="number" id="routerPollMs" min="2000" max="60000" step="1000" value="5000" />
+            </label>
+            <div class="form-checks">
+              <label class="check-inline"><input type="checkbox" id="routerUseTls" checked /> Usar API-SSL (TLS 8729)</label>
+              <label class="check-inline"><input type="checkbox" id="routerIncludeAny" checked /> Incluir secrets <code>service=any</code></label>
+              <label class="check-inline"><input type="checkbox" id="routerEnabled" checked /> Sondeo habilitado</label>
+            </div>
           </div>
-          <div class="token-scopes-row">
-            <span>Scopes:</span>
-            <label><input type="checkbox" class="token-scope-cb" value="read:stats" checked /> read:stats</label>
-            <label><input type="checkbox" class="token-scope-cb" value="read:logs" /> read:logs</label>
-            <label><input type="checkbox" class="token-scope-cb" value="read:settings" /> read:settings</label>
-            <label><input type="checkbox" class="token-scope-cb" value="read:network" /> read:network</label>
-          </div>
-          <div class="api-form-actions">
-            <button type="submit" class="btn-primary">Generar API Key</button>
+          <div id="routerTestResult" class="modal-status-msg"></div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" id="btnTestRouter">🧪 Probar Conexión</button>
+            <button type="submit" class="btn btn-primary">💾 Guardar Router</button>
           </div>
         </form>
-        <div id="tokenCreatedBanner" class="token-created-banner hidden">
-          <strong>Copia tu nueva API Key ahora (no se volverá a mostrar):</strong>
-          <div class="token-created-row">
-            <code id="tokenCreatedValue"></code>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnCopyNewToken">📋 Copiar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODAL: GUIA ROUTEROS OVPN                                               -->
+  <!-- ======================================================================= -->
+  <div id="guideModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Guía de configuración RouterOS">
+    <div class="modal-panel modal-lg">
+      <div class="modal-header">
+        <h3>📖 Configurar MikroTik para MikroVigia OVPN</h3>
+        <button type="button" class="btn-icon-close" id="btnCloseGuideModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body guide-body">
+        <p>MikroVigia OVPN solo necesita permisos de lectura y API (<code>read,api</code>). Ejecuta estos comandos en la terminal de tu RouterOS:</p>
+
+        <div class="guide-block">
+          <div class="guide-block-head">
+            <strong>1. Crear grupo y usuario de solo lectura API</strong>
+            <button type="button" class="btn btn-secondary btn-xs" data-copy-target="guideCodeUser">Copiar</button>
           </div>
+          <pre id="guideCodeUser" class="guide-code">/user group add name=mikrovigia-ro policy=read,api
+/user add name=mikrovigia group=mikrovigia-ro password="CAMBIA_ESTA_CLAVE_SEGURA"</pre>
         </div>
-        <div class="table-container tokens-table-wrap">
-          <table class="logs-table">
-            <thead>
-              <tr>
-                <th>Nombre</th>
-                <th>Prefijo</th>
-                <th>Scopes</th>
-                <th>Expira</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody id="tokensTableBody">
-              <tr class="empty-row"><td colspan="5">Cargando tokens...</td></tr>
-            </tbody>
-          </table>
+
+        <div class="guide-block">
+          <div class="guide-block-head">
+            <strong>2. Habilitar API-SSL (TLS en puerto 8729)</strong>
+            <button type="button" class="btn btn-secondary btn-xs" data-copy-target="guideCodeApi">Copiar</button>
+          </div>
+          <pre id="guideCodeApi" class="guide-code">/ip service set api-ssl disabled=no port=8729 address=192.168.88.0/24</pre>
+        </div>
+
+        <div class="guide-block">
+          <div class="guide-block-head">
+            <strong>3. Recomendado: activar logs de eventos OVPN</strong>
+            <button type="button" class="btn btn-secondary btn-xs" data-copy-target="guideCodeLogs">Copiar</button>
+          </div>
+          <pre id="guideCodeLogs" class="guide-code">/system logging add topics=ovpn,info action=memory
+/system logging add topics=ppp,info action=memory</pre>
+        </div>
+
+        <div class="guide-note">
+          <strong>¿Cómo calcula MikroVigia OVPN la última conexión?</strong>
+          <ul>
+            <li><strong>En línea ahora:</strong> calcula el inicio exacto desde el <code>uptime</code> vivo de <code>/ppp/active</code> o <code>/interface/ovpn-client</code>.</li>
+            <li><strong>Fuera de línea:</strong> correlaciona <code>last-logged-out</code> de <code>/ppp/secret</code>, <code>last-link-up-time</code> de la interfaz, los eventos <code>ovpn/ppp</code> en <code>/log/print</code> y el historial persistido en MongoDB.</li>
+          </ul>
         </div>
       </div>
     </div>
   </div>
 
-  <script src="vendor/chart.umd.min.js"></script>
+  <!-- ======================================================================= -->
+  <!-- MODAL: API KEYS                                                         -->
+  <!-- ======================================================================= -->
+  <div id="tokensModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="API Keys">
+    <div class="modal-panel modal-lg">
+      <div class="modal-header">
+        <h3>🔑 API Keys (Acceso Programático)</h3>
+        <button type="button" class="btn-icon-close" id="btnCloseTokensModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="tokenCreateForm" class="router-form">
+          <div class="form-grid">
+            <label class="form-field">
+              <span>Nombre del Token</span>
+              <input type="text" id="tokenNameInput" placeholder="Ej: Grafana / Zabbix" required />
+            </label>
+            <label class="form-field">
+              <span>Caducidad (días, 0 = nunca)</span>
+              <input type="number" id="tokenDaysInput" min="0" value="90" />
+            </label>
+          </div>
+          <div class="form-checks">
+            <label class="check-inline"><input type="checkbox" name="tokenScope" value="read:stats" checked /> read:stats</label>
+            <label class="check-inline"><input type="checkbox" name="tokenScope" value="read:network" checked /> read:network (IPs)</label>
+            <label class="check-inline"><input type="checkbox" name="tokenScope" value="read:logs" /> read:logs</label>
+            <label class="check-inline"><input type="checkbox" name="tokenScope" value="read:settings" /> read:settings</label>
+          </div>
+          <div class="modal-footer">
+            <button type="submit" class="btn btn-primary btn-xs">Generar API Key</button>
+          </div>
+        </form>
+
+        <div id="tokenCreatedBox" class="token-created-box hidden">
+          <strong>Guarda esta clave ahora (no volverá a mostrarse):</strong>
+          <code id="tokenCreatedValue" class="mono"></code>
+        </div>
+
+        <h4 class="section-subhead">Tokens Existentes</h4>
+        <div id="tokensList" class="router-modal-list"></div>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>

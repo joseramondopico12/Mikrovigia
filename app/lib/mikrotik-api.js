@@ -527,6 +527,38 @@ class MikroTikAPI {
     return this.command('/ppp/active/print');
   }
 
+  async getPppSecrets() {
+    return this.command('/ppp/secret/print');
+  }
+
+  async getPppProfiles() {
+    return this.command('/ppp/profile/print');
+  }
+
+  async getOvpnServerConfig() {
+    const res = await this.command('/interface/ovpn-server/server/print');
+    return res[0] || null;
+  }
+
+  async getOvpnServerBindings() {
+    return this.command('/interface/ovpn-server/print');
+  }
+
+  async getOvpnClients() {
+    return this.command('/interface/ovpn-client/print');
+  }
+
+  async monitorOvpnClient(idOrName) {
+    if (typeof idOrName !== 'string' || !idOrName.trim() || /[\x00-\x1f\x7f]/.test(idOrName)) {
+      throw new Error('Invalid OVPN client identifier');
+    }
+    const res = await this.command('/interface/ovpn-client/monitor', [
+      `=numbers=${idOrName.trim()}`,
+      '=once=',
+    ]);
+    return res[0] || null;
+  }
+
   async getIpsecActivePeers() {
     return this.command('/ip/ipsec/active-peers/print');
   }

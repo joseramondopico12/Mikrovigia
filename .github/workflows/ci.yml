@@ -5,10 +5,12 @@ on:
     branches:
       - main
       - 'v2.*'
+      - OVPN_Client
   pull_request:
     branches:
       - main
       - 'v2.*'
+      - OVPN_Client
 
 jobs:
   lint-and-test:

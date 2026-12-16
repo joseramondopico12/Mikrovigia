@@ -1,173 +1,85 @@
+'use strict';
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const mikrotikService = require('../lib/mikrotik-service');
+const { MikroTikService } = require('../lib/mikrotik-service');
 
-const {
-  MikroTikService,
-  parseRouterOsDurationSeconds,
-  parseRouterOsRatePair,
-  estimatePoolSize,
-  isIpInRanges,
-} = mikrotikService;
+test('MikroTikService hidrata historial OVPN y detecta transiciones OVPN-DOWN / OVPN-UP', () => {
+  const svc = new MikroTikService({ id: 'r1', name: 'Core' });
+  const criticalEvents = [];
+  svc.setOnCriticalEvent((ev) => criticalEvents.push(ev));
 
-test('parseRouterOsDurationSeconds convierte duraciones RouterOS correctamente', () => {
-  assert.equal(parseRouterOsDurationSeconds('45s'), 45);
-  assert.equal(parseRouterOsDurationSeconds('2m10s'), 130);
-  assert.equal(parseRouterOsDurationSeconds('1h5m'), 3900);
-  assert.equal(parseRouterOsDurationSeconds('1w2d3h4m5s'), 604800 + 172800 + 10800 + 240 + 5);
-  assert.equal(parseRouterOsDurationSeconds('never'), null);
-  assert.equal(parseRouterOsDurationSeconds(''), null);
-});
-
-test('parseRouterOsRatePair parsea tasas con sufijos k/M/G', () => {
-  assert.deepEqual(parseRouterOsRatePair('100M/300M'), { upload: 100000000, download: 300000000 });
-  assert.deepEqual(parseRouterOsRatePair('12345/67890'), { upload: 12345, download: 67890 });
-  assert.deepEqual(parseRouterOsRatePair('1.5G/500k'), { upload: 1500000000, download: 500000 });
-  assert.deepEqual(parseRouterOsRatePair(''), { upload: 0, download: 0 });
-});
-
-test('estimatePoolSize e isIpInRanges calculan rangos IPv4 con seguridad', () => {
-  assert.equal(estimatePoolSize('192.168.88.10-192.168.88.254'), 245);
-  assert.equal(estimatePoolSize('10.0.0.10-10.0.0.20,10.0.0.30-10.0.0.35'), 17);
-  assert.equal(estimatePoolSize('2001:db8::/64'), 0);
-  assert.equal(estimatePoolSize('invalid-range'), 0);
-
-  assert.equal(isIpInRanges('192.168.88.50', '192.168.88.10-192.168.88.254'), true);
-  assert.equal(isIpInRanges('192.168.88.5', '192.168.88.10-192.168.88.254'), false);
-  assert.equal(isIpInRanges('10.0.1.5', '10.0.1.0/24'), true);
-});
-
-test('_buildDeviceInventory enriquece equipos con Wi-Fi y flags DHCP estatico/dinamico', () => {
-  const svc = new MikroTikService();
-  const leases = [
+  svc.hydrateOvpnHistory([
     {
-      address: '192.168.88.20',
-      'mac-address': 'aa:bb:cc:11:22:33',
-      'host-name': 'iPhone-Test',
-      server: 'dhcp-lan',
-      status: 'bound',
-      dynamic: 'true',
-      'expires-after': '9m30s',
+      key: 'r1::server_user::sede1',
+      role: 'server_user',
+      name: 'sede1',
+      totalSessions: 5,
+      onlineSamples: 9,
+      totalSamples: 10,
+      lastConnectedAt: '2026-12-16T10:00:00.000Z',
     },
+  ]);
+
+  // First seed poll: online
+  const connOnline = [
     {
-      address: '192.168.88.50',
-      'mac-address': '00:11:32:aa:bb:cc',
-      'host-name': 'NAS-Synology',
-      server: 'dhcp-lan',
-      status: 'bound',
-      dynamic: 'false',
+      key: 'r1::server_user::sede1',
+      routerId: 'r1',
+      routerName: 'Core',
+      role: 'server_user',
+      roleLabel: 'Usuario OVPN (Server)',
+      name: 'sede1',
+      status: 'online',
+      online: true,
+      disabled: false,
+      callerId: '88.14.22.10',
+      remoteAddress: '10.80.0.10',
+      lastConnectedAt: '2026-12-16T12:00:00.000Z',
+      lastSeenAt: '2026-12-16T12:00:00.000Z',
+      lastDisconnectReason: '',
     },
   ];
-  const wifi = svc._normalizeWirelessClients(
-    [{ 'mac-address': 'AA:BB:CC:11:22:33', interface: 'wifi1', ssid: 'Casa-5G', signal: '-58', band: '5ghz-ax' }],
-    []
-  );
-  const devices = svc._buildDeviceInventory(leases, [], [], wifi);
-  const iphone = devices.find((d) => d.ip === '192.168.88.20');
-  const nas = devices.find((d) => d.ip === '192.168.88.50');
 
-  assert.equal(iphone.dhcpDynamic, true);
-  assert.equal(iphone.dhcpExpiresAfter, '9m30s');
-  assert.equal(iphone.wifi.ssid, 'Casa-5G');
-  assert.equal(iphone.wifi.signal, -58);
-  assert.equal(nas.dhcpDynamic, false);
-  assert.equal(nas.wifi, null);
-});
+  const first = svc._trackHistoryAndTransitions(connOnline, Date.parse('2026-12-16T12:00:00.000Z'));
+  assert.equal(first.transitionEvents.length, 0);
+  assert.equal(criticalEvents.length, 0);
 
-test('_buildIpPools, _buildDnsTopDomains y _buildFirewallNat construyen vistas correctamente', () => {
-  const svc = new MikroTikService();
-  const pools = svc._buildIpPools(
-    [{ name: 'dhcp_pool0', ranges: '192.168.88.10-192.168.88.20' }],
-    [
-      { 'active-address': '192.168.88.10', status: 'bound' },
-      { 'active-address': '192.168.88.15', status: 'bound' },
-      { 'active-address': '192.168.88.99', status: 'bound' },
-    ]
-  );
-  assert.equal(pools[0].totalIps, 11);
-  assert.equal(pools[0].usedIps, 2);
-  assert.equal(pools[0].usedPct, 18);
-
-  const dns = svc._buildDnsTopDomains([
-    { name: 'api.github.com', type: 'A', data: '140.82.121.6' },
-    { name: 'API.GITHUB.COM', type: 'A', data: '140.82.121.6' },
-    { name: 'dns.google', type: 'A', data: '8.8.8.8' },
-  ]);
-  assert.equal(dns[0].name, 'api.github.com');
-  assert.equal(dns[0].count, 2);
-
-  const nat = svc._buildFirewallNat([
-    { chain: 'dstnat', action: 'dst-nat', protocol: 'tcp', 'dst-port': '443', 'to-addresses': '192.168.88.50', 'to-ports': '443', packets: '10', bytes: '1024' },
-    { chain: 'srcnat', action: 'masquerade', packets: '50', bytes: '5000' },
-  ]);
-  assert.equal(nat[0].isPortForward, true);
-  assert.equal(nat[1].isPortForward, false);
-});
-
-test('getMetricsHistory filtra muestras por ventana temporal', () => {
-  const svc = new MikroTikService();
-  const now = Date.now();
-  svc._metricsHistory = [
-    { ts: now - 40 * 60 * 1000, cpuLoad: 5 },
-    { ts: now - 5 * 60 * 1000, cpuLoad: 15 },
-    { ts: now - 1 * 60 * 1000, cpuLoad: 25 },
+  // Second poll: transitions to offline -> fires OVPN-DOWN
+  const connOffline = [
+    {
+      ...connOnline[0],
+      status: 'offline',
+      online: false,
+      lastDisconnectReason: 'keepalive timeout',
+    },
   ];
-  const recent = svc.getMetricsHistory(15 * 60 * 1000);
-  assert.equal(recent.length, 2);
-  assert.equal(recent[0].cpuLoad, 15);
-  assert.equal(recent[1].cpuLoad, 25);
+  const second = svc._trackHistoryAndTransitions(connOffline, Date.parse('2026-12-16T12:01:00.000Z'));
+  assert.equal(second.hasStatusChange, true);
+  assert.equal(second.transitionEvents.length, 1);
+  assert.equal(second.transitionEvents[0].eventType, 'state_down');
+  assert.equal(criticalEvents.length, 1);
+  assert.equal(criticalEvents[0].type, 'OVPN-DOWN');
+
+  // Third poll: returns online -> fires OVPN-UP and increments totalSessions
+  const third = svc._trackHistoryAndTransitions([{ ...connOnline[0] }], Date.parse('2026-12-16T12:02:00.000Z'));
+  assert.equal(third.transitionEvents[0].eventType, 'state_up');
+  assert.equal(criticalEvents[1].type, 'OVPN-UP');
+  assert.equal(third.recordsToPersist[0].totalSessions, 6);
 });
 
-test('_buildEoipTunnels cruza trafico con interfaces y no expone ipsec-secret', () => {
-  const svc = new MikroTikService();
-  const tunnels = svc._buildEoipTunnels(
-    [
-      {
-        name: 'eoip-sede',
-        'tunnel-id': '101',
-        'remote-address': '203.0.113.50',
-        'local-address': '198.51.100.10',
-        running: 'true',
-        disabled: 'false',
-        'ipsec-secret': 'SuperSecretPSK!',
-        keepalive: '10s,10',
-        comment: 'Enlace sede',
-      },
-      {
-        name: 'eoip-backup',
-        'tunnel-id': '102',
-        'remote-address': '203.0.113.51',
-        running: 'false',
-        disabled: 'true',
-      },
-    ],
-    [
-      {
-        name: 'eoip-sede',
-        running: true,
-        disabled: false,
-        rxBps: 1500000,
-        txBps: 800000,
-        rxBytes: 1048576,
-        txBytes: 524288,
-        linkDowns: 2,
-      },
-    ]
-  );
+test('MikroTikService getSnapshot y compareOvpn devuelven estructura OVPN esperada', () => {
+  const svc = new MikroTikService({ id: 'r1', name: 'Sucursal' });
+  svc.state.ovpnConnections = [
+    { key: 'r1::server_user::a', name: 'a', role: 'server_user', status: 'online', online: true, disabled: false, profile: 'default', service: 'ovpn', callerId: '1.1.1.1', remoteAddress: '10.80.0.2', localAddress: '', connectTo: '', comment: '', interfaceName: '', routerName: 'Sucursal', rxBps: 100, txBps: 50 },
+    { key: 'r1::server_user::b', name: 'b', role: 'server_user', status: 'offline', online: false, disabled: false, profile: 'default', service: 'ovpn', callerId: '2.2.2.2', remoteAddress: '10.80.0.3', localAddress: '', connectTo: '', comment: '', interfaceName: '', routerName: 'Sucursal', rxBps: 0, txBps: 0, inactivitySeconds: 300 },
+  ];
 
-  assert.equal(tunnels.length, 2);
-  assert.equal(tunnels[0].name, 'eoip-sede');
-  assert.equal(tunnels[0].tunnelId, 101);
-  assert.equal(tunnels[0].running, true);
-  assert.equal(tunnels[0].hasIpsec, true);
-  assert.equal('ipsec-secret' in tunnels[0], false);
-  assert.equal('ipsecSecret' in tunnels[0], false);
-  assert.equal(tunnels[0].rxBps, 1500000);
-  assert.equal(tunnels[0].txBps, 800000);
-  assert.equal(tunnels[0].rxBytes, 1048576);
-  assert.equal(tunnels[0].linkDowns, 2);
+  const snap = svc.getSnapshot();
+  assert.equal(snap.routerId, 'r1');
+  assert.equal(snap.ovpnConnections.length, 2);
 
-  assert.equal(tunnels[1].disabled, true);
-  assert.equal(tunnels[1].running, false);
-  assert.equal(tunnels[1].hasIpsec, false);
+  const cmp = svc.compareOvpn({ status: 'offline' });
+  assert.equal(cmp.offline.length, 1);
+  assert.equal(cmp.offline[0].name, 'b');
 });

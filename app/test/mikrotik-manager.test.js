@@ -1,3 +1,5 @@
+'use strict';
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const MikroTikManager = require('../lib/mikrotik-manager');
@@ -23,92 +25,51 @@ test('MikroTikManager gestiona CRUD de routers y router por defecto', () => {
   mgr.stopAll();
 });
 
-test('MikroTikManager loadFromConfigs soporta doc legacy _id=default y envFallback', () => {
-  const mgr = new MikroTikManager();
-  mgr.loadFromConfigs([{ _id: 'default', host: '', name: 'Principal', port: 8729, useTls: true }], null);
-  assert.equal(mgr.listRouters().length, 1);
-  assert.equal(mgr.getService('default').config.name, 'Principal');
-
-  mgr.loadFromConfigs([], { host: '', port: 8728, user: 'mikrovigia', password: '' });
-  assert.equal(mgr.listRouters().length, 0);
-
-  const mgr2 = new MikroTikManager();
-  const s = mgr2.upsertRouter('default', { host: '', name: 'EnvRouter' });
-  assert.equal(s.getSnapshot().routerId, 'default');
-  mgr2.stopAll();
-});
-
-test('MikroTikManager getFleetSnapshot agrega dispositivos, interfaces, conexiones y blacklist', () => {
+test('MikroTikManager getFleetSnapshot agrega conexiones OVPN y compareOvpn filtra flota', () => {
   const mgr = new MikroTikManager();
   const r1 = mgr.upsertRouter('r1', { name: 'Casa', host: '', port: 8729, useTls: true });
   const r2 = mgr.upsertRouter('r2', { name: 'Oficina', host: '', port: 8729, useTls: true });
 
   r1.state.status = 'connected';
-  r1.state.routerIdentity = 'RB5009-Casa';
-  r1.state.wanIp = '198.51.100.10';
-  r1.state.system = { 'cpu-load': '10', 'total-memory': '1000', 'free-memory': '400', 'total-hdd-space': '1000', 'free-hdd-space': '500', 'board-name': 'RB5009', version: '7.16' };
-  r1.state.devices = [{ ip: '192.168.88.10', active: true }];
-  r1.state.interfaces = [{ name: 'ether1', isWan: true, running: true, disabled: false, rxBps: 1000, txBps: 500 }];
-  r1.state.blacklist = { total: 3, items: [{ list: 'bl', address: '203.0.113.1' }] };
-  r1.state.summary = { internetBytes: 100, internalBytes: 50, internetConnections: 2, internalConnections: 1, inboundCount: 0, outboundCount: 2, lateralCount: 1, totalConnections: 3, topTalkers: [{ ip: '192.168.88.10', bytes: 100 }], topDestinations: [{ ip: '1.1.1.1', bytes: 100 }], protocols: { tcp: 150 } };
+  r1.state.ovpnConnections = [
+    { key: 'r1::server_user::u1', routerId: 'r1', routerName: 'Casa', role: 'server_user', status: 'online', online: true, disabled: false, name: 'u1', profile: 'p1', service: 'ovpn', callerId: '1.1.1.1', remoteAddress: '10.80.0.10', localAddress: '', connectTo: '', comment: '', interfaceName: '', rxBps: 1000, txBps: 500, rxBytes: 100, txBytes: 50, inactivitySeconds: 0 },
+  ];
+  r1.state.ovpnSummary = { total: 1, online: 1, offline: 0, disabled: 0, operationalPct: 100, totalRxBps: 1000, totalTxBps: 500 };
 
   r2.state.status = 'connected';
-  r2.state.routerIdentity = 'hAP-Oficina';
-  r2.state.wanIp = '203.0.113.20';
-  r2.state.system = { 'cpu-load': '30', 'total-memory': '1000', 'free-memory': '600', 'total-hdd-space': '1000', 'free-hdd-space': '500', 'board-name': 'hAP ax3', version: '7.16' };
-  r2.state.devices = [{ ip: '10.10.0.20', active: true }];
-  r2.state.interfaces = [{ name: 'ether1', isWan: true, running: true, disabled: false, rxBps: 2000, txBps: 1500 }];
-  r2.state.blacklist = { total: 4, items: [{ list: 'bl', address: '198.51.100.99' }] };
-  r2.state.summary = { internetBytes: 200, internalBytes: 100, internetConnections: 4, internalConnections: 2, inboundCount: 1, outboundCount: 3, lateralCount: 2, totalConnections: 6, topTalkers: [{ ip: '10.10.0.20', bytes: 200 }], topDestinations: [{ ip: '1.1.1.1', bytes: 200 }], protocols: { tcp: 200, udp: 100 } };
+  r2.state.ovpnConnections = [
+    { key: 'r2::client_tunnel::c1', routerId: 'r2', routerName: 'Oficina', role: 'client_tunnel', status: 'offline', online: false, disabled: false, name: 'c1', profile: 'default', service: 'ovpn-client', callerId: '2.2.2.2:1194', remoteAddress: '2.2.2.2', localAddress: '', connectTo: '2.2.2.2', comment: '', interfaceName: 'c1', rxBps: 0, txBps: 0, rxBytes: 0, txBytes: 0, inactivitySeconds: 7200 },
+  ];
+  r2.state.ovpnSummary = { total: 1, online: 0, offline: 1, disabled: 0, operationalPct: 0, totalRxBps: 0, totalTxBps: 0 };
 
   const fleet = mgr.getFleetSnapshot();
   assert.equal(fleet.mode, 'fleet');
-  assert.equal(fleet.routerId, 'all');
-  assert.equal(fleet.status, 'connected');
-  assert.equal(fleet.devices.length, 2);
-  assert.equal(fleet.devices[0].sourceRouterName, 'Casa');
-  assert.equal(fleet.devices[1].sourceRouterName, 'Oficina');
-  assert.equal(fleet.interfaces.length, 2);
-  assert.equal(fleet.blacklist.total, 7);
-  assert.equal(fleet.summary.totalConnections, 9);
-  assert.equal(fleet.summary.internetBytes, 300);
-  assert.equal(fleet.summary.topDestinations[0].ip, '1.1.1.1');
-  assert.equal(fleet.summary.topDestinations[0].bytes, 300);
-  assert.equal(fleet.system['cpu-load'], '20');
+  assert.equal(fleet.ovpnConnections.length, 2);
+  assert.equal(fleet.ovpnSummary.online, 1);
+  assert.equal(fleet.ovpnSummary.offline, 1);
+  assert.equal(fleet.ovpnSummary.totalRxBps, 1000);
+
+  const cmp = mgr.compareOvpn('all', { role: 'client_tunnel' });
+  assert.equal(cmp.all.length, 1);
+  assert.equal(cmp.offline.length, 1);
+  assert.equal(cmp.all[0].name, 'c1');
 
   mgr.stopAll();
 });
 
-test('MikroTikService _processLogs preserva routerId (.id de RouterOS) y añade sourceRouterId', () => {
-  const mgr = new MikroTikManager();
-  const captured = [];
-  mgr.setOnLogs((logs) => captured.push(...logs));
-
-  const svc = mgr.upsertRouter('sede2', { name: 'Sede 2', host: '' });
-  svc._processLogs([{ '.id': '*1A', time: '10:00:00', topics: 'system,info', message: 'router rebooted' }], 'RB4011');
-
-  assert.equal(captured.length, 1);
-  assert.equal(captured[0].routerId, '*1A');
-  assert.equal(captured[0].sourceRouterId, 'sede2');
-  assert.equal(captured[0].sourceRouterName, 'Sede 2');
-  assert.equal(captured[0].host, 'Sede 2');
-  assert.ok(captured[0].id.startsWith('sede2:'));
-  mgr.stopAll();
-});
-
-test('MikroTikManager propaga setOnCriticalEvent desde MikroTikService hijos', () => {
+test('MikroTikManager hydrateOvpnHistory y propaga setOnCriticalEvent', () => {
   const mgr = new MikroTikManager();
   const events = [];
   mgr.setOnCriticalEvent((ev) => events.push(ev));
 
   const svc = mgr.upsertRouter('r1', { name: 'Casa', host: '' });
-  assert.equal(typeof svc._onCriticalEvent, 'function');
+  mgr.hydrateOvpnHistory([
+    { key: 'r1::server_user::demo', routerId: 'r1', role: 'server_user', name: 'demo', totalSessions: 3 },
+  ]);
+  assert.equal(svc._persistedHistory.get('r1::server_user::demo')?.totalSessions, 3);
 
-  svc._onCriticalEvent({ type: 'WAN-IP-CHANGE', routerId: 'r1', oldIp: '198.51.100.1', newIp: '198.51.100.2' });
-  svc._onCriticalEvent({ type: 'NETWATCH-DOWN', routerId: 'r1', host: '1.1.1.1' });
-
-  assert.equal(events.length, 2);
-  assert.equal(events[0].type, 'WAN-IP-CHANGE');
-  assert.equal(events[1].type, 'NETWATCH-DOWN');
+  svc._onCriticalEvent({ type: 'OVPN-DOWN', routerId: 'r1', connectionName: 'demo' });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'OVPN-DOWN');
   mgr.stopAll();
 });

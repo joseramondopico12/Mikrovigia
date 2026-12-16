@@ -56,19 +56,21 @@ function getRequiredScopeForRequest(req) {
   const reqPath = req.path || '';
   if (reqPath.startsWith('/tokens') || reqPath === '/auth/me') return 'admin';
   if (
-    reqPath === '/stats' ||
-    reqPath === '/telemetry' ||
     reqPath === '/vm/metrics' ||
     reqPath === '/mikrotik/snapshot' ||
     reqPath === '/mikrotik/fleet' ||
-    reqPath === '/mikrotik/traffic' ||
-    reqPath === '/mikrotik/device-traffic' ||
-    reqPath === '/mikrotik/metrics-history' ||
+    reqPath === '/ovpn/snapshot' ||
+    reqPath === '/ovpn/compare' ||
+    reqPath === '/ovpn/metrics-history' ||
+    reqPath === '/ovpn/export.csv' ||
     reqPath === '/health/deep'
   ) {
     return 'read:stats';
   }
-  if (reqPath === '/logs' || reqPath === '/history' || reqPath.startsWith('/geoip/')) {
+  if (
+    reqPath === '/ovpn/events' ||
+    (reqPath.startsWith('/ovpn/connections/') && reqPath.endsWith('/history'))
+  ) {
     return 'read:logs';
   }
   if (reqPath === '/settings' || reqPath === '/mikrotik/config' || reqPath === '/mikrotik/routers') {
@@ -80,18 +82,20 @@ function getRequiredScopeForRequest(req) {
 function redactSnapshotForStatsScope(snap, auth) {
   if (!snap || !auth || auth.type !== 'api_key') return snap;
   if (Array.isArray(auth.scopes) && auth.scopes.includes('read:network')) return snap;
+  const redactConn = (c) => ({
+    ...c,
+    callerId: c.callerId ? '[REDACTED]' : '',
+    remoteAddress: c.remoteAddress ? '[REDACTED]' : '',
+    localAddress: c.localAddress ? '[REDACTED]' : '',
+    connectTo: c.connectTo ? '[REDACTED]' : '',
+  });
   return {
     ...snap,
-    connections: [],
-    wireguardPeers: [],
-    wirelessClients: [],
-    ipPools: [],
-    dnsTopDomains: [],
-    pppActive: [],
-    firewallNat: [],
-    ipsecPeers: [],
-    eoipTunnels: [],
-    routes: [],
+    ovpnConnections: Array.isArray(snap.ovpnConnections) ? snap.ovpnConnections.map(redactConn) : [],
+    all: Array.isArray(snap.all) ? snap.all.map(redactConn) : snap.all,
+    online: Array.isArray(snap.online) ? snap.online.map(redactConn) : snap.online,
+    offline: Array.isArray(snap.offline) ? snap.offline.map(redactConn) : snap.offline,
+    disabled: Array.isArray(snap.disabled) ? snap.disabled.map(redactConn) : snap.disabled,
   };
 }
 

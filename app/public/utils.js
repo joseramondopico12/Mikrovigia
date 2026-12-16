@@ -49,7 +49,7 @@ export function formatBytes(bytes) {
 export function formatBps(bps) {
   const n = Number(bps) || 0;
   if (n <= 0) return '0 bps';
-  const units = ['bps', 'kbps', 'Mbps', 'Gbps'];
+  const units = ['bps', 'Kbps', 'Mbps', 'Gbps'];
   let idx = 0;
   let val = n;
   while (val >= 1000 && idx < units.length - 1) {
@@ -59,38 +59,47 @@ export function formatBps(bps) {
   return `${val.toFixed(val >= 100 || idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
-export function isPrivateIp(ip) {
-  if (!ip || typeof ip !== 'string') return false;
-  const clean = ip.split('/')[0].split(':')[0].trim();
-  if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(clean)) return false;
-  const parts = clean.split('.').map(Number);
-  if (parts.some((n) => n < 0 || n > 255)) return false;
-  const [a, b] = parts;
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    a >= 224
-  );
+export function formatDurationSeconds(sec) {
+  if (sec === null || sec === undefined || !Number.isFinite(Number(sec))) return '--';
+  const total = Math.max(0, Math.round(Number(sec)));
+  const d = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
 }
 
-export function isValidIpv4OrCidr(value) {
-  if (typeof value !== 'string') return false;
-  const clean = value.trim();
-  const [ipPart, prefixPart] = clean.split('/');
-  if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ipPart)) return false;
-  const octets = ipPart.split('.').map(Number);
-  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
-  if (prefixPart !== undefined) {
-    if (!/^\d{1,2}$/.test(prefixPart)) return false;
-    const prefix = Number(prefixPart);
-    if (prefix < 0 || prefix > 32) return false;
-  }
-  return true;
+export function formatRelativeTime(isoStr, nowMs = Date.now()) {
+  if (!isoStr) return 'Nunca conectado';
+  const ts = Date.parse(isoStr);
+  if (!Number.isFinite(ts)) return 'Nunca conectado';
+  const diffSec = Math.max(0, Math.round((nowMs - ts) / 1000));
+  if (diffSec < 60) return `hace ${diffSec}s`;
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `hace ${min} min`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `hace ${hrs}h ${min % 60}m`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `hace ${days} día${days === 1 ? '' : 's'}`;
+  const months = Math.floor(days / 30);
+  return `hace ${months} mes${months === 1 ? '' : 'es'}`;
+}
+
+export function formatDateTime(isoStr) {
+  if (!isoStr) return 'Nunca';
+  const dt = new Date(isoStr);
+  if (!Number.isFinite(dt.getTime())) return 'Nunca';
+  return dt.toLocaleString('es-ES', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 }
 
 let toastContainer = null;

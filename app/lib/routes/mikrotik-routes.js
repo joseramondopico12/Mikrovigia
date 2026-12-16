@@ -11,58 +11,12 @@ const {
 
 const MAX_ROUTERS = 50;
 
-function aggregateMetricsBuckets(dbDocs) {
-  const buckets = new Map();
-  for (const doc of dbDocs) {
-    const ts = doc.ts || (doc.createdAt ? new Date(doc.createdAt).getTime() : Date.now());
-    const bucketKey = Math.floor(ts / 30000) * 30000;
-    let b = buckets.get(bucketKey);
-    if (!b) {
-      b = { ts: bucketKey, cpuSum: 0, memSum: 0, rxSum: 0, txSum: 0, wanRxSum: 0, wanTxSum: 0, connsSum: 0, count: 0 };
-      buckets.set(bucketKey, b);
-    }
-    b.cpuSum += doc.cpuLoad || 0;
-    b.memSum += doc.memUsedPct || 0;
-    b.rxSum += doc.totalRxBps || 0;
-    b.txSum += doc.totalTxBps || 0;
-    b.wanRxSum += doc.wanRxBps || 0;
-    b.wanTxSum += doc.wanTxBps || 0;
-    b.connsSum += doc.activeConns || 0;
-    b.count += 1;
-  }
-  return Array.from(buckets.values())
-    .sort((a, b) => a.ts - b.ts)
-    .map((b) => ({
-      ts: b.ts,
-      cpuLoad: Math.round(b.cpuSum / b.count),
-      memUsedPct: Math.round((b.memSum / b.count) * 10) / 10,
-      totalRxBps: b.rxSum,
-      totalTxBps: b.txSum,
-      wanRxBps: b.wanRxSum,
-      wanTxBps: b.wanTxSum,
-      activeConns: b.connsSum,
-      interfaces: {},
-    }));
-}
-
-function buildDeviceTrafficFilter(routerId) {
-  const base = { _id: { $ne: '__meta__' } };
-  if (!routerId || routerId === 'all') return base;
-  if (routerId === 'default') {
-    return { ...base, $or: [{ routerId: 'default' }, { routerId: { $exists: false } }] };
-  }
-  return { ...base, routerId };
-}
-
 function createMikroTikRouter({
   authCtx,
   mikrotikManager,
   serializeRouterConfigForDb,
   broadcastWs,
   getMikrotikConfigCollection,
-  getMetricsHistoryCollection,
-  getDeviceTrafficCollection,
-  ensure24hWindow,
 }) {
   const router = express.Router();
   const { requireAdminAuth } = authCtx;
@@ -100,7 +54,12 @@ function createMikroTikRouter({
         return res.status(400).json({ success: false, ok: false, error: targetCheck.error });
       }
       const id = mikrotikManager.services.size === 0 ? 'default' : MikroTikManager.generateId();
-      const svc = mikrotikManager.upsertRouter(id, { ...body, host: targetCheck.host, port: targetCheck.port, useTls, enabled: body.enabled !== false });
+      let svc;
+      try {
+        svc = mikrotikManager.upsertRouter(id, { ...body, host: targetCheck.host, port: targetCheck.port, useTls, enabled: body.enabled !== false });
+      } catch (valErr) {
+        return res.status(400).json({ success: false, ok: false, error: valErr.message });
+      }
       const mikrotikConfigCollection = getMikrotikConfigCollection();
       if (mikrotikConfigCollection) {
         await mikrotikConfigCollection.updateOne(
@@ -225,8 +184,7 @@ function createMikroTikRouter({
       tlsVerifyMode: 'tofu',
       tlsFingerprint: '',
       hasCaCert: false,
-      wanInterfaces: ['ether1', 'pppoe-out1'],
-      monitoredInterfaces: [],
+      includeAnyService: true,
       pollIntervalMs: 5000,
       enabled: true,
     });
@@ -281,171 +239,6 @@ function createMikroTikRouter({
     const routerId = asQueryString(req.query.routerId, 64);
     const snap = redactSnapshotForStatsScope(mikrotikManager.getSnapshot(routerId), req.auth);
     res.json({ success: true, ...snap });
-  });
-
-  router.get('/mikrotik/metrics-history', async (req, res) => {
-    try {
-      const rangeMap = {
-        '15m': 15 * 60 * 1000,
-        '1h': 60 * 60 * 1000,
-        '6h': 6 * 60 * 60 * 1000,
-        '24h': 24 * 60 * 60 * 1000,
-      };
-      const rangeKey = asQueryString(req.query.range, 16);
-      const range = rangeMap[rangeKey] ? rangeKey : '15m';
-      const rangeMs = rangeMap[range];
-      const iface = asQueryString(req.query.iface, 64) || 'all';
-      const rawRouterId = asQueryString(req.query.routerId, 64);
-      const routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
-      const since = new Date(Date.now() - rangeMs);
-
-      let rawSamples = [];
-      if (range === '15m') {
-        rawSamples = mikrotikManager.getMetricsHistory(routerId, rangeMs);
-      }
-
-      const metricsHistoryCollection = getMetricsHistoryCollection();
-      if ((range !== '15m' || rawSamples.length < 5) && metricsHistoryCollection) {
-        const dbFilter = { createdAt: { $gte: since } };
-        if (routerId !== 'all') {
-          if (routerId === 'default') {
-            dbFilter.$or = [{ routerId: 'default' }, { routerId: { $exists: false } }];
-          } else {
-            dbFilter.routerId = routerId;
-          }
-        }
-        const dbDocs = await metricsHistoryCollection
-          .find(dbFilter)
-          .sort({ createdAt: 1 })
-          .limit(4500)
-          .toArray();
-        if (dbDocs.length > 0) {
-          const preparedDb = routerId === 'all' ? aggregateMetricsBuckets(dbDocs) : dbDocs;
-          const lastDbTs = preparedDb[preparedDb.length - 1].ts || new Date(preparedDb[preparedDb.length - 1].createdAt).getTime();
-          const memTail = mikrotikManager.getMetricsHistory(routerId, rangeMs).filter((m) => m.ts > lastDbTs);
-          rawSamples = [...preparedDb, ...memTail];
-        } else if (rawSamples.length === 0) {
-          rawSamples = mikrotikManager.getMetricsHistory(routerId, rangeMs);
-        }
-      }
-
-      const maxPoints = 180;
-      let sampled = rawSamples;
-      if (rawSamples.length > maxPoints) {
-        const step = (rawSamples.length - 1) / (maxPoints - 1);
-        sampled = [];
-        for (let i = 0; i < maxPoints - 1; i++) {
-          sampled.push(rawSamples[Math.round(i * step)]);
-        }
-        sampled.push(rawSamples[rawSamples.length - 1]);
-      }
-
-      const points = sampled.map((s) => {
-        const ifaceStats = iface !== 'all' ? (s.interfaces?.[iface] || { rxBps: 0, txBps: 0 }) : null;
-        const point = {
-          ts: s.ts || (s.createdAt ? new Date(s.createdAt).getTime() : Date.now()),
-          cpuLoad: s.cpuLoad || 0,
-          memUsedPct: s.memUsedPct || 0,
-          rxBps: ifaceStats ? (ifaceStats.rxBps || 0) : (s.totalRxBps || 0),
-          txBps: ifaceStats ? (ifaceStats.txBps || 0) : (s.totalTxBps || 0),
-          wanRxBps: s.wanRxBps || 0,
-          wanTxBps: s.wanTxBps || 0,
-          activeConns: s.activeConns || 0,
-        };
-        if (iface === 'all') {
-          point.interfaces = s.interfaces && typeof s.interfaces === 'object' ? s.interfaces : {};
-        }
-        return point;
-      });
-
-      res.json({ success: true, range, iface, routerId, points });
-    } catch (_) {
-      res.status(500).json({ success: false, error: 'Error consultando historial de metricas.' });
-    }
-  });
-
-  router.get('/mikrotik/traffic', (req, res) => {
-    const direction = asQueryString(req.query.direction, 32);
-    const srcIp = asQueryString(req.query.srcIp, 64);
-    const dstIp = asQueryString(req.query.dstIp, 64);
-    const protocol = asQueryString(req.query.protocol, 32);
-    const port = asQueryString(req.query.port, 16);
-    const routerId = asQueryString(req.query.routerId, 64);
-    const result = redactSnapshotForStatsScope(
-      mikrotikManager.filterConnections(routerId, { direction, srcIp, dstIp, protocol, port }),
-      req.auth
-    );
-    res.json({ success: true, ...result });
-  });
-
-  router.get('/mikrotik/device-traffic', async (req, res) => {
-    const deviceTrafficCollection = getDeviceTrafficCollection();
-    if (!deviceTrafficCollection) {
-      return res.status(503).json({ success: false, error: 'Base de datos no disponible.' });
-    }
-    try {
-      const windowStart = await ensure24hWindow();
-      const range = asQueryString(req.query.range, 16) === 'total' ? 'total' : '24h';
-      const rawRouterId = asQueryString(req.query.routerId, 64);
-      const routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
-      const sortField = range === 'total' ? 'bytesTotal' : 'bytes24h';
-      const docs = await deviceTrafficCollection
-        .find(buildDeviceTrafficFilter(routerId))
-        .sort({ [sortField]: -1 })
-        .limit(100)
-        .toArray();
-
-      const devices = docs.map((d) => {
-        const rid = d.routerId || 'default';
-        const svc = mikrotikManager.services.get(rid);
-        const rname = svc ? (svc.config.name || svc.state?.routerIdentity || rid) : rid;
-        return {
-          ip: d.ip || (String(d._id).includes('::') ? String(d._id).split('::').slice(1).join('::') : d._id),
-          routerId: rid,
-          routerName: rname,
-          bytes: range === 'total' ? (d.bytesTotal || 0) : (d.bytes24h || 0),
-          wanBytes: range === 'total' ? (d.wanBytesTotal || 0) : (d.wanBytes24h || 0),
-          lanBytes: range === 'total' ? (d.lanBytesTotal || 0) : (d.lanBytes24h || 0),
-          bytes24h: d.bytes24h || 0,
-          bytesTotal: d.bytesTotal || 0,
-          lastSeen: d.lastSeen || null,
-        };
-      });
-
-      res.json({ success: true, range, routerId, windowStart, devices });
-    } catch (_) {
-      res.status(500).json({ success: false, error: 'Error al consultar trafico por equipo.' });
-    }
-  });
-
-  router.post('/mikrotik/device-traffic/reset', requireAdminAuth, async (req, res) => {
-    const deviceTrafficCollection = getDeviceTrafficCollection();
-    if (!deviceTrafficCollection) {
-      return res.status(503).json({ success: false, error: 'Base de datos no disponible.' });
-    }
-    try {
-      const scope = req.body?.scope === 'all' ? 'all' : '24h';
-      const routerId = typeof req.body?.routerId === 'string' ? req.body.routerId.trim() : '';
-      const filter = buildDeviceTrafficFilter(routerId);
-      const now = new Date();
-      if (scope === 'all') {
-        await deviceTrafficCollection.deleteMany(filter);
-      } else {
-        await deviceTrafficCollection.updateMany(
-          filter,
-          { $set: { bytes24h: 0, wanBytes24h: 0, lanBytes24h: 0 } }
-        );
-      }
-      await deviceTrafficCollection.updateOne(
-        { _id: '__meta__' },
-        { $set: { windowStart: now } },
-        { upsert: true }
-      );
-      auditLog('device_traffic_reset', { scope, routerId: routerId || 'all' });
-      res.json({ success: true, scope, windowStart: now });
-    } catch (_) {
-      res.status(500).json({ success: false, error: 'Error al reiniciar contadores.' });
-    }
   });
 
   return router;
