@@ -821,6 +821,33 @@
             </div>
           </div>
         </div>
+
+        <div class="panel-card mv-mt-14">
+          <div class="api-views-header">
+            <div>
+              <h3 class="mv-m-0">🔗 Túneles EoIP</h3>
+              <div class="muted mv-text-sm-alt">Estado, endpoint remoto, Tunnel ID, cifrado IPsec y tráfico en tiempo real.</div>
+            </div>
+            <span class="tel-badge-neutral" id="vpnEoipCount">0 túneles</span>
+          </div>
+          <div class="table-responsive mv-mt-10">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Túnel / ID</th>
+                  <th>Estado</th>
+                  <th>Remoto / Local</th>
+                  <th>IPsec / Keepalive</th>
+                  <th>Velocidad (Rx / Tx)</th>
+                  <th>Tráfico Total / Caídas</th>
+                </tr>
+              </thead>
+              <tbody id="vpnEoipBody">
+                <tr><td colspan="6" class="muted">Sin túneles EoIP configurados</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <!-- Sub-vista: Wi-Fi, DHCP, Colas, Rutas y DNS -->

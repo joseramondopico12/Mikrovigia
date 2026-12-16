@@ -42,6 +42,7 @@ function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar'
     wirelessClients: [],
     pppActive: [],
     ipsecPeers: [],
+    eoipTunnels: [],
     simpleQueues: [],
     routes: [],
     ipPools: [],
@@ -440,6 +441,7 @@ class MikroTikManager {
     const wirelessClients = [];
     const pppActive = [];
     const ipsecPeers = [];
+    const eoipTunnels = [];
     const simpleQueues = [];
     const routes = [];
     const ipPools = [];
@@ -483,6 +485,7 @@ class MikroTikManager {
       wirelessClients.push(...tagItems(snap.wirelessClients, rid, rname));
       pppActive.push(...tagItems(snap.pppActive, rid, rname));
       ipsecPeers.push(...tagItems(snap.ipsecPeers, rid, rname));
+      eoipTunnels.push(...tagItems(snap.eoipTunnels, rid, rname));
       simpleQueues.push(...tagItems(snap.simpleQueues, rid, rname));
       routes.push(...tagItems(snap.routes, rid, rname));
       ipPools.push(...tagItems(snap.ipPools, rid, rname));
@@ -545,6 +548,7 @@ class MikroTikManager {
       wirelessClients,
       pppActive,
       ipsecPeers,
+      eoipTunnels,
       simpleQueues: simpleQueues.slice(0, 80),
       routes: routes.slice(0, 80),
       ipPools,

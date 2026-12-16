@@ -117,3 +117,57 @@ test('getMetricsHistory filtra muestras por ventana temporal', () => {
   assert.equal(recent[0].cpuLoad, 15);
   assert.equal(recent[1].cpuLoad, 25);
 });
+
+test('_buildEoipTunnels cruza trafico con interfaces y no expone ipsec-secret', () => {
+  const svc = new MikroTikService();
+  const tunnels = svc._buildEoipTunnels(
+    [
+      {
+        name: 'eoip-sede',
+        'tunnel-id': '101',
+        'remote-address': '203.0.113.50',
+        'local-address': '198.51.100.10',
+        running: 'true',
+        disabled: 'false',
+        'ipsec-secret': 'SuperSecretPSK!',
+        keepalive: '10s,10',
+        comment: 'Enlace sede',
+      },
+      {
+        name: 'eoip-backup',
+        'tunnel-id': '102',
+        'remote-address': '203.0.113.51',
+        running: 'false',
+        disabled: 'true',
+      },
+    ],
+    [
+      {
+        name: 'eoip-sede',
+        running: true,
+        disabled: false,
+        rxBps: 1500000,
+        txBps: 800000,
+        rxBytes: 1048576,
+        txBytes: 524288,
+        linkDowns: 2,
+      },
+    ]
+  );
+
+  assert.equal(tunnels.length, 2);
+  assert.equal(tunnels[0].name, 'eoip-sede');
+  assert.equal(tunnels[0].tunnelId, 101);
+  assert.equal(tunnels[0].running, true);
+  assert.equal(tunnels[0].hasIpsec, true);
+  assert.equal('ipsec-secret' in tunnels[0], false);
+  assert.equal('ipsecSecret' in tunnels[0], false);
+  assert.equal(tunnels[0].rxBps, 1500000);
+  assert.equal(tunnels[0].txBps, 800000);
+  assert.equal(tunnels[0].rxBytes, 1048576);
+  assert.equal(tunnels[0].linkDowns, 2);
+
+  assert.equal(tunnels[1].disabled, true);
+  assert.equal(tunnels[1].running, false);
+  assert.equal(tunnels[1].hasIpsec, false);
+});

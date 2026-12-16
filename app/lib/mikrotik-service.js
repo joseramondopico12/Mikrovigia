@@ -88,6 +88,7 @@ class MikroTikService {
       wirelessClients: [],
       pppActive: [],
       ipsecPeers: [],
+      eoipTunnels: [],
       simpleQueues: [],
       routes: [],
       ipPools: [],
@@ -126,6 +127,7 @@ class MikroTikService {
       simpleQueues: [],
       firewallNat: [],
       ipsecPeers: [],
+      eoipTunnels: [],
       routes: [],
       ipPools: [],
       dnsCache: [],
@@ -725,6 +727,38 @@ class MikroTikService {
       .slice(0, 40);
   }
 
+  _buildEoipTunnels(rawEoip, interfaces) {
+    const ifaceByName = new Map();
+    for (const iface of Array.isArray(interfaces) ? interfaces : []) {
+      if (iface && iface.name) ifaceByName.set(iface.name, iface);
+    }
+    return (Array.isArray(rawEoip) ? rawEoip : []).map((t) => {
+      const name = String(t.name || '');
+      const iface = ifaceByName.get(name) || null;
+      const disabled = t.disabled === 'true' || Boolean(iface?.disabled);
+      const running = !disabled && (t.running === 'true' || Boolean(iface?.running));
+      return {
+        name,
+        tunnelId: t['tunnel-id'] !== undefined ? Number(t['tunnel-id']) : null,
+        remoteAddress: String(t['remote-address'] || ''),
+        localAddress: String(t['local-address'] || ''),
+        running,
+        disabled,
+        hasIpsec: Boolean(t['ipsec-secret']),
+        keepalive: String(t.keepalive || ''),
+        mtu: t.mtu !== undefined ? String(t.mtu) : '',
+        actualMtu: t['actual-mtu'] !== undefined ? Number(t['actual-mtu']) || null : null,
+        macAddress: String(t['mac-address'] || iface?.macAddress || '').trim().toUpperCase(),
+        comment: String(t.comment || iface?.comment || ''),
+        rxBps: iface?.rxBps || 0,
+        txBps: iface?.txBps || 0,
+        rxBytes: iface?.rxBytes || 0,
+        txBytes: iface?.txBytes || 0,
+        linkDowns: iface?.linkDowns || 0,
+      };
+    });
+  }
+
   _buildBlacklist(rawAddressList) {
     const items = [];
     let total = 0;
@@ -783,6 +817,7 @@ class MikroTikService {
           wirelessLegacy,
           pppActive,
           simpleQueues,
+          eoipTunnels,
         ] = await Promise.all([
           client.getDhcpLeases().catch(() => this._cache.dhcpLeases),
           client.getArpTable().catch(() => this._cache.arpTable),
@@ -793,6 +828,7 @@ class MikroTikService {
           client.getWirelessClients().catch(() => []),
           client.getPppActive().catch(() => this._cache.pppActive),
           client.getSimpleQueues().catch(() => this._cache.simpleQueues),
+          client.getEoipTunnels().catch(() => this._cache.eoipTunnels),
         ]);
         this._cache.dhcpLeases = dhcpLeases;
         this._cache.arpTable = arpTable;
@@ -802,6 +838,7 @@ class MikroTikService {
         this._cache.wirelessClients = this._normalizeWirelessClients(wifiNew, wirelessLegacy);
         this._cache.pppActive = pppActive;
         this._cache.simpleQueues = simpleQueues;
+        this._cache.eoipTunnels = eoipTunnels;
         this._lastMediumAt = nowMs;
       }
 
@@ -1042,6 +1079,7 @@ class MikroTikService {
         rxBytes: Number(p['rx-bytes']) || 0,
         txBytes: Number(p['tx-bytes']) || 0,
       }));
+      const eoipTunnels = this._buildEoipTunnels(this._cache.eoipTunnels, interfaces);
       const simpleQueues = (Array.isArray(this._cache.simpleQueues) ? this._cache.simpleQueues : []).slice(0, 60).map((q) => {
         const maxLimitRaw = String(q['max-limit'] || '0/0');
         const rateRaw = String(q.rate || '0/0');
@@ -1142,6 +1180,7 @@ class MikroTikService {
         wirelessClients,
         pppActive,
         ipsecPeers,
+        eoipTunnels,
         simpleQueues,
         routes,
         ipPools,
@@ -1249,6 +1288,7 @@ class MikroTikService {
       wirelessClients: this.state.wirelessClients,
       pppActive: this.state.pppActive,
       ipsecPeers: this.state.ipsecPeers,
+      eoipTunnels: this.state.eoipTunnels,
       simpleQueues: this.state.simpleQueues,
       routes: this.state.routes,
       ipPools: this.state.ipPools,

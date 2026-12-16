@@ -18,7 +18,7 @@ MikroVigia ofrece dos ediciones públicas del mismo proyecto según cómo prefie
 | :--- | :--- | :--- |
 | **Método de conexión** | **API binaria RouterOS** (`8729` TLS / `8728`) | **Receptor Syslog** (UDP `5140`) + reglas/scripts en el router |
 | **Configuración en MikroTik** | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Requiere reglas de logging/firewall y/o scripts hacia el servidor |
-| **Datos y funciones clave** | Inventario en vivo (DHCP + ARP), tráfico por interfaz (`bps`) y por equipo, conexiones activas, Netwatch, WireGuard, address-lists y `/log/print` | Ingesta y análisis de eventos Syslog en tiempo real, radar GeoIP, bloqueos de firewall, concesiones DHCP y alertas por logs |
+| **Datos y funciones clave** | Inventario en vivo (DHCP + ARP), tráfico por interfaz (`bps`) y por equipo, conexiones activas, Netwatch, WireGuard, **túneles EoIP**, address-lists y `/log/print` | Ingesta y análisis de eventos Syslog en tiempo real, radar GeoIP, bloqueos de firewall, concesiones DHCP y alertas por logs |
 | **Seguridad y acceso web** | Caddy HTTPS (`8443`), cifrado AES-256-GCM en MongoDB, TOFU/pinning TLS | Acceso HTTP/Docker estándar |
 | **Cómo descargarla** | `git clone https://github.com/joseramondopico12/MikroVigia.git` | `git clone -b v1 https://github.com/joseramondopico12/MikroVigia.git` |
 
@@ -26,7 +26,7 @@ MikroVigia ofrece dos ediciones públicas del mismo proyecto según cómo prefie
 
 ## Características y Arquitectura Actual
 
-- **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, address-lists, colas, rutas, pools y `/log/print`.
+- **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, túneles EoIP, address-lists, colas, rutas, pools y `/log/print`.
 - **Gestión Multi-Router y Vista de Flota:** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales o la vista agregada de flota (`Flota`), e inspecciona el estado de cada equipo en tarjetas unificadas.
 - **Navegación unificada en 4 pestañas:** *Resumen & Radar*, *Equipos de la Red*, *Tráfico & Interfaces* y *Logs & Sistema*.
 - **Webhooks salientes con firma HMAC-SHA256:** Notificaciones automáticas ante eventos críticos (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`) con protección anti-SSRF (bloqueo de IPs internas y redirecciones), cooldown y endpoint de prueba `POST /api/webhooks/test`.

@@ -90,6 +90,7 @@ function redactSnapshotForStatsScope(snap, auth) {
     pppActive: [],
     firewallNat: [],
     ipsecPeers: [],
+    eoipTunnels: [],
     routes: [],
   };
 }

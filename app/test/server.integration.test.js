@@ -125,6 +125,7 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   const snapJson = await snapRes.json();
   assert.deepEqual(snapJson.connections, []);
   assert.deepEqual(snapJson.wireguardPeers, []);
+  assert.deepEqual(snapJson.eoipTunnels, []);
   assert.deepEqual(snapJson.wirelessClients, []);
   assert.deepEqual(snapJson.ipPools, []);
 

@@ -531,6 +531,10 @@ class MikroTikAPI {
     return this.command('/ip/ipsec/active-peers/print');
   }
 
+  async getEoipTunnels() {
+    return this.command('/interface/eoip/print');
+  }
+
   async getWifiClients() {
     return this.command('/interface/wifi/registration-table/print');
   }

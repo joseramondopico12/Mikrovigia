@@ -841,6 +841,37 @@ export function initVisualizations() {
         </tr>`).join('')
         : '<tr><td colspan="4" class="muted">Sin túneles IPsec activos</td></tr>';
     }
+
+    const eoipBody = document.getElementById('vpnEoipBody');
+    const eoipCount = document.getElementById('vpnEoipCount');
+    const eoipTunnels = Array.isArray(snap.eoipTunnels) ? snap.eoipTunnels : [];
+    if (eoipCount) eoipCount.textContent = `${eoipTunnels.length} ${eoipTunnels.length === 1 ? 'túnel' : 'túneles'}`;
+    if (eoipBody) {
+      eoipBody.innerHTML = eoipTunnels.length
+        ? eoipTunnels.map((t) => {
+          const statusLabel = t.disabled ? '⏸️ Deshab.' : t.running ? '🟢 Activo' : '🔴 Caído';
+          const idBadge = t.tunnelId !== null && t.tunnelId !== undefined ? ` <span class="badge badge-info">ID ${esc(t.tunnelId)}</span>` : '';
+          const routerChip = t.sourceRouterName ? `<span class="router-chip">${esc(t.sourceRouterName)}</span>` : '';
+          const ipsecLabel = t.hasIpsec ? '🔒 IPsec' : 'Sin IPsec';
+          const keepaliveStr = t.keepalive ? ` · ${esc(t.keepalive)}` : '';
+          const downsStr = t.linkDowns > 0 ? ` <span class="metric-warn-cell">(${t.linkDowns} caídas)</span>` : '';
+          return `<tr${t.disabled ? ' class="is-dimmed"' : ''}>
+            <td>
+              <strong>${esc(t.name || 'eoip')}</strong>${idBadge}${routerChip}
+              ${t.comment ? `<div class="muted mv-text-2xs">${esc(t.comment)}</div>` : ''}
+            </td>
+            <td>${statusLabel}</td>
+            <td class="mono">
+              ${esc(t.remoteAddress || '--')}
+              ${t.localAddress ? `<div class="muted mv-text-2xs">Local: ${esc(t.localAddress)}</div>` : ''}
+            </td>
+            <td>${ipsecLabel}<span class="muted mv-text-xs">${keepaliveStr}</span></td>
+            <td class="mono">${formatBps(t.rxBps)} / ${formatBps(t.txBps)}</td>
+            <td class="mono">${formatBytes(t.rxBytes)} / ${formatBytes(t.txBytes)}${downsStr}</td>
+          </tr>`;
+        }).join('')
+        : '<tr><td colspan="6" class="muted">Sin túneles EoIP configurados</td></tr>';
+    }
   }
 
   // =========================================================================
