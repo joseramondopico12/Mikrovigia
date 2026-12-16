@@ -4,14 +4,24 @@ const express = require('express');
 const crypto = require('crypto');
 const { auditLog } = require('../security');
 const { VALID_API_SCOPES, hashApiKey } = require('../middleware/auth');
+const { authenticateActiveDirectory } = require('../ldap-client');
+const {
+  FULL_ADMIN_VISIBILITY,
+  resolveAdUserAuthorization,
+  getEffectiveUserPolicy,
+} = require('../access-control');
 
 function createAuthRouter({
   authCtx,
   verifyAdminPassword,
+  localAdminUsername = 'admin',
+  getAccessConfig = () => null,
+  authenticateAdImpl = authenticateActiveDirectory,
   getApiTokensCollection,
 }) {
   const router = express.Router();
   const {
+    requireSessionAuth,
     requireAdminAuth,
     checkLoginRateLimit,
     recordFailedLogin,
@@ -25,11 +35,36 @@ function createAuthRouter({
     revokeAllSessions,
   } = authCtx;
 
-  router.get('/auth/me', requireAdminAuth, (req, res) => {
-    res.json({ success: true, authenticated: true });
+  const cleanLocalAdmin = String(localAdminUsername || 'admin').trim().toLowerCase() || 'admin';
+
+  router.get('/auth/info', (req, res) => {
+    const cfg = getAccessConfig();
+    const adEnabled = Boolean(cfg?.ad?.enabled);
+    res.json({
+      success: true,
+      adEnabled,
+      domain: adEnabled ? String(cfg?.ad?.domain || '') : '',
+    });
   });
 
-  router.post('/login', (req, res) => {
+  router.get('/auth/me', requireSessionAuth, (req, res) => {
+    const cfg = getAccessConfig();
+    const effective = getEffectiveUserPolicy(req.auth.user, cfg);
+    if (!effective || effective.revokedByPolicy) {
+      return res.status(403).json({
+        success: false,
+        authenticated: false,
+        error: 'Tu acceso ha sido revocado por la politica de grupos.',
+      });
+    }
+    res.json({
+      success: true,
+      authenticated: true,
+      user: effective,
+    });
+  });
+
+  router.post('/login', async (req, res) => {
     const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
     const limit = checkLoginRateLimit(clientIp);
     if (!limit.allowed) {
@@ -37,28 +72,109 @@ function createAuthRouter({
       return res.status(429).json({ success: false, error: limit.error });
     }
 
-    const { password } = req.body || {};
-    if (verifyAdminPassword(password)) {
+    const { username, password } = req.body || {};
+    const rawUser = typeof username === 'string' ? username.trim() : '';
+    const normUser = rawUser.toLowerCase();
+    const isLocalAdminCandidate = !rawUser || normUser === cleanLocalAdmin;
+
+    // 1. Local Admin authentication
+    if (isLocalAdminCandidate) {
+      if (verifyAdminPassword(password)) {
+        if (typeof clearFailedLogins === 'function') {
+          clearFailedLogins(clientIp);
+        } else {
+          loginAttemptsMap.delete(clientIp);
+        }
+        const adminUser = {
+          username: cleanLocalAdmin,
+          displayName: 'Administrador Local',
+          role: 'admin',
+          authSource: 'local',
+          allowedRouters: ['*'],
+          connectionFilters: [],
+          visibility: { ...FULL_ADMIN_VISIBILITY },
+        };
+        const sessionToken = issueSessionToken(adminUser);
+        setSessionCookie(req, res, sessionToken);
+        auditLog('login_success', { ip: clientIp, username: cleanLocalAdmin, authSource: 'local', role: 'admin' });
+        return res.json({ success: true, user: adminUser });
+      }
+      // If username was explicitly local admin (or blank), do not fall back to AD
+      recordFailedLogin(clientIp);
+      auditLog('login_failed', { ip: clientIp, username: rawUser || cleanLocalAdmin, authSource: 'local' });
+      return res.status(401).json({ success: false, error: 'Usuario o contrasena incorrectos.' });
+    }
+
+    // 2. Active Directory authentication
+    const cfg = getAccessConfig();
+    if (!cfg?.ad?.enabled) {
+      recordFailedLogin(clientIp);
+      auditLog('login_failed', { ip: clientIp, username: rawUser, reason: 'ad_disabled' });
+      return res.status(401).json({ success: false, error: 'Usuario o contrasena incorrectos.' });
+    }
+
+    if (typeof password !== 'string' || !password) {
+      recordFailedLogin(clientIp);
+      return res.status(401).json({ success: false, error: 'Usuario o contrasena incorrectos.' });
+    }
+
+    try {
+      const adResult = await authenticateAdImpl({ config: cfg, username: rawUser, password });
+      const adUser = adResult.user;
+      const authz = resolveAdUserAuthorization(adUser, cfg);
+
+      if (!authz.authorized) {
+        auditLog('login_ad_denied', {
+          ip: clientIp,
+          username: adUser.username,
+          upn: adUser.upn,
+          groupsCount: (adUser.groups || []).length,
+        });
+        return res.status(403).json({ success: false, error: authz.error });
+      }
+
       if (typeof clearFailedLogins === 'function') {
         clearFailedLogins(clientIp);
       } else {
         loginAttemptsMap.delete(clientIp);
       }
-      const sessionToken = issueSessionToken();
-      setSessionCookie(req, res, sessionToken);
-      auditLog('login_success', { ip: clientIp });
-      return res.json({ success: true });
-    }
 
-    recordFailedLogin(clientIp);
-    auditLog('login_failed', { ip: clientIp });
-    return res.status(401).json({ success: false, error: 'Contrasena incorrecta.' });
+      const sessionUser = {
+        username: adUser.username,
+        upn: adUser.upn,
+        displayName: adUser.displayName || adUser.username,
+        role: authz.role,
+        authSource: 'ad',
+        matchedGroups: authz.matchedGroups,
+        matchedRuleNames: authz.matchedRuleNames,
+        allowedRouters: authz.allowedRouters,
+        connectionFilters: authz.connectionFilters,
+        visibility: authz.visibility,
+      };
+      const sessionToken = issueSessionToken(sessionUser);
+      setSessionCookie(req, res, sessionToken);
+      auditLog('login_success', {
+        ip: clientIp,
+        username: sessionUser.username,
+        authSource: 'ad',
+        role: sessionUser.role,
+        rules: sessionUser.matchedRuleNames,
+      });
+      return res.json({ success: true, user: sessionUser });
+    } catch (err) {
+      recordFailedLogin(clientIp);
+      auditLog('login_failed', { ip: clientIp, username: rawUser, authSource: 'ad', error: err.message });
+      return res.status(401).json({ success: false, error: 'Credenciales de Active Directory invalidas o DC inaccesible.' });
+    }
   });
 
-  router.post('/logout', requireAdminAuth, (req, res) => {
+  router.post('/logout', requireSessionAuth, (req, res) => {
     const allSessions = Boolean(req.body?.allSessions || req.query?.all === 'true');
     const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
     if (allSessions) {
+      if (req.auth?.role !== 'admin') {
+        return res.status(403).json({ success: false, error: 'Solo un administrador puede cerrar todas las sesiones.' });
+      }
       revokeAllSessions();
       clearSessionCookie(req, res);
       auditLog('logout_all', { ip: clientIp });
@@ -67,7 +183,7 @@ function createAuthRouter({
     const token = extractAuthToken(req);
     revokeSession(token);
     clearSessionCookie(req, res);
-    auditLog('logout', { ip: clientIp });
+    auditLog('logout', { ip: clientIp, username: req.auth?.user?.username || 'unknown' });
     return res.json({ success: true, message: 'Sesion cerrada.' });
   });
 

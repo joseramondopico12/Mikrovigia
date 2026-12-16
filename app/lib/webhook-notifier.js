@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const dns = require('dns').promises;
 const { validateMikroTikTarget, validateResolvedIp, auditLog } = require('./security');
 
-const DEFAULT_EVENTS = new Set(['WAN-IP-CHANGE', 'MGMT-DENIED', 'NETWATCH-DOWN']);
+const DEFAULT_EVENTS = new Set(['OVPN-DOWN', 'OVPN-UP', 'WAN-IP-CHANGE', 'MGMT-DENIED', 'NETWATCH-DOWN']);
 
 function createWebhookNotifier({
   webhookUrl = process.env.WEBHOOK_URL || '',

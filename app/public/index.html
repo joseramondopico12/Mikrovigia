@@ -19,7 +19,9 @@
       </div>
       <h2>MikroVigia <span class="brand-ovpn-tag">OVPN</span></h2>
       <p>Auditoría Operativa, Comparativa Online/Offline y Última Conexión vía API MikroTik</p>
+      <p id="loginAdHint" class="login-ad-hint hidden"></p>
       <form id="loginForm">
+        <input type="text" id="loginUsername" placeholder="Usuario (admin o usuario@dominio)" autocomplete="username" value="admin" required />
         <input type="password" id="loginPassword" placeholder="Contrasena de acceso" autocomplete="current-password" required />
         <button type="submit" id="btnLogin" class="btn btn-primary">Entrar al Panel OVPN</button>
       </form>
@@ -44,6 +46,11 @@
       </div>
 
       <div class="header-actions">
+        <div class="user-role-pill hidden" id="currentUserBadge" title="Usuario autenticado">
+          <span id="currentUserName">--</span>
+          <span class="pill" id="currentUserRolePill">viewer</span>
+        </div>
+
         <div class="connection-status" id="connectionStatus" title="Estado de transmisión en tiempo real (WebSocket)">
           <span class="status-dot pulsing"></span>
           <span class="status-text">Conectando...</span>
@@ -76,17 +83,18 @@
             Opciones ▾
           </button>
           <div class="dropdown-menu" id="dropdownMenu">
-            <button type="button" class="dropdown-item" id="btnApiConfigOpen">🔌 Gestionar Routers MikroTik</button>
-            <button type="button" class="dropdown-item" id="btnGuide">📖 Comandos RouterOS API OVPN</button>
-            <button type="button" class="dropdown-item" id="btnLoadDemoMenu">✨ Activar / Salir Modo Demo</button>
-            <div class="dropdown-divider"></div>
-            <button type="button" class="dropdown-item" id="btnTokensOpen">🔑 API Keys (Tokens)</button>
+            <button type="button" class="dropdown-item admin-only" id="btnAccessConfigOpen">🔐 Active Directory &amp; Permisos</button>
+            <button type="button" class="dropdown-item admin-only" id="btnApiConfigOpen">🔌 Gestionar Routers MikroTik</button>
+            <button type="button" class="dropdown-item admin-only" id="btnGuide">📖 Comandos RouterOS API OVPN</button>
+            <button type="button" class="dropdown-item admin-only" id="btnLoadDemoMenu">✨ Activar / Salir Modo Demo</button>
+            <div class="dropdown-divider admin-only"></div>
+            <button type="button" class="dropdown-item admin-only" id="btnTokensOpen">🔑 API Keys (Tokens)</button>
             <button type="button" class="dropdown-item" id="btnExportCsvMenu">📥 Exportar Comparativa (CSV)</button>
             <button type="button" class="dropdown-item" id="btnSocMode">🖥️ Pantalla Completa</button>
             <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Alertas de Desconexión</button>
             <div class="dropdown-divider"></div>
             <button type="button" class="dropdown-item text-danger" id="btnLogout">🚪 Cerrar Sesión</button>
-            <button type="button" class="dropdown-item text-danger" id="btnLogoutAll">🔒 Cerrar Todas las Sesiones</button>
+            <button type="button" class="dropdown-item text-danger admin-only" id="btnLogoutAll">🔒 Cerrar Todas las Sesiones</button>
           </div>
         </div>
       </div>
@@ -121,6 +129,57 @@
         <span class="tab-badge" id="tabBadgeEvents">0</span>
       </button>
     </nav>
+
+    <!-- =================================================================== -->
+    <!-- MODO STATUS-ONLY PARA USUARIOS VIEWER (Active Directory)            -->
+    <!-- =================================================================== -->
+    <section class="viewer-status-section hidden" id="viewerStatusSection">
+      <div class="kpi-grid viewer-kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Total Conexiones Asignadas</span>
+          <strong class="kpi-value" id="viewerKpiTotal">0</strong>
+        </div>
+        <div class="kpi-card kpi-green">
+          <span class="kpi-label">En Línea</span>
+          <strong class="kpi-value text-success" id="viewerKpiOnline">0</strong>
+        </div>
+        <div class="kpi-card kpi-red">
+          <span class="kpi-label">Fuera de Línea</span>
+          <strong class="kpi-value text-danger" id="viewerKpiOffline">0</strong>
+        </div>
+        <div class="kpi-card kpi-muted">
+          <span class="kpi-label">Deshabilitadas</span>
+          <strong class="kpi-value" id="viewerKpiDisabled">0</strong>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <input type="search" id="viewerSearchInput" class="filter-input" placeholder="Buscar conexión por nombre o router..." />
+        <select id="viewerStatusFilter" class="filter-select" aria-label="Filtrar estado">
+          <option value="all">Todas</option>
+          <option value="online">Solo En Línea</option>
+          <option value="offline">Solo Fuera de Línea</option>
+          <option value="disabled">Solo Deshabilitadas</option>
+        </select>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-card-header">
+          <div>
+            <h3>📡 Estado de Conexiones OpenVPN</h3>
+            <p class="panel-sub" id="viewerPolicySubtitle">Vista de estado asignada por tu grupo de Active Directory</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead id="viewerTableHead"></thead>
+            <tbody id="viewerTableBody">
+              <tr><td colspan="2" class="empty-cell">Cargando conexiones...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
 
     <!-- =================================================================== -->
     <!-- PESTANA 1: RESUMEN & OPERATIVAS                                     -->
@@ -638,6 +697,135 @@
             <li><strong>En línea ahora:</strong> calcula el inicio exacto desde el <code>uptime</code> vivo de <code>/ppp/active</code> o <code>/interface/ovpn-client</code>.</li>
             <li><strong>Fuera de línea:</strong> correlaciona <code>last-logged-out</code> de <code>/ppp/secret</code>, <code>last-link-up-time</code> de la interfaz, los eventos <code>ovpn/ppp</code> en <code>/log/print</code> y el historial persistido en MongoDB.</li>
           </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODAL: ACTIVE DIRECTORY & CONTROL DE ACCESO (ADMIN)                     -->
+  <!-- ======================================================================= -->
+  <div id="accessModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Active Directory y Control de Acceso">
+    <div class="modal-panel modal-xl">
+      <div class="modal-header">
+        <h3>🔐 Active Directory y Control de Acceso (RBAC)</h3>
+        <button type="button" class="btn-icon-close" id="btnCloseAccessModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="adConfigForm" class="router-form">
+          <div class="router-modal-top">
+            <h4>1. Configuración de Active Directory (LDAP / LDAPS)</h4>
+            <label class="check-inline"><input type="checkbox" id="adEnabled" /> Activar autenticación Active Directory</label>
+          </div>
+
+          <div class="form-grid">
+            <label class="form-field">
+              <span>Dominio AD (FQDN)</span>
+              <input type="text" id="adDomain" placeholder="empresa.local" />
+            </label>
+            <label class="form-field">
+              <span>Servidores LDAP/LDAPS (separados por coma)</span>
+              <input type="text" id="adServers" placeholder="ldaps://dc01.empresa.local:636, ldap://dc02.empresa.local:389" />
+            </label>
+            <label class="form-field">
+              <span>Base DN de búsqueda</span>
+              <input type="text" id="adBaseDn" placeholder="DC=empresa,DC=local" />
+            </label>
+            <label class="form-field">
+              <span>Bind DN de servicio (recomendado)</span>
+              <input type="text" id="adBindDn" placeholder="CN=svc_mikrovigia,OU=ServiceAccounts,DC=empresa,DC=local" />
+            </label>
+            <label class="form-field">
+              <span>Contraseña Bind DN</span>
+              <input type="password" id="adBindPassword" placeholder="Contrasena de la cuenta de servicio" autocomplete="new-password" />
+            </label>
+            <label class="form-field">
+              <span>Grupos AD con Rol Administrador (separados por coma)</span>
+              <input type="text" id="adAdminGroups" placeholder="OVPN-Admins, Domain Admins" />
+            </label>
+            <div class="form-checks">
+              <label class="check-inline"><input type="checkbox" id="adUseStartTls" /> Usar StartTLS (en ldap://389)</label>
+              <label class="check-inline"><input type="checkbox" id="adTlsRejectUnauth" checked /> Verificar certificado TLS del DC</label>
+              <label class="check-inline"><input type="checkbox" id="adNestedGroups" checked /> Resolver grupos anidados</label>
+            </div>
+          </div>
+
+          <div id="adTestResult" class="modal-status-msg"></div>
+
+          <div class="ad-user-tester">
+            <strong>Probar login de usuario AD y ver grupos/permisos resueltos:</strong>
+            <div class="ad-user-tester-row">
+              <input type="text" id="adTestUsername" placeholder="usuario@empresa.local" />
+              <input type="password" id="adTestPassword" placeholder="Contrasena usuario AD" />
+              <button type="button" class="btn btn-secondary btn-xs" id="btnTestAdUser">👤 Probar Usuario AD</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btnTestAdConn">🧪 Probar Conexión DC</button>
+            </div>
+            <div id="adUserTestResult" class="modal-status-msg"></div>
+          </div>
+        </form>
+
+        <div class="router-form">
+          <div class="router-modal-top">
+            <h4>2. Reglas por Grupo AD (Equipos y Visibilidad)</h4>
+            <button type="button" class="btn btn-secondary btn-xs" id="btnNewAccessRule">+ Nueva Regla</button>
+          </div>
+          <div id="accessRulesList" class="router-modal-list"></div>
+
+          <form id="accessRuleForm" class="rule-editor-box">
+            <input type="hidden" id="ruleEditId" />
+            <div class="form-grid">
+              <label class="form-field">
+                <span>Nombre descriptivo de la regla</span>
+                <input type="text" id="ruleName" placeholder="Ej: Soporte Solo Estado" required />
+              </label>
+              <label class="form-field">
+                <span>Grupo de Active Directory *</span>
+                <input type="text" id="ruleAdGroup" placeholder="Ej: OVPN-Operadores o CN=OVPN-Operadores,OU=..." required />
+              </label>
+              <label class="form-field">
+                <span>Dominio específico (opcional)</span>
+                <input type="text" id="ruleDomain" placeholder="Vacío = cualquier dominio AD" />
+              </label>
+              <label class="form-field">
+                <span>Filtro de conexiones (opcional, ej: sede-*, tpv-01)</span>
+                <input type="text" id="ruleConnFilter" placeholder="Vacío = todas las conexiones del router" />
+              </label>
+            </div>
+
+            <div class="rule-subblock">
+              <span class="rule-subblock-title">Routers MikroTik visibles para este grupo:</span>
+              <div class="form-checks">
+                <label class="check-inline"><input type="checkbox" id="ruleAllRouters" checked /> Todos los routers</label>
+              </div>
+              <div id="ruleRoutersChecklist" class="form-checks"></div>
+            </div>
+
+            <div class="rule-subblock">
+              <span class="rule-subblock-title">Campos y pestañas permitidos <small class="text-muted">(Dejar todo desmarcado = el usuario solo ve si cada conexión está En Línea o Fuera de Línea)</small>:</span>
+              <div class="visibility-checks-grid">
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showLastConnection" /> Última conexión / Inactividad</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showUptime" /> Uptime actual</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showRoleProfile" /> Rol y Perfil OVPN</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showIps" /> IPs (origen / túnel)</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showTraffic" /> Tráfico RX / TX</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showComment" /> Comentarios RouterOS</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showCharts" /> Gráficos de evolución</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showCompareTab" /> Pestaña Comparativa completa</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showAuditTab" /> Pestaña Auditoría</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="showEventsTab" /> Pestaña Eventos / Logs</label>
+                <label class="check-inline"><input type="checkbox" name="ruleVis" value="allowExportCsv" /> Exportar CSV</label>
+              </div>
+            </div>
+
+            <div class="modal-footer">
+              <label class="check-inline"><input type="checkbox" id="ruleEnabled" checked /> Regla activa</label>
+              <button type="submit" class="btn btn-secondary btn-xs">Aplicar Regla a la Lista</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-primary" id="btnSaveAccessConfig">💾 Guardar Política AD y Permisos</button>
         </div>
       </div>
     </div>

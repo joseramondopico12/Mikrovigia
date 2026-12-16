@@ -1413,3 +1413,109 @@ body {
     grid-column: span 1;
   }
 }
+
+
+/* ========================================================================= */
+/* RBAC, ACTIVE DIRECTORY & STATUS-ONLY VIEWER MODE                          */
+/* ========================================================================= */
+.login-ad-hint {
+  font-size: 0.79rem !important;
+  color: var(--primary-cyan) !important;
+  background: rgba(0, 242, 254, 0.1);
+  border: 1px solid rgba(0, 242, 254, 0.25);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 14px !important;
+}
+
+.user-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-card);
+  font-size: 0.8rem;
+}
+
+.pill-admin {
+  background: rgba(139, 92, 246, 0.22);
+  color: #ddd6fe;
+  border: 1px solid rgba(139, 92, 246, 0.45);
+}
+
+.pill-viewer {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.viewer-status-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modal-xl {
+  max-width: 920px;
+}
+
+.ad-user-tester {
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid var(--border-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.ad-user-tester-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ad-user-tester-row input {
+  flex: 1;
+  min-width: 170px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: 0.82rem;
+  outline: none;
+}
+
+.rule-editor-box {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--border-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rule-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rule-subblock-title {
+  font-size: 0.81rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.visibility-checks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px 14px;
+  padding-top: 4px;
+}

@@ -4,6 +4,14 @@ const express = require('express');
 const { asQueryString } = require('../security');
 const { redactSnapshotForStatsScope } = require('../middleware/auth');
 const { formatCsvCell } = require('../ovpn-parsers');
+const {
+  getEffectiveUserPolicy,
+  isRouterAllowedForUser,
+  matchesConnectionFilter,
+  projectSnapshotForUser,
+  projectCompareForUser,
+  projectConnectionForViewer,
+} = require('../access-control');
 
 function aggregateOvpnMetricsBuckets(dbDocs) {
   const buckets = new Map();
@@ -57,23 +65,79 @@ function aggregateOvpnMetricsBuckets(dbDocs) {
     }));
 }
 
+function resolveViewerRouterTarget(requestedRouterId, mikrotikManager, eff) {
+  if (!eff || eff.role !== 'viewer') {
+    return { allowed: true, routerId: requestedRouterId || mikrotikManager.getDefaultRouterId() };
+  }
+  if (eff.revokedByPolicy || !Array.isArray(eff.allowedRouters) || eff.allowedRouters.length === 0) {
+    return { allowed: false, routerId: null };
+  }
+  const reqId = requestedRouterId || '';
+  if (reqId === 'all') {
+    return { allowed: true, routerId: 'all' };
+  }
+  if (reqId && reqId !== 'default') {
+    if (!isRouterAllowedForUser(eff, reqId)) {
+      return { allowed: false, routerId: null };
+    }
+    return { allowed: true, routerId: reqId };
+  }
+  const defId = mikrotikManager.getDefaultRouterId();
+  if (isRouterAllowedForUser(eff, defId)) {
+    return { allowed: true, routerId: defId };
+  }
+  if (eff.allowedRouters.includes('*')) {
+    return { allowed: true, routerId: defId };
+  }
+  return {
+    allowed: true,
+    routerId: eff.allowedRouters.length > 1 ? 'all' : eff.allowedRouters[0],
+  };
+}
+
 function createOvpnRouter({
   mikrotikManager,
   inMemoryEvents,
+  getAccessConfig = () => null,
   getOvpnConnectionsCollection,
   getOvpnEventsCollection,
   getMetricsHistoryCollection,
 }) {
   const router = express.Router();
 
+  function getEffViewer(req) {
+    if (req.auth?.type !== 'session' || req.auth?.role !== 'viewer') return null;
+    return getEffectiveUserPolicy(req.auth.user, getAccessConfig());
+  }
+
   router.get('/ovpn/snapshot', (req, res) => {
-    const routerId = asQueryString(req.query.routerId, 64);
-    const snap = redactSnapshotForStatsScope(mikrotikManager.getSnapshot(routerId), req.auth);
+    const requestedRouterId = asQueryString(req.query.routerId, 64);
+    const eff = getEffViewer(req);
+    if (eff) {
+      const target = resolveViewerRouterTarget(requestedRouterId, mikrotikManager, eff);
+      if (!target.allowed) {
+        return res.status(403).json({ success: false, error: 'Sin acceso a este router.' });
+      }
+      const rawSnap = mikrotikManager.getSnapshot(target.routerId);
+      const projected = projectSnapshotForUser(rawSnap, eff, getAccessConfig());
+      return res.json({ success: true, ...projected });
+    }
+    const snap = redactSnapshotForStatsScope(mikrotikManager.getSnapshot(requestedRouterId), req.auth);
     res.json({ success: true, ...snap });
   });
 
   router.get('/ovpn/compare', (req, res) => {
-    const routerId = asQueryString(req.query.routerId, 64) || mikrotikManager.getDefaultRouterId();
+    const requestedRouterId = asQueryString(req.query.routerId, 64);
+    const eff = getEffViewer(req);
+    let routerId = requestedRouterId || mikrotikManager.getDefaultRouterId();
+    if (eff) {
+      const target = resolveViewerRouterTarget(requestedRouterId, mikrotikManager, eff);
+      if (!target.allowed) {
+        return res.status(403).json({ success: false, error: 'Sin acceso a este router.' });
+      }
+      routerId = target.routerId;
+    }
+
     const role = asQueryString(req.query.role, 32) || 'all';
     const status = asQueryString(req.query.status, 32) || 'all';
     const inactivity = asQueryString(req.query.inactivity, 32) || 'all';
@@ -82,23 +146,32 @@ function createOvpnRouter({
     const sort = asQueryString(req.query.sort, 32) || 'status_online';
     const includeAny = req.query.includeAny === undefined ? true : asQueryString(req.query.includeAny, 16) !== 'false';
 
-    const compared = redactSnapshotForStatsScope(
-      mikrotikManager.compareOvpn(routerId, {
-        role,
-        status,
-        inactivity,
-        profile,
-        search,
-        sort,
-        includeAny,
-      }),
-      req.auth
-    );
+    const rawCompared = mikrotikManager.compareOvpn(routerId, {
+      role,
+      status,
+      inactivity,
+      profile,
+      search,
+      sort,
+      includeAny,
+    });
+
+    if (eff) {
+      const projected = projectCompareForUser(rawCompared, eff, getAccessConfig());
+      return res.json({ success: true, routerId, ...projected });
+    }
+
+    const compared = redactSnapshotForStatsScope(rawCompared, req.auth);
     res.json({ success: true, routerId, ...compared });
   });
 
   router.get('/ovpn/connections/:key/history', async (req, res) => {
     try {
+      const eff = getEffViewer(req);
+      if (eff && !eff.visibility?.showLastConnection && !eff.visibility?.showEventsTab) {
+        return res.status(403).json({ success: false, error: 'Tu rol no tiene permiso para ver historial de conexiones.' });
+      }
+
       const key = decodeURIComponent(asQueryString(req.params.key, 200));
       if (!key) {
         return res.status(400).json({ success: false, error: 'Clave de conexion invalida.' });
@@ -108,43 +181,53 @@ function createOvpnRouter({
 
       const snap = mikrotikManager.getSnapshot(routerId);
       const live = (snap.ovpnConnections || []).find((c) => c.key === key) || null;
+      const keyRouterId = live?.routerId || key.split('::')[0] || '';
+      const keyName = live?.name || key.split('::').slice(2).join('::') || '';
+
+      if (eff && (!isRouterAllowedForUser(eff, keyRouterId) || !matchesConnectionFilter(keyName, eff.connectionFilters))) {
+        return res.status(403).json({ success: false, error: 'Sin acceso a esta conexion.' });
+      }
 
       let persisted = null;
       const connCol = getOvpnConnectionsCollection();
-      if (connCol) {
+      if (connCol && (!eff || eff.visibility.showLastConnection)) {
         persisted = await connCol.findOne({ _id: key }).catch(() => null);
       }
 
       let events = [];
-      const eventsCol = getOvpnEventsCollection();
-      if (eventsCol) {
-        const orClauses = [{ connectionKey: key }];
-        if (live?.name) {
-          orClauses.push({ routerId: live.routerId, name: live.name });
+      if (!eff || eff.visibility.showEventsTab) {
+        const eventsCol = getOvpnEventsCollection();
+        if (eventsCol) {
+          const orClauses = [{ connectionKey: key }];
+          if (live?.name) {
+            orClauses.push({ routerId: live.routerId, name: live.name });
+          }
+          events = await eventsCol
+            .find({ $or: orClauses })
+            .sort({ createdAt: -1 })
+            .limit(limit)
+            .toArray()
+            .catch(() => []);
         }
-        events = await eventsCol
-          .find({ $or: orClauses })
-          .sort({ createdAt: -1 })
-          .limit(limit)
-          .toArray()
-          .catch(() => []);
+
+        if (events.length === 0 && Array.isArray(inMemoryEvents)) {
+          const targetName = (live?.name || persisted?.name || key.split('::').pop() || '').toLowerCase();
+          const targetRid = live?.routerId || persisted?.routerId || '';
+          events = inMemoryEvents
+            .filter((e) => {
+              if (e.connectionKey === key) return true;
+              if (targetName && String(e.name || '').toLowerCase() === targetName) {
+                return !targetRid || e.routerId === targetRid;
+              }
+              return false;
+            })
+            .slice(0, limit);
+        }
       }
 
-      if (events.length === 0 && Array.isArray(inMemoryEvents)) {
-        const targetName = (live?.name || persisted?.name || key.split('::').pop() || '').toLowerCase();
-        const targetRid = live?.routerId || persisted?.routerId || '';
-        events = inMemoryEvents
-          .filter((e) => {
-            if (e.connectionKey === key) return true;
-            if (targetName && String(e.name || '').toLowerCase() === targetName) {
-              return !targetRid || e.routerId === targetRid;
-            }
-            return false;
-          })
-          .slice(0, limit);
-      }
-
-      const safeLive = live ? redactSnapshotForStatsScope({ ovpnConnections: [live] }, req.auth).ovpnConnections[0] : null;
+      const safeLive = eff
+        ? projectConnectionForViewer(live, eff.visibility)
+        : (live ? redactSnapshotForStatsScope({ ovpnConnections: [live] }, req.auth).ovpnConnections[0] : null);
       res.json({
         success: true,
         key,
@@ -159,7 +242,16 @@ function createOvpnRouter({
 
   router.get('/ovpn/events', async (req, res) => {
     try {
-      const routerId = asQueryString(req.query.routerId, 64) || 'all';
+      const eff = getEffViewer(req);
+      if (eff && !eff.visibility?.showEventsTab) {
+        return res.status(403).json({ success: false, error: 'Tu rol no tiene permiso para ver eventos OVPN.' });
+      }
+
+      const requestedRouterId = asQueryString(req.query.routerId, 64) || 'all';
+      if (eff && requestedRouterId !== 'all' && !isRouterAllowedForUser(eff, requestedRouterId)) {
+        return res.status(403).json({ success: false, error: 'Sin acceso a este router.' });
+      }
+      const routerId = requestedRouterId;
       const type = asQueryString(req.query.type, 32) || 'all';
       const search = asQueryString(req.query.search, 120).toLowerCase();
       const limit = Math.min(500, Math.max(10, parseInt(req.query.limit, 10) || 150));
@@ -198,6 +290,16 @@ function createOvpnRouter({
           .slice(0, limit);
       }
 
+      if (eff) {
+        events = events
+          .filter((ev) => isRouterAllowedForUser(eff, ev.routerId) && matchesConnectionFilter(ev.name, eff.connectionFilters))
+          .map((ev) => ({
+            ...ev,
+            callerId: eff.visibility.showIps ? ev.callerId : '',
+            address: eff.visibility.showIps ? ev.address : '',
+          }));
+      }
+
       res.json({ success: true, total: events.length, events });
     } catch (_) {
       res.status(500).json({ success: false, error: 'Error consultando eventos OVPN.' });
@@ -206,6 +308,11 @@ function createOvpnRouter({
 
   router.get('/ovpn/metrics-history', async (req, res) => {
     try {
+      const eff = getEffViewer(req);
+      if (eff && !eff.visibility?.showCharts) {
+        return res.status(403).json({ success: false, error: 'Tu rol no tiene permiso para ver graficos historicos.' });
+      }
+
       const rangeMap = {
         '15m': 15 * 60 * 1000,
         '1h': 60 * 60 * 1000,
@@ -216,7 +323,14 @@ function createOvpnRouter({
       const range = rangeMap[rangeKey] ? rangeKey : '15m';
       const rangeMs = rangeMap[range];
       const rawRouterId = asQueryString(req.query.routerId, 64);
-      const routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
+      let routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
+      if (eff) {
+        const target = resolveViewerRouterTarget(rawRouterId, mikrotikManager, eff);
+        if (!target.allowed) {
+          return res.status(403).json({ success: false, error: 'Sin acceso a este router.' });
+        }
+        routerId = target.routerId;
+      }
       const since = new Date(Date.now() - rangeMs);
 
       let rawSamples = [];
@@ -270,10 +384,10 @@ function createOvpnRouter({
         total: s.total || 0,
         serverOnline: s.serverOnline || 0,
         clientOnline: s.clientOnline || 0,
-        totalRxBps: s.totalRxBps || 0,
-        totalTxBps: s.totalTxBps || 0,
-        cpuLoad: s.cpuLoad || 0,
-        memUsedPct: s.memUsedPct || 0,
+        totalRxBps: (eff && !eff.visibility.showTraffic) ? 0 : (s.totalRxBps || 0),
+        totalTxBps: (eff && !eff.visibility.showTraffic) ? 0 : (s.totalTxBps || 0),
+        cpuLoad: eff ? 0 : (s.cpuLoad || 0),
+        memUsedPct: eff ? 0 : (s.memUsedPct || 0),
       }));
 
       res.json({ success: true, range, routerId, points });
@@ -283,69 +397,61 @@ function createOvpnRouter({
   });
 
   router.get('/ovpn/export.csv', (req, res) => {
-    const routerId = asQueryString(req.query.routerId, 64) || mikrotikManager.getDefaultRouterId();
+    const eff = getEffViewer(req);
+    if (eff && !eff.visibility?.allowExportCsv) {
+      return res.status(403).json({ success: false, error: 'Tu rol no tiene permiso para exportar CSV.' });
+    }
+
+    const rawRouterId = asQueryString(req.query.routerId, 64);
+    let routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
+    if (eff) {
+      const target = resolveViewerRouterTarget(rawRouterId, mikrotikManager, eff);
+      if (!target.allowed) {
+        return res.status(403).json({ success: false, error: 'Sin acceso a este router.' });
+      }
+      routerId = target.routerId;
+    }
+
     const role = asQueryString(req.query.role, 32) || 'all';
     const status = asQueryString(req.query.status, 32) || 'all';
     const inactivity = asQueryString(req.query.inactivity, 32) || 'all';
     const search = asQueryString(req.query.search, 120);
     const sort = asQueryString(req.query.sort, 32) || 'status_online';
 
-    const compared = redactSnapshotForStatsScope(
-      mikrotikManager.compareOvpn(routerId, { role, status, inactivity, search, sort }),
-      req.auth
-    );
+    const rawCompared = mikrotikManager.compareOvpn(routerId, { role, status, inactivity, search, sort });
+    const compared = eff
+      ? projectCompareForUser(rawCompared, eff, getAccessConfig())
+      : redactSnapshotForStatsScope(rawCompared, req.auth);
 
-    const headers = [
-      'Router',
-      'Nombre',
-      'Rol',
-      'Estado',
-      'Perfil',
-      'Servicio',
-      'IP Cliente / Destino',
-      'IP VPN Remota',
-      'IP Local',
-      'Uptime',
-      'Ultima Conexion',
-      'Ultima Desconexion',
-      'Fuente Ultima Conexion',
-      'Motivo Desconexion',
-      'Cifrado',
-      'RX bps',
-      'TX bps',
-      'RX Bytes',
-      'TX Bytes',
-      'Sesiones',
-      'Disponibilidad %',
-      'Comentario',
-    ];
+    const vis = eff ? eff.visibility : null;
+    const columns = [
+      { header: 'Router', get: (c) => c.routerName, show: true },
+      { header: 'Nombre', get: (c) => c.name, show: true },
+      { header: 'Estado', get: (c) => c.status, show: true },
+      { header: 'Rol', get: (c) => c.roleLabel || c.role, show: !vis || vis.showRoleProfile },
+      { header: 'Perfil', get: (c) => c.profile, show: !vis || vis.showRoleProfile },
+      { header: 'Servicio', get: (c) => c.service, show: !vis || vis.showRoleProfile },
+      { header: 'IP Cliente / Destino', get: (c) => c.callerId || c.connectTo, show: !vis || vis.showIps },
+      { header: 'IP VPN Remota', get: (c) => c.remoteAddress, show: !vis || vis.showIps },
+      { header: 'IP Local', get: (c) => c.localAddress, show: !vis || vis.showIps },
+      { header: 'Uptime', get: (c) => c.uptime, show: !vis || vis.showUptime },
+      { header: 'Ultima Conexion', get: (c) => c.lastConnectedAt || '', show: !vis || vis.showLastConnection },
+      { header: 'Ultima Desconexion', get: (c) => c.lastDisconnectedAt || '', show: !vis || vis.showLastConnection },
+      { header: 'Fuente Ultima Conexion', get: (c) => c.lastConnectionSource, show: !vis || vis.showLastConnection },
+      { header: 'Motivo Desconexion', get: (c) => c.lastDisconnectReason, show: !vis || vis.showLastConnection },
+      { header: 'Cifrado', get: (c) => c.encoding, show: !vis || vis.showRoleProfile },
+      { header: 'RX bps', get: (c) => c.rxBps, show: !vis || vis.showTraffic },
+      { header: 'TX bps', get: (c) => c.txBps, show: !vis || vis.showTraffic },
+      { header: 'RX Bytes', get: (c) => c.rxBytes, show: !vis || vis.showTraffic },
+      { header: 'TX Bytes', get: (c) => c.txBytes, show: !vis || vis.showTraffic },
+      { header: 'Sesiones', get: (c) => c.totalSessions, show: !vis || vis.showLastConnection },
+      { header: 'Disponibilidad %', get: (c) => (c.availabilityPct === null || c.availabilityPct === undefined ? '' : c.availabilityPct), show: !vis || vis.showLastConnection },
+      { header: 'Comentario', get: (c) => c.comment, show: !vis || vis.showComment },
+    ].filter((col) => col.show);
 
-    const rows = [headers.map(formatCsvCell).join(',')];
+    const rows = [columns.map((col) => formatCsvCell(col.header)).join(',')];
     for (const c of compared.all) {
-      rows.push([
-        c.routerName,
-        c.name,
-        c.roleLabel || c.role,
-        c.status,
-        c.profile,
-        c.service,
-        c.callerId || c.connectTo,
-        c.remoteAddress,
-        c.localAddress,
-        c.uptime,
-        c.lastConnectedAt || '',
-        c.lastDisconnectedAt || '',
-        c.lastConnectionSource,
-        c.lastDisconnectReason,
-        c.encoding,
-        c.rxBps,
-        c.txBps,
-        c.rxBytes,
-        c.txBytes,
-        c.totalSessions,
-        c.availabilityPct === null ? '' : c.availabilityPct,
-        c.comment,
-      ].map(formatCsvCell).join(','));
+      rows.push(columns.map((col) => formatCsvCell(col.get(c))).join(','));
     }
 
     const csvContent = `\uFEFF${rows.join('\r\n')}\r\n`;

@@ -4,7 +4,21 @@ const crypto = require('crypto');
 const WebSocket = require('ws');
 const { auditLog } = require('../security');
 
+const { FULL_ADMIN_VISIBILITY } = require('../access-control');
+
 const VALID_API_SCOPES = new Set(['read:stats', 'read:logs', 'read:settings', 'read:network']);
+
+function defaultAdminSessionUser(username = 'admin') {
+  return {
+    username,
+    displayName: 'Administrador Local',
+    role: 'admin',
+    authSource: 'local',
+    allowedRouters: ['*'],
+    connectionFilters: [],
+    visibility: { ...FULL_ADMIN_VISIBILITY },
+  };
+}
 
 function hashApiKey(rawKey) {
   return crypto.createHash('sha256').update(String(rawKey)).digest('hex');
@@ -157,8 +171,9 @@ function createAuthContext({
 
   const tokenCleanupTimer = setInterval(() => {
     const now = Date.now();
-    for (const [t, exp] of activeTokens.entries()) {
-      if (now > exp) activeTokens.delete(t);
+    for (const [t, entry] of activeTokens.entries()) {
+      const exp = typeof entry === 'number' ? entry : entry?.expiresAt;
+      if (!exp || now > exp) activeTokens.delete(t);
     }
     for (const [ip, rec] of loginAttemptsMap.entries()) {
       if (now - (rec.lastAttempt || rec.firstAttempt) > LOCKOUT_RECORD_TTL_MS) {
@@ -171,18 +186,23 @@ function createAuthContext({
   }, 5 * 60 * 1000);
   tokenCleanupTimer.unref();
 
-  function isValidToken(token) {
-    if (!token || typeof token !== 'string') return false;
+  function getSessionUser(token) {
+    if (!token || typeof token !== 'string') return null;
     const tokenHash = hashApiKey(token);
-    const expiresAt = activeTokens.get(tokenHash);
-    if (!expiresAt) return false;
-    if (Date.now() > expiresAt) {
+    const entry = activeTokens.get(tokenHash);
+    if (!entry) return null;
+    const expiresAt = typeof entry === 'number' ? entry : entry.expiresAt;
+    if (!expiresAt || Date.now() > expiresAt) {
       activeTokens.delete(tokenHash);
       const sessionsCol = getSessionsCollection();
       if (sessionsCol) sessionsCol.deleteOne({ _id: tokenHash }).catch(() => {});
-      return false;
+      return null;
     }
-    return true;
+    return (typeof entry === 'object' && entry.user) ? entry.user : defaultAdminSessionUser();
+  }
+
+  function isValidToken(token) {
+    return Boolean(getSessionUser(token));
   }
 
   function setSessionCookie(req, res, token) {
@@ -263,11 +283,12 @@ function createAuthContext({
     }
   }
 
-  function issueSessionToken() {
+  function issueSessionToken(user = null) {
     const now = Date.now();
     const sessionsCol = getSessionsCollection();
-    for (const [t, exp] of activeTokens.entries()) {
-      if (now > exp) activeTokens.delete(t);
+    for (const [t, entry] of activeTokens.entries()) {
+      const exp = typeof entry === 'number' ? entry : entry?.expiresAt;
+      if (!exp || now > exp) activeTokens.delete(t);
     }
     while (activeTokens.size >= MAX_ACTIVE_SESSIONS) {
       const oldestHash = activeTokens.keys().next().value;
@@ -275,14 +296,15 @@ function createAuthContext({
       activeTokens.delete(oldestHash);
       if (sessionsCol) sessionsCol.deleteOne({ _id: oldestHash }).catch(() => {});
     }
+    const sessionUser = (user && typeof user === 'object') ? user : defaultAdminSessionUser();
     const sessionToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = hashApiKey(sessionToken);
     const expiresAt = now + TOKEN_TTL_MS;
-    activeTokens.set(tokenHash, expiresAt);
+    activeTokens.set(tokenHash, { expiresAt, user: sessionUser });
     if (sessionsCol) {
       sessionsCol.updateOne(
         { _id: tokenHash },
-        { $set: { tokenHash, createdAt: new Date(now), expiresAt: new Date(expiresAt) } },
+        { $set: { tokenHash, user: sessionUser, createdAt: new Date(now), expiresAt: new Date(expiresAt) } },
         { upsert: true }
       ).catch(() => {});
     }
@@ -345,7 +367,10 @@ function createAuthContext({
           const hash = doc.tokenHash || doc._id;
           const exp = new Date(doc.expiresAt).getTime();
           if (hash && Number.isFinite(exp) && exp > now) {
-            activeTokens.set(hash, exp);
+            activeTokens.set(hash, {
+              expiresAt: exp,
+              user: (doc.user && typeof doc.user === 'object') ? doc.user : defaultAdminSessionUser(),
+            });
           }
         }
       } catch (_) {}
@@ -372,12 +397,26 @@ function createAuthContext({
     }
   }
 
-  function requireAdminAuth(req, res, next) {
+  function requireSessionAuth(req, res, next) {
     const token = extractAuthToken(req);
-    if (!isValidToken(token)) {
+    const user = getSessionUser(token);
+    if (!user) {
       return res.status(401).json({ success: false, error: 'Autenticacion requerida.' });
     }
-    req.auth = { type: 'session' };
+    req.auth = { type: 'session', role: user.role, user };
+    next();
+  }
+
+  function requireAdminAuth(req, res, next) {
+    const token = extractAuthToken(req);
+    const user = getSessionUser(token);
+    if (!user) {
+      return res.status(401).json({ success: false, error: 'Autenticacion requerida.' });
+    }
+    if (user.role !== 'admin') {
+      return res.status(403).json({ success: false, error: 'Se requiere rol de administrador.' });
+    }
+    req.auth = { type: 'session', role: 'admin', user };
     next();
   }
 
@@ -431,12 +470,20 @@ function createAuthContext({
   }
 
   async function apiAuthMiddleware(req, res, next) {
-    if (req.path === '/health' || req.path === '/tls-ask' || req.path === '/login' || req.path === '/logout' || req.path === '/auth/me') {
+    if (
+      req.path === '/health' ||
+      req.path === '/tls-ask' ||
+      req.path === '/login' ||
+      req.path === '/logout' ||
+      req.path === '/auth/me' ||
+      req.path === '/auth/info'
+    ) {
       return next();
     }
     const token = extractAuthToken(req);
-    if (isValidToken(token)) {
-      req.auth = { type: 'session' };
+    const user = getSessionUser(token);
+    if (user) {
+      req.auth = { type: 'session', role: user.role, user };
       return next();
     }
 
@@ -474,6 +521,7 @@ function createAuthContext({
     activeTokens,
     loginAttemptsMap,
     tokenCleanupTimer,
+    getSessionUser,
     isValidToken,
     setSessionCookie,
     clearSessionCookie,
@@ -485,6 +533,7 @@ function createAuthContext({
     revokeSession,
     revokeAllSessions,
     hydrateFromDb,
+    requireSessionAuth,
     requireAdminAuth,
     csrfMiddleware,
     apiAuthMiddleware,

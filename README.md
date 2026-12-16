@@ -55,3 +55,18 @@ docker compose up -d --build
 ```
 
 3. Accede al panel en `https://<IP_SERVIDOR>:8443` y configura uno o varios routers MikroTik desde el menú o con el botón **Conectar Router MikroTik**. También puedes activar el **Modo Demo** para explorar todas las vistas sin router.
+
+
+---
+
+## Autenticación Active Directory (LDAP/LDAPS) y Control de Acceso (RBAC)
+
+El usuario administrador local (`admin` por defecto) puede configurar **Active Directory** directamente desde la interfaz web (**Opciones → 🔐 Active Directory & Permisos**):
+
+1. **Servidores y Dominio AD**: soporta `ldaps://` (puerto 636), `ldap://` (puerto 389) con StartTLS opcional, varios controladores de dominio para failover y cuenta de servicio (`Bind DN`) o bind directo por UPN.
+2. **Grupos Administradores (`AD Admin Groups`)**: los miembros de estos grupos reciben acceso completo (gestión de routers, edición de paneles y reglas de acceso).
+3. **Reglas granulares por Grupo AD (`Viewer`)**:
+   - Define **qué routers MikroTik** puede ver cada grupo (`Todos` o equipos concretos) y un filtro opcional de conexiones (`sede-*`, etc.).
+   - **Modo Solo Estado por defecto**: si dejas las casillas de visibilidad desmarcadas, los usuarios de ese grupo **solo ven el nombre de cada conexión y si está En Línea o Fuera de Línea** (sin IPs, tráfico, logs ni última conexión — filtrado estrictamente tanto en el servidor HTTP/WebSocket como en la UI).
+   - Puedes habilitar bajo demanda campos o pestañas adicionales (última conexión, uptime, IPs, tráfico, gráficos, comparativa, auditoría, eventos o exportación CSV).
+   - Incluye un **probador en vivo de usuario AD** para validar credenciales, grupos devueltos y permisos efectivos antes de guardar.

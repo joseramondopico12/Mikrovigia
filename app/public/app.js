@@ -232,12 +232,12 @@ function renderOverview() {
   const summary = snap.ovpnSummary || {};
   const conns = Array.isArray(snap.ovpnConnections) ? snap.ovpnConnections : [];
 
-  // Welcome card visibility
+  // Welcome card visibility (admin only)
   const welcomeCard = document.getElementById('welcomeCard');
   if (welcomeCard) {
     const dismissed = localStorage.getItem('mikrovigia_ovpn_welcome_dismissed') === 'true';
     const hasData = snap.status === 'connected' || conns.length > 0 || appState.demoMode;
-    if (dismissed || hasData) welcomeCard.classList.add('hidden');
+    if (!isAdminUser() || dismissed || hasData) welcomeCard.classList.add('hidden');
     else welcomeCard.classList.remove('hidden');
   }
 
@@ -633,8 +633,172 @@ function renderEventsTab() {
   `).join('');
 }
 
+function isAdminUser() {
+  return appState.currentUser?.role === 'admin';
+}
+
+function getUserVisibility() {
+  return appState.currentUser?.visibility || {};
+}
+
+function isStatusOnlyViewer() {
+  if (isAdminUser()) return false;
+  const vis = getUserVisibility();
+  return !vis.showCharts && !vis.showCompareTab && !vis.showAuditTab && !vis.showEventsTab;
+}
+
+function applyRbacUi() {
+  const user = appState.currentUser;
+  const admin = isAdminUser();
+  const vis = getUserVisibility();
+  const statusOnly = isStatusOnlyViewer();
+
+  const badge = document.getElementById('currentUserBadge');
+  const nameEl = document.getElementById('currentUserName');
+  const rolePill = document.getElementById('currentUserRolePill');
+  if (badge && user) {
+    badge.classList.remove('hidden');
+    if (nameEl) nameEl.textContent = user.displayName || user.username || '--';
+    if (rolePill) {
+      rolePill.textContent = admin ? 'Admin' : 'Solo Lectura';
+      rolePill.className = `pill ${admin ? 'pill-admin' : 'pill-viewer'}`;
+    }
+  } else if (badge) {
+    badge.classList.add('hidden');
+  }
+
+  document.querySelectorAll('.admin-only').forEach((el) => {
+    el.classList.toggle('hidden', !admin);
+  });
+  document.getElementById('btnManageRouters')?.classList.toggle('hidden', !admin);
+  document.getElementById('btnQuickGuide')?.classList.toggle('hidden', !admin);
+  document.getElementById('btnFleetAddRouter')?.classList.toggle('hidden', !admin);
+
+  const canCsv = admin || Boolean(vis.allowExportCsv);
+  document.getElementById('btnExportCsv')?.classList.toggle('hidden', !canCsv);
+  document.getElementById('btnExportCsvMenu')?.classList.toggle('hidden', !canCsv);
+
+  const tabsBar = document.getElementById('mainTabsBar');
+  const viewerSec = document.getElementById('viewerStatusSection');
+  const panels = document.querySelectorAll('.tab-panel');
+
+  if (statusOnly) {
+    tabsBar?.classList.add('hidden');
+    panels.forEach((p) => p.classList.remove('active'));
+    viewerSec?.classList.remove('hidden');
+  } else {
+    viewerSec?.classList.add('hidden');
+    tabsBar?.classList.remove('hidden');
+
+    const tabPerms = {
+      overview: true,
+      compare: admin || Boolean(vis.showCompareTab),
+      audit: admin || Boolean(vis.showAuditTab),
+      events: admin || Boolean(vis.showEventsTab),
+    };
+    document.querySelectorAll('.main-tab').forEach((btn) => {
+      const t = btn.getAttribute('data-tab');
+      btn.classList.toggle('hidden', !tabPerms[t]);
+    });
+    if (!tabPerms[appState.activeTab]) {
+      switchTab('overview');
+    } else {
+      switchTab(appState.activeTab);
+    }
+
+    document.getElementById('ovpnServerStatusBar')?.classList.toggle('hidden', !admin);
+    document.querySelector('#panel-overview .charts-grid')?.classList.toggle('hidden', !admin && !vis.showCharts);
+    document.getElementById('btnGoToCompare')?.classList.toggle('hidden', !tabPerms.compare);
+  }
+}
+
+function renderViewerStatusSection() {
+  const sec = document.getElementById('viewerStatusSection');
+  if (!sec || sec.classList.contains('hidden')) return;
+  const snap = appState.snapshot;
+  if (!snap) return;
+
+  const vis = getUserVisibility();
+  const conns = Array.isArray(snap.ovpnConnections) ? snap.ovpnConnections : [];
+  const summary = snap.ovpnSummary || {};
+
+  const kTot = document.getElementById('viewerKpiTotal');
+  const kOn = document.getElementById('viewerKpiOnline');
+  const kOff = document.getElementById('viewerKpiOffline');
+  const kDis = document.getElementById('viewerKpiDisabled');
+  if (kTot) kTot.textContent = String(summary.total ?? conns.length);
+  if (kOn) kOn.textContent = String(summary.online ?? conns.filter((c) => c.status === 'online').length);
+  if (kOff) kOff.textContent = String(summary.offline ?? conns.filter((c) => c.status === 'offline').length);
+  if (kDis) kDis.textContent = String(summary.disabled ?? conns.filter((c) => c.status === 'disabled').length);
+
+  const rulesTxt = (appState.currentUser?.matchedRuleNames || []).join(', ');
+  const subEl = document.getElementById('viewerPolicySubtitle');
+  if (subEl) {
+    subEl.textContent = rulesTxt
+      ? `Acceso concedido por: ${rulesTxt}`
+      : 'Vista de estado asignada por tu grupo de Active Directory';
+  }
+
+  const search = String(appState.viewerFilters.search || '').trim().toLowerCase();
+  const stFilter = appState.viewerFilters.status || 'all';
+  const filtered = conns.filter((c) => {
+    if (stFilter !== 'all' && c.status !== stFilter) return false;
+    if (search) {
+      const hay = `${c.name || ''} ${c.routerName || ''}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  const thead = document.getElementById('viewerTableHead');
+  const tbody = document.getElementById('viewerTableBody');
+  if (!thead || !tbody) return;
+
+  const cols = [
+    { label: 'Conexión', render: (c) => `<strong>${escapeHtml(c.name)}</strong>` },
+    { label: 'Router', render: (c) => escapeHtml(c.routerName || '--') },
+    { label: 'Estado', render: (c) => getStatusBadgeHtml(c) },
+  ];
+  if (vis.showRoleProfile) {
+    cols.push({ label: 'Tipo / Perfil', render: (c) => `${getRoleBadgeHtml(c)} <span class="mono">${escapeHtml(c.profile || '')}</span>` });
+  }
+  if (vis.showIps) {
+    cols.push({ label: 'IP Origen / Túnel', render: (c) => `<span class="mono">${escapeHtml(c.callerId || c.connectTo || '--')} → ${escapeHtml(c.remoteAddress || '--')}</span>` });
+  }
+  if (vis.showUptime) {
+    cols.push({ label: 'Uptime', render: (c) => `<span class="mono">${c.online ? escapeHtml(c.uptime || 'Activo') : '--'}</span>` });
+  }
+  if (vis.showLastConnection) {
+    cols.push({ label: 'Última Conexión', render: (c) => `${escapeHtml(formatDateTime(c.lastConnectedAt))} <div class="text-muted">${escapeHtml(formatRelativeTime(c.lastConnectedAt))}</div>` });
+  }
+  if (vis.showTraffic) {
+    cols.push({ label: 'Tráfico RX / TX', render: (c) => (c.online ? `<span class="mono">↓ ${escapeHtml(formatBps(c.rxBps))} / ↑ ${escapeHtml(formatBps(c.txBps))}</span>` : '--') });
+  }
+  if (vis.showComment) {
+    cols.push({ label: 'Comentario', render: (c) => escapeHtml(c.comment || '--') });
+  }
+
+  thead.innerHTML = `<tr>${cols.map((col) => `<th>${escapeHtml(col.label)}</th>`).join('')}</tr>`;
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${cols.length}" class="empty-cell">No hay conexiones para mostrar.</td></tr>`;
+    return;
+  }
+
+  const canDetail = Boolean(vis.showLastConnection || vis.showEventsTab);
+  tbody.innerHTML = filtered.map((c) => `
+    <tr${canDetail ? ` class="clickable-row" data-open-conn="${escapeHtml(c.key)}"` : ''}>
+      ${cols.map((col) => `<td>${col.render(c)}</td>`).join('')}
+    </tr>
+  `).join('');
+}
+
 function renderAllViews() {
+  applyRbacUi();
   renderRouterSelector();
+  if (isStatusOnlyViewer()) {
+    renderViewerStatusSection();
+    return;
+  }
   renderOverview();
   renderCompareTab();
   renderAuditTab();
@@ -644,11 +808,20 @@ function renderAllViews() {
 async function fetchInitialData() {
   if (appState.demoMode) return;
   try {
+    const admin = isAdminUser();
+    const vis = getUserVisibility();
+    const canEvents = admin || Boolean(vis.showEventsTab);
+    const canCharts = admin || Boolean(vis.showCharts);
+
     const [routersRes, snapRes, evRes, metricsRes] = await Promise.all([
       apiFetch('/api/mikrotik/routers'),
       apiFetch(`/api/ovpn/snapshot?routerId=${encodeURIComponent(appState.activeRouterId)}`),
-      apiFetch(`/api/ovpn/events?routerId=${encodeURIComponent(appState.activeRouterId)}&limit=150`),
-      apiFetch(`/api/ovpn/metrics-history?routerId=${encodeURIComponent(appState.activeRouterId)}&range=${encodeURIComponent(appState.metricsRange)}`),
+      canEvents
+        ? apiFetch(`/api/ovpn/events?routerId=${encodeURIComponent(appState.activeRouterId)}&limit=150`)
+        : Promise.resolve(null),
+      canCharts
+        ? apiFetch(`/api/ovpn/metrics-history?routerId=${encodeURIComponent(appState.activeRouterId)}&range=${encodeURIComponent(appState.metricsRange)}`)
+        : Promise.resolve(null),
     ]);
 
     if (routersRes.ok) {
@@ -659,13 +832,17 @@ async function fetchInitialData() {
     if (snapRes.ok) {
       appState.snapshot = await snapRes.json();
     }
-    if (evRes.ok) {
+    if (evRes && evRes.ok) {
       const eData = await evRes.json();
       appState.events = eData.events || [];
+    } else if (!canEvents) {
+      appState.events = [];
     }
-    if (metricsRes.ok) {
+    if (metricsRes && metricsRes.ok) {
       const mData = await metricsRes.json();
       appState.metricsPoints = mData.points || [];
+    } else if (!canCharts) {
+      appState.metricsPoints = [];
     }
     renderAllViews();
   } catch (err) {
@@ -676,12 +853,15 @@ async function fetchInitialData() {
 async function refreshSnapshotOnly() {
   if (appState.demoMode) return;
   try {
+    const canCharts = isAdminUser() || Boolean(getUserVisibility().showCharts);
     const [snapRes, metricsRes] = await Promise.all([
       apiFetch(`/api/ovpn/snapshot?routerId=${encodeURIComponent(appState.activeRouterId)}`),
-      apiFetch(`/api/ovpn/metrics-history?routerId=${encodeURIComponent(appState.activeRouterId)}&range=${encodeURIComponent(appState.metricsRange)}`),
+      canCharts
+        ? apiFetch(`/api/ovpn/metrics-history?routerId=${encodeURIComponent(appState.activeRouterId)}&range=${encodeURIComponent(appState.metricsRange)}`)
+        : Promise.resolve(null),
     ]);
     if (snapRes.ok) appState.snapshot = await snapRes.json();
-    if (metricsRes.ok) {
+    if (metricsRes && metricsRes.ok) {
       const mData = await metricsRes.json();
       appState.metricsPoints = mData.points || [];
     }
@@ -712,6 +892,21 @@ function connectWebSocket() {
       const msg = JSON.parse(event.data);
       if (msg.type === 'auth_error') {
         eventBus.emit('auth:unauthorized');
+        return;
+      }
+      if (msg.type === 'access_policy_updated') {
+        fetch('/api/auth/me', { credentials: 'same-origin' })
+          .then(async (r) => {
+            if (!r.ok) {
+              eventBus.emit('auth:unauthorized');
+              return;
+            }
+            const me = await r.json();
+            if (me?.user) appState.currentUser = me.user;
+            applyRbacUi();
+            await fetchInitialData();
+          })
+          .catch(() => {});
         return;
       }
       if (msg.type === 'mikrotik_fleet') {
@@ -865,10 +1060,21 @@ function setupUiHandlers(modals) {
   }
 
   // Modal triggers
+  document.getElementById('btnAccessConfigOpen')?.addEventListener('click', () => modals.openAccessModal());
   document.getElementById('btnManageRouters')?.addEventListener('click', () => modals.openRouterModal());
   document.getElementById('btnApiConfigOpen')?.addEventListener('click', () => modals.openRouterModal());
   document.getElementById('btnFleetAddRouter')?.addEventListener('click', () => modals.openRouterModal(''));
   document.getElementById('btnWelcomeConfigApi')?.addEventListener('click', () => modals.openRouterModal());
+
+  // Viewer Status-Only filter controls
+  document.getElementById('viewerSearchInput')?.addEventListener('input', (e) => {
+    appState.viewerFilters.search = e.target.value;
+    renderViewerStatusSection();
+  });
+  document.getElementById('viewerStatusFilter')?.addEventListener('change', (e) => {
+    appState.viewerFilters.status = e.target.value;
+    renderViewerStatusSection();
+  });
 
   document.getElementById('btnQuickGuide')?.addEventListener('click', () => modals.openGuideModal());
   document.getElementById('btnGuide')?.addEventListener('click', () => modals.openGuideModal());
@@ -1016,8 +1222,10 @@ async function bootstrapApp() {
   const loginModal = document.getElementById('loginModal');
   const mainApp = document.getElementById('mainApp');
   const loginForm = document.getElementById('loginForm');
+  const loginUser = document.getElementById('loginUsername');
   const loginPwd = document.getElementById('loginPassword');
   const loginErr = document.getElementById('loginError');
+  const loginAdHint = document.getElementById('loginAdHint');
 
   const showLogin = () => {
     if (pollTimer) clearInterval(pollTimer);
@@ -1025,11 +1233,28 @@ async function bootstrapApp() {
       try { ws.close(); } catch (_) {}
       ws = null;
     }
+    appState.currentUser = null;
     if (mainApp) mainApp.classList.add('hidden');
     if (loginModal) loginModal.classList.add('active');
   };
 
   eventBus.on('auth:unauthorized', showLogin);
+
+  // Load public AD status hint for login modal
+  fetch('/api/auth/info', { credentials: 'same-origin' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((info) => {
+      if (info?.adEnabled && loginAdHint) {
+        loginAdHint.textContent = info.domain
+          ? `Active Directory habilitado (${info.domain}) · Inicia sesion con tu usuario de dominio o admin`
+          : 'Active Directory habilitado · Inicia sesion con tu usuario de dominio o admin';
+        loginAdHint.classList.remove('hidden');
+        if (loginUser && loginUser.value === 'admin') {
+          loginUser.value = '';
+        }
+      }
+    })
+    .catch(() => {});
 
   const modals = initModals({
     getRouters: () => appState.routers,
@@ -1044,9 +1269,11 @@ async function bootstrapApp() {
 
   setupUiHandlers(modals);
 
-  const startAuthenticatedSession = async () => {
+  const startAuthenticatedSession = async (userObj = null) => {
+    if (userObj) appState.currentUser = userObj;
     if (loginModal) loginModal.classList.remove('active');
     if (mainApp) mainApp.classList.remove('hidden');
+    applyRbacUi();
     await fetchInitialData();
     connectWebSocket();
     restartPollingTimer();
@@ -1061,14 +1288,17 @@ async function bootstrapApp() {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password: loginPwd?.value || '' }),
+          body: JSON.stringify({
+            username: loginUser?.value.trim() || 'admin',
+            password: loginPwd?.value || '',
+          }),
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
-          throw new Error(data.error || 'Contraseña incorrecta.');
+          throw new Error(data.error || 'Usuario o contraseña incorrectos.');
         }
         if (loginPwd) loginPwd.value = '';
-        await startAuthenticatedSession();
+        await startAuthenticatedSession(data.user || null);
       } catch (err) {
         if (loginErr) loginErr.textContent = err.message;
       }
@@ -1078,7 +1308,8 @@ async function bootstrapApp() {
   try {
     const meRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
     if (meRes.ok) {
-      await startAuthenticatedSession();
+      const meData = await meRes.json();
+      await startAuthenticatedSession(meData.user || null);
     } else {
       showLogin();
     }

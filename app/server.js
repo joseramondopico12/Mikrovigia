@@ -24,6 +24,15 @@ const { createAuthRouter } = require('./lib/routes/auth-routes');
 const { createSystemRouter } = require('./lib/routes/system-routes');
 const { createMikroTikRouter } = require('./lib/routes/mikrotik-routes');
 const { createOvpnRouter } = require('./lib/routes/ovpn-routes');
+const { createAccessRouter } = require('./lib/routes/access-routes');
+const {
+  createDefaultAccessConfig,
+  getEffectiveUserPolicy,
+  isRouterAllowedForUser,
+  matchesConnectionFilter,
+  projectSnapshotForUser,
+  projectRouterListForUser,
+} = require('./lib/access-control');
 
 const CSP_POLICY = [
   "default-src 'self'",
@@ -83,6 +92,13 @@ function createApp(options = {}) {
     apiTokens: options.apiTokensCollection || null,
     authSessions: options.authSessionsCollection || null,
     loginLockouts: options.loginLockoutsCollection || null,
+    accessConfig: options.accessConfigCollection || null,
+  };
+
+  let accessConfig = options.accessConfig || createDefaultAccessConfig(env);
+  const getAccessConfig = () => accessConfig;
+  const setAccessConfig = (nextCfg) => {
+    accessConfig = nextCfg;
   };
 
   try {
@@ -264,25 +280,73 @@ function createApp(options = {}) {
       return;
     }
     const token = authCtx.extractAuthToken(req);
-    if (!authCtx.isValidToken(token)) {
+    const sessionUser = authCtx.getSessionUser(token);
+    if (!sessionUser) {
       ws.send(JSON.stringify({ type: 'auth_error', message: 'No autorizado' }));
       ws.close(4001, 'Unauthorized');
       return;
     }
     ws.sessionToken = token;
+    ws.authUser = sessionUser;
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
   });
 
   function broadcastWs(payloadObj) {
-    const msg = JSON.stringify(payloadObj);
+    let adminMsg = null;
     wss.clients.forEach((client) => {
       if (client.readyState !== WebSocket.OPEN) return;
-      if (!authCtx.isValidToken(client.sessionToken)) {
+      const sessionUser = authCtx.getSessionUser(client.sessionToken);
+      if (!sessionUser) {
         try { client.close(4001, 'Session expired'); } catch (_) {}
         return;
       }
-      client.send(msg);
+      client.authUser = sessionUser;
+
+      const eff = getEffectiveUserPolicy(sessionUser, accessConfig);
+      if (!eff || eff.role === 'admin') {
+        if (adminMsg === null) adminMsg = JSON.stringify(payloadObj);
+        client.send(adminMsg);
+        return;
+      }
+
+      if (eff.revokedByPolicy) return;
+
+      if (payloadObj.type === 'access_policy_updated') {
+        client.send(JSON.stringify({ type: 'access_policy_updated' }));
+        return;
+      }
+
+      if (payloadObj.type === 'mikrotik_fleet') {
+        const routers = projectRouterListForUser(payloadObj.routers || [], eff, accessConfig);
+        client.send(JSON.stringify({
+          type: 'mikrotik_fleet',
+          routers,
+          defaultRouterId: routers[0]?.id || 'default',
+        }));
+        return;
+      }
+
+      if (payloadObj.type === 'ovpn_update') {
+        if (!isRouterAllowedForUser(eff, payloadObj.routerId)) return;
+        const projected = projectSnapshotForUser(payloadObj.data, eff, accessConfig);
+        client.send(JSON.stringify({ type: 'ovpn_update', routerId: payloadObj.routerId, data: projected }));
+        return;
+      }
+
+      if (payloadObj.type === 'ovpn_events') {
+        if (!eff.visibility?.showEventsTab) return;
+        const filtered = (payloadObj.events || [])
+          .filter((ev) => isRouterAllowedForUser(eff, ev.routerId) && matchesConnectionFilter(ev.name, eff.connectionFilters))
+          .map((ev) => ({
+            ...ev,
+            callerId: eff.visibility.showIps ? ev.callerId : '',
+            address: eff.visibility.showIps ? ev.address : '',
+          }));
+        if (filtered.length > 0) {
+          client.send(JSON.stringify({ type: 'ovpn_events', events: filtered }));
+        }
+      }
     });
   }
 
@@ -384,7 +448,21 @@ function createApp(options = {}) {
   app.use('/api', createAuthRouter({
     authCtx,
     verifyAdminPassword,
+    localAdminUsername: env.ADMIN_USERNAME || 'admin',
+    getAccessConfig,
+    authenticateAdImpl: options.authenticateAdImpl,
     getApiTokensCollection: () => collections.apiTokens,
+  }));
+
+  app.use('/api', createAccessRouter({
+    authCtx,
+    mikrotikManager,
+    getAccessConfig,
+    setAccessConfig,
+    getAccessConfigCollection: () => collections.accessConfig,
+    broadcastWs,
+    testAdImpl: options.testAdImpl,
+    authenticateAdImpl: options.authenticateAdImpl,
   }));
 
   app.use('/api', createSystemRouter({
@@ -403,11 +481,13 @@ function createApp(options = {}) {
     serializeRouterConfigForDb,
     broadcastWs,
     getMikrotikConfigCollection: () => collections.mikrotikConfig,
+    getAccessConfig,
   }));
 
   app.use('/api', createOvpnRouter({
     mikrotikManager,
     inMemoryEvents,
+    getAccessConfig,
     getOvpnConnectionsCollection: () => collections.ovpnConnections,
     getOvpnEventsCollection: () => collections.ovpnEvents,
     getMetricsHistoryCollection: () => collections.metricsHistory,
@@ -422,6 +502,8 @@ function createApp(options = {}) {
     mikrotikManager,
     inMemoryEvents,
     pushEventToMemory,
+    getAccessConfig,
+    setAccessConfig,
     stopTimers: () => {
       authCtx.stopTimers();
       clearInterval(wsHeartbeatTimer);
@@ -449,7 +531,7 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  const { server, wss, authCtx, collections, mikrotikManager, stopTimers } = ctx;
+  const { server, wss, authCtx, collections, mikrotikManager, setAccessConfig, stopTimers } = ctx;
   const ENV_USE_TLS = String(process.env.MIKROTIK_TLS || 'true').toLowerCase() === 'true';
   const ENV_FALLBACK_ROUTER = process.env.MIKROTIK_HOST
     ? {
@@ -487,6 +569,7 @@ if (require.main === module) {
     collections.apiTokens = db.collection('api_tokens');
     collections.authSessions = db.collection('auth_sessions');
     collections.loginLockouts = db.collection('login_lockouts');
+    collections.accessConfig = db.collection('access_config');
     console.log('Conectado a MongoDB correctamente.');
 
     collections.ovpnConnections.createIndex({ routerId: 1, lastSeenAt: -1 }).catch(() => {});
@@ -502,6 +585,25 @@ if (require.main === module) {
     collections.loginLockouts.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
 
     await authCtx.hydrateFromDb();
+
+    try {
+      const accessDoc = await collections.accessConfig.findOne({ _id: 'default' });
+      if (accessDoc && accessDoc.ad) {
+        let plainBindPwd = '';
+        if (isEncryptedSecret(accessDoc.ad.bindPassword)) {
+          plainBindPwd = decryptSecret(accessDoc.ad.bindPassword, 'ad-bind');
+        } else if (typeof accessDoc.ad.bindPassword === 'string') {
+          plainBindPwd = accessDoc.ad.bindPassword;
+        }
+        setAccessConfig({
+          ad: { ...accessDoc.ad, bindPassword: plainBindPwd },
+          rules: Array.isArray(accessDoc.rules) ? accessDoc.rules : [],
+        });
+        console.log(`[AD/RBAC] Politica de acceso cargada (${(accessDoc.rules || []).length} regla(s), AD=${Boolean(accessDoc.ad.enabled)}).`);
+      }
+    } catch (accErr) {
+      console.warn('[AD/RBAC] No se pudo leer access_config desde MongoDB:', accErr.message);
+    }
 
     try {
       const docs = await collections.mikrotikConfig.find({}).toArray();

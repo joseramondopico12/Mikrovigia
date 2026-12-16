@@ -45,6 +45,34 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, OVPN endpoints, CSV export 
     dataDir,
     db: mockDb,
     apiTokensCollection: mockApiTokensCollection,
+    authenticateAdImpl: async ({ username, password }) => {
+      if (password !== 'AdPass2026!') throw new Error('Invalid AD credentials');
+      if (username === 'viewer@empresa.local') {
+        return {
+          ok: true,
+          user: {
+            username: 'viewer',
+            upn: 'viewer@empresa.local',
+            dn: 'CN=viewer,DC=empresa,DC=local',
+            displayName: 'Operador AD',
+            groups: ['CN=OVPN-StatusOnly,OU=Grupos,DC=empresa,DC=local'],
+          },
+        };
+      }
+      if (username === 'guest@empresa.local') {
+        return {
+          ok: true,
+          user: {
+            username: 'guest',
+            upn: 'guest@empresa.local',
+            dn: 'CN=guest,DC=empresa,DC=local',
+            displayName: 'Guest AD',
+            groups: ['CN=Domain Users,DC=empresa,DC=local'],
+          },
+        };
+      }
+      throw new Error('Unknown user');
+    },
     env: {
       ADMIN_PASSWORD: 'SuperSecretTestPassword123!',
       MIKROVIGIA_ENCRYPTION_KEY: 'test-master-encryption-key-2026!',
@@ -206,6 +234,70 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, OVPN endpoints, CSV export 
     headers: { Cookie: cookiePair },
   });
   assert.equal(metricsRes.status, 200);
+
+  // 6b. Admin configures AD + Status-Only Viewer rule, then tests Viewer RBAC
+  const accessPutRes = await fetch(`${baseUrl}/api/access/config`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
+    body: JSON.stringify({
+      ad: {
+        enabled: true,
+        domain: 'empresa.local',
+        servers: 'ldaps://dc01.empresa.local:636',
+        adminGroups: ['OVPN-Admins'],
+      },
+      rules: [
+        {
+          name: 'Solo Estado',
+          adGroup: 'OVPN-StatusOnly',
+          allowedRouters: ['default'],
+          connectionFilter: 'sede*',
+          visibility: {},
+        },
+      ],
+    }),
+  });
+  assert.equal(accessPutRes.status, 200);
+
+  const authInfoRes = await fetch(`${baseUrl}/api/auth/info`);
+  const authInfoJson = await authInfoRes.json();
+  assert.equal(authInfoJson.adEnabled, true);
+  assert.equal(authInfoJson.domain, 'empresa.local');
+
+  // Unauthorized AD group -> 403
+  const guestLoginRes = await fetch(`${baseUrl}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'guest@empresa.local', password: 'AdPass2026!' }),
+  });
+  assert.equal(guestLoginRes.status, 403);
+
+  // Authorized AD Viewer -> 200 + strict status-only projection + 403 on admin/forbidden endpoints
+  const viewerLoginRes = await fetch(`${baseUrl}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'viewer@empresa.local', password: 'AdPass2026!' }),
+  });
+  assert.equal(viewerLoginRes.status, 200);
+  const viewerCookie = (viewerLoginRes.headers.get('set-cookie') || '').split(';')[0];
+
+  const viewerSnapRes = await fetch(`${baseUrl}/api/ovpn/snapshot`, { headers: { Cookie: viewerCookie } });
+  assert.equal(viewerSnapRes.status, 200);
+  const viewerSnap = await viewerSnapRes.json();
+  assert.equal(viewerSnap.ovpnConnections.length, 1);
+  assert.equal(viewerSnap.ovpnConnections[0].name, 'sede1');
+  assert.equal(viewerSnap.ovpnConnections[0].status, 'online');
+  assert.equal(viewerSnap.ovpnConnections[0].callerId, undefined);
+  assert.equal(viewerSnap.ovpnConnections[0].rxBps, undefined);
+
+  const viewerForbiddenAccess = await fetch(`${baseUrl}/api/access/config`, { headers: { Cookie: viewerCookie } });
+  assert.equal(viewerForbiddenAccess.status, 403);
+  const viewerForbiddenEvents = await fetch(`${baseUrl}/api/ovpn/events`, { headers: { Cookie: viewerCookie } });
+  assert.equal(viewerForbiddenEvents.status, 403);
+  const viewerForbiddenCsv = await fetch(`${baseUrl}/api/ovpn/export.csv`, { headers: { Cookie: viewerCookie } });
+  assert.equal(viewerForbiddenCsv.status, 403);
+  const viewerForbiddenRouterCfg = await fetch(`${baseUrl}/api/mikrotik/config`, { headers: { Cookie: viewerCookie } });
+  assert.equal(viewerForbiddenRouterCfg.status, 403);
 
   // 7. API Key read:stats redaction and scope enforcement
   const snapRes = await fetch(`${baseUrl}/api/ovpn/snapshot?routerId=default`, {

@@ -1,6 +1,8 @@
 // Centralized reactive frontend state for MikroVigia OVPN
 
 export const appState = {
+  currentUser: null, // { username, displayName, role, authSource, allowedRouters, visibility }
+  accessConfig: null,
   activeRouterId: localStorage.getItem('mikrovigia_ovpn_active_router') || 'default',
   defaultRouterId: 'default',
   routers: [],
@@ -19,6 +21,10 @@ export const appState = {
     profile: 'all',
     sort: 'status_online',
     includeAny: true,
+  },
+  viewerFilters: {
+    search: '',
+    status: 'all',
   },
   eventFilters: {
     type: 'all',

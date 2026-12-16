@@ -8,6 +8,12 @@ const {
   redactSnapshotForStatsScope,
   sanitizeNetworkError,
 } = require('../middleware/auth');
+const {
+  getEffectiveUserPolicy,
+  isRouterAllowedForUser,
+  projectRouterListForUser,
+  projectSnapshotForUser,
+} = require('../access-control');
 
 const MAX_ROUTERS = 50;
 
@@ -17,6 +23,7 @@ function createMikroTikRouter({
   serializeRouterConfigForDb,
   broadcastWs,
   getMikrotikConfigCollection,
+  getAccessConfig = () => null,
 }) {
   const router = express.Router();
   const { requireAdminAuth } = authCtx;
@@ -27,16 +34,34 @@ function createMikroTikRouter({
   });
 
   router.get('/mikrotik/routers', (req, res) => {
+    const allRouters = mikrotikManager.listRouters();
+    if (req.auth?.type === 'session' && req.auth?.role === 'viewer') {
+      const eff = getEffectiveUserPolicy(req.auth.user, getAccessConfig());
+      const allowedRouters = projectRouterListForUser(allRouters, eff, getAccessConfig());
+      const defId = allowedRouters[0]?.id || 'default';
+      return res.json({
+        success: true,
+        ok: true,
+        defaultRouterId: defId,
+        routers: allowedRouters,
+      });
+    }
     res.json({
       success: true,
       ok: true,
       defaultRouterId: mikrotikManager.getDefaultRouterId(),
-      routers: mikrotikManager.listRouters(),
+      routers: allRouters,
     });
   });
 
   router.get('/mikrotik/fleet', (req, res) => {
-    const fleet = redactSnapshotForStatsScope(mikrotikManager.getFleetSnapshot(), req.auth);
+    const rawFleet = mikrotikManager.getFleetSnapshot();
+    if (req.auth?.type === 'session' && req.auth?.role === 'viewer') {
+      const eff = getEffectiveUserPolicy(req.auth.user, getAccessConfig());
+      const projected = projectSnapshotForUser(rawFleet, eff, getAccessConfig());
+      return res.json({ success: true, ok: true, ...projected });
+    }
+    const fleet = redactSnapshotForStatsScope(rawFleet, req.auth);
     res.json({ success: true, ok: true, ...fleet });
   });
 
@@ -166,7 +191,7 @@ function createMikroTikRouter({
     }
   });
 
-  router.get('/mikrotik/config', (req, res) => {
+  router.get('/mikrotik/config', requireAdminAuth, (req, res) => {
     const routerId = asQueryString(req.query.routerId, 64);
     const svc = mikrotikManager.getService(routerId);
     if (svc) {
@@ -237,6 +262,14 @@ function createMikroTikRouter({
 
   router.get('/mikrotik/snapshot', (req, res) => {
     const routerId = asQueryString(req.query.routerId, 64);
+    if (req.auth?.type === 'session' && req.auth?.role === 'viewer') {
+      const eff = getEffectiveUserPolicy(req.auth.user, getAccessConfig());
+      if (routerId && routerId !== 'all' && routerId !== 'default' && !isRouterAllowedForUser(eff, routerId)) {
+        return res.status(403).json({ success: false, error: 'Sin acceso a este router.' });
+      }
+      const projected = projectSnapshotForUser(mikrotikManager.getSnapshot(routerId), eff, getAccessConfig());
+      return res.json({ success: true, ...projected });
+    }
     const snap = redactSnapshotForStatsScope(mikrotikManager.getSnapshot(routerId), req.auth);
     res.json({ success: true, ...snap });
   });
