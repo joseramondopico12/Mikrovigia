@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660">
+  <defs>
+    <linearGradient id="bg2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f19"/>
+      <stop offset="100%" stop-color="#11192b"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="660" rx="16" fill="url(#bg2)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Navbar -->
+  <rect x="24" y="20" width="1152" height="58" rx="12" fill="#131c31" stroke="#25324d"/>
+  <rect x="40" y="34" width="30" height="30" rx="8" fill="#083344" stroke="#00f2fe" stroke-opacity="0.5"/>
+  <text x="82" y="54" font-family="Inter, Segoe UI, sans-serif" font-size="18" font-weight="800" fill="#f8fafc">Mikro<tspan fill="#00f2fe">Vigia</tspan></text>
+  <rect x="178" y="38" width="76" height="22" rx="11" fill="#083344" stroke="#00f2fe" stroke-opacity="0.4"/>
+  <text x="216" y="53" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#00f2fe">OVPN v1.0</text>
+
+  <rect x="760" y="35" width="132" height="28" rx="8" fill="#0b1120" stroke="#25324d"/>
+  <circle cx="776" cy="49" r="4" fill="#10b981"/>
+  <text x="788" y="53" font-family="Inter, sans-serif" font-size="11" fill="#cbd5e1">Tiempo Real (WS)</text>
+
+  <rect x="904" y="35" width="166" height="28" rx="8" fill="#0b1120" stroke="#25324d"/>
+  <circle cx="920" cy="49" r="4" fill="#10b981"/>
+  <text x="932" y="53" font-family="Inter, sans-serif" font-size="11" fill="#f8fafc">Core-RB5009 (6/12)</text>
+
+  <rect x="1082" y="35" width="78" height="28" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="1121" y="53" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#e2e8f0">Opciones ▾</text>
+
+  <!-- 4 Tabs -->
+  <rect x="24" y="92" width="1152" height="46" rx="12" fill="#131c31" stroke="#25324d"/>
+  <rect x="34" y="99" width="210" height="32" rx="8" fill="#162238"/>
+  <text x="52" y="120" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#94a3b8">Resumen &amp; Operativas</text>
+  <rect x="206" y="106" width="24" height="18" rx="9" fill="#064e3b"/>
+  <text x="218" y="119" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#6ee7b7">6</text>
+
+  <rect x="256" y="99" width="258" height="32" rx="8" fill="#083344" stroke="#00f2fe" stroke-opacity="0.45"/>
+  <text x="274" y="120" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#00f2fe">Comparativa Online vs Offline</text>
+  <rect x="478" y="106" width="26" height="18" rx="9" fill="#1e293b"/>
+  <text x="491" y="119" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#f8fafc">12</text>
+
+  <text x="538" y="120" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#94a3b8">Última Conexión &amp; Auditoría</text>
+  <rect x="720" y="106" width="24" height="18" rx="9" fill="#451a03"/>
+  <text x="732" y="119" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#fcd34d">6</text>
+
+  <text x="774" y="120" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#94a3b8">Eventos &amp; Logs OVPN</text>
+
+  <!-- Segmented Comparison Bar -->
+  <rect x="24" y="154" width="1152" height="74" rx="14" fill="#131c31" stroke="#25324d"/>
+  <rect x="42" y="168" width="142" height="24" rx="12" fill="#064e3b"/>
+  <text x="113" y="184" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#6ee7b7">6 En Línea (50%)</text>
+  <rect x="194" y="168" width="164" height="24" rx="12" fill="#450a0a"/>
+  <text x="276" y="184" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#fca5a5">5 Fuera de Línea (42%)</text>
+  <rect x="368" y="168" width="122" height="24" rx="12" fill="#1f2937"/>
+  <text x="429" y="184" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#d1d5db">1 Deshabilitada</text>
+
+  <rect x="920" y="167" width="238" height="26" rx="8" fill="#0b1120" stroke="#25324d"/>
+  <rect x="923" y="170" width="148" height="20" rx="6" fill="#083344"/>
+  <text x="997" y="184" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#00f2fe">Lado a Lado</text>
+  <text x="1114" y="184" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#94a3b8">Tabla</text>
+
+  <rect x="42" y="204" width="1116" height="12" rx="6" fill="#1f2937"/>
+  <rect x="42" y="204" width="558" height="12" rx="6" fill="#10b981"/>
+  <rect x="600" y="204" width="465" height="12" fill="#ef4444"/>
+  <rect x="1065" y="204" width="93" height="12" rx="6" fill="#4b5563"/>
+
+  <!-- Left Column: Online -->
+  <rect x="24" y="244" width="566" height="392" rx="14" fill="#131c31" stroke="#25324d"/>
+  <rect x="24" y="244" width="566" height="3" rx="1.5" fill="#10b981"/>
+  <text x="44" y="274" font-family="Inter, sans-serif" font-size="15" font-weight="700" fill="#f8fafc">En Línea (6)</text>
+  <text x="570" y="274" text-anchor="end" font-family="Inter, sans-serif" font-size="12" fill="#94a3b8">Operativas ahora mismo</text>
+
+  <!-- Online Card 1 -->
+  <rect x="42" y="292" width="530" height="100" rx="12" fill="#0b1120" stroke="#25324d"/>
+  <text x="58" y="316" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#f8fafc">sede-madrid</text>
+  <rect x="166" y="302" width="90" height="19" rx="9" fill="#0c4a6e"/>
+  <text x="211" y="315" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#7dd3fc">Usuario Server</text>
+  <rect x="264" y="302" width="72" height="19" rx="9" fill="#064e3b"/>
+  <text x="300" y="315" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#6ee7b7">EN LÍNEA</text>
+  <text x="58" y="340" font-family="monospace" font-size="11" fill="#94a3b8">Origen: 88.14.22.109  ·  IP Túnel: 10.80.0.10</text>
+  <text x="58" y="360" font-family="monospace" font-size="11" fill="#10b981">Uptime: 4d12h18m  ·  ↓ 4.25 Mbps / ↑ 1.85 Mbps</text>
+  <text x="58" y="380" font-family="Inter, sans-serif" font-size="11" fill="#64748b">Fuente: Sesión viva · Disp: 99.4% (14 ses.)</text>
+
+  <!-- Online Card 2 -->
+  <rect x="42" y="404" width="530" height="100" rx="12" fill="#0b1120" stroke="#25324d"/>
+  <text x="58" y="428" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#f8fafc">ovpn-out-datacenter</text>
+  <rect x="224" y="414" width="84" height="19" rx="9" fill="#2e1065"/>
+  <text x="266" y="427" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#c4b5fd">Túnel Client</text>
+  <rect x="316" y="414" width="72" height="19" rx="9" fill="#064e3b"/>
+  <text x="352" y="427" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#6ee7b7">EN LÍNEA</text>
+  <text x="58" y="452" font-family="monospace" font-size="11" fill="#94a3b8">Destino: 198.51.100.40:1194  ·  IP Túnel: 10.99.0.1</text>
+  <text x="58" y="472" font-family="monospace" font-size="11" fill="#10b981">Uptime: 6d04h19m  ·  ↓ 1.24 Mbps / ↑ 2.95 Mbps</text>
+  <text x="58" y="492" font-family="Inter, sans-serif" font-size="11" fill="#64748b">Fuente: Sesión viva · Disp: 99.6% (8 ses.)</text>
+
+  <!-- Online Card 3 -->
+  <rect x="42" y="516" width="530" height="100" rx="12" fill="#0b1120" stroke="#25324d"/>
+  <text x="58" y="540" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#f8fafc">tpv-tienda01</text>
+  <rect x="168" y="526" width="90" height="19" rx="9" fill="#0c4a6e"/>
+  <text x="213" y="539" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#7dd3fc">Usuario Server</text>
+  <rect x="266" y="526" width="72" height="19" rx="9" fill="#064e3b"/>
+  <text x="302" y="539" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#6ee7b7">EN LÍNEA</text>
+  <text x="58" y="564" font-family="monospace" font-size="11" fill="#94a3b8">Origen: 185.31.110.12  ·  IP Túnel: 10.80.0.101</text>
+  <text x="58" y="584" font-family="monospace" font-size="11" fill="#10b981">Uptime: 9d02h11m  ·  ↓ 185 Kbps / ↑ 94 Kbps</text>
+  <text x="58" y="604" font-family="Inter, sans-serif" font-size="11" fill="#64748b">Fuente: Sesión viva · Disp: 99.9% (6 ses.)</text>
+
+  <!-- Right Column: Offline -->
+  <rect x="610" y="244" width="566" height="392" rx="14" fill="#131c31" stroke="#25324d"/>
+  <rect x="610" y="244" width="566" height="3" rx="1.5" fill="#ef4444"/>
+  <text x="630" y="274" font-family="Inter, sans-serif" font-size="15" font-weight="700" fill="#f8fafc">Fuera de Línea / Deshabilitadas (6)</text>
+  <text x="1156" y="274" text-anchor="end" font-family="Inter, sans-serif" font-size="12" fill="#94a3b8">Con última conexión</text>
+
+  <!-- Offline Card 1 -->
+  <rect x="628" y="292" width="530" height="100" rx="12" fill="#0b1120" stroke="#25324d"/>
+  <text x="644" y="316" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#f8fafc">sede-sevilla</text>
+  <rect x="752" y="302" width="98" height="19" rx="9" fill="#450a0a"/>
+  <text x="801" y="315" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#fca5a5">FUERA DE LÍNEA</text>
+  <text x="644" y="340" font-family="monospace" font-size="11" fill="#94a3b8">Última IP: 83.55.14.98  ·  IP Túnel: 10.80.0.12</text>
+  <text x="644" y="360" font-family="Inter, sans-serif" font-size="11" fill="#fca5a5">Última conexión: hace 18 min · Motivo: peer disconnected</text>
+  <text x="644" y="380" font-family="Inter, sans-serif" font-size="11" fill="#64748b">Fuente: PPP Secret · Disp: 91.2% (22 ses.)</text>
+
+  <!-- Offline Card 2 -->
+  <rect x="628" y="404" width="530" height="100" rx="12" fill="#0b1120" stroke="#25324d"/>
+  <text x="644" y="428" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#f8fafc">tpv-tienda02</text>
+  <rect x="752" y="414" width="98" height="19" rx="9" fill="#450a0a"/>
+  <text x="801" y="427" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#fca5a5">FUERA DE LÍNEA</text>
+  <text x="644" y="452" font-family="monospace" font-size="11" fill="#94a3b8">Última IP: 95.18.42.77  ·  IP Túnel: 10.80.0.102</text>
+  <text x="644" y="472" font-family="Inter, sans-serif" font-size="11" fill="#fcd34d">Última conexión: hace 2 días · Motivo: keepalive timeout</text>
+  <text x="644" y="492" font-family="Inter, sans-serif" font-size="11" fill="#64748b">Fuente: Log RouterOS · Disp: 68.4% (15 ses.)</text>
+
+  <!-- Offline Card 3 -->
+  <rect x="628" y="516" width="530" height="100" rx="12" fill="#0b1120" stroke="#25324d"/>
+  <text x="644" y="540" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#f8fafc">auditor-nuevo</text>
+  <rect x="764" y="526" width="98" height="19" rx="9" fill="#450a0a"/>
+  <text x="813" y="539" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#fca5a5">FUERA DE LÍNEA</text>
+  <text x="644" y="564" font-family="monospace" font-size="11" fill="#94a3b8">IP Túnel reservada: 10.80.0.65</text>
+  <text x="644" y="584" font-family="Inter, sans-serif" font-size="11" fill="#c4b5fd">Última conexión: Nunca conectado (pendiente primer login)</text>
+  <text x="644" y="604" font-family="Inter, sans-serif" font-size="11" fill="#64748b">Fuente: Sin registro · 0 sesiones</text>
+</svg>

@@ -1,12 +1,16 @@
 # MikroVigia OVPN (Rama `OVPN_Client`)
 
+![MikroVigia OVPN Banner](docs/img/ovpn_banner.svg)
+
 Aplicación web dedicada para **monitorizar, analizar y comparar todas las conexiones OpenVPN** en routers MikroTik RouterOS (v6.43+ y v7+) mediante la **API binaria de RouterOS** (`8728` / `8729` TLS).
 
-Diseñada con la misma arquitectura segura, interfaz oscura glassmorphic, proxy HTTPS Caddy y persistencia histórica en MongoDB que MikroVigia.
+Diseñada con la misma arquitectura segura, interfaz oscura glassmorphic, proxy HTTPS Caddy y persistencia histórica en MongoDB que MikroVigia, incorporando además **autenticación Active Directory (LDAP/LDAPS)** y un modo **Solo Visualización** en tarjetas de estado.
 
 ---
 
 ## Qué analiza MikroVigia OVPN
+
+![Comparativa Online vs Offline en MikroVigia OVPN](docs/img/ovpn_dashboard_compare.svg)
 
 1. **Conexiones OVPN operativas en vivo**:
    - Usuarios conectados al servidor OpenVPN (`/ppp/active/print` con `service=ovpn` + `/interface/ovpn-server/print`).
@@ -28,6 +32,24 @@ Diseñada con la misma arquitectura segura, interfaz oscura glassmorphic, proxy 
    - Soporta hasta 50 routers MikroTik simultáneos o vista unificada de flota (`all`).
    - Webhooks HMAC-SHA256 ante eventos críticos (`OVPN-DOWN`, `OVPN-UP`).
    - Tokens API con scopes (`read:stats`, `read:network`, `read:logs`, `read:settings`).
+
+---
+
+## Autenticación Active Directory (LDAP/LDAPS) y Modo Solo Visualización
+
+![Tarjetas de Estado OVPN en Modo Solo Visualización](docs/img/ovpn_viewer_cards.svg)
+
+El usuario administrador local (`admin` por defecto) puede configurar **Active Directory** y los permisos por grupo directamente desde la interfaz web (**Opciones → 🔐 Active Directory & Permisos**):
+
+1. **Servidores y Dominio AD**: soporta `ldaps://` (puerto 636), `ldap://` (puerto 389) con StartTLS opcional, varios controladores de dominio para failover y cuenta de servicio (`Bind DN`) o bind directo por UPN.
+2. **Grupos Administradores (`AD Admin Groups`)**: los miembros de estos grupos reciben acceso completo (gestión de routers, edición de paneles y reglas de acceso).
+3. **Tarjetas de Estado para Solo Visualización (`Viewer`)**:
+   - Cada regla asocia un **grupo de Active Directory** a **qué routers MikroTik** puede ver (`Todos` o equipos concretos) y un filtro opcional de conexiones (`sede-*`, etc.).
+   - **Tarjetas verdes y rojas por defecto**: muestran cada conexión en formato tarjeta (**verde** = *En Línea*, **rojo** = *Desconectado*, **gris** = *Deshabilitada*) con la **IP OVPN asignada** al pie.
+   - **Campo visible configurable desde la UI**: el administrador elige qué campo aparece como título de cada tarjeta (*Nombre de la conexión*, *Comentario RouterOS*, *Nombre + Comentario*, *Perfil + Nombre*, *Interfaz OVPN* o *Router + Nombre*).
+   - **Vista Previa Solo Lectura**: desde **Opciones → 👁️ Vista Previa Solo Lectura**, el administrador puede comprobar en directo cómo ven las tarjetas los usuarios finales.
+   - **Control estricto en servidor**: las IPs externas, tráfico, logs, última conexión y configuración de routers quedan filtrados tanto en los endpoints HTTP como en WebSocket (`/ws/ovpn`) salvo que se habiliten explícitamente en la regla.
+   - Incluye un **probador en vivo de usuario AD** para validar credenciales, grupos devueltos y permisos efectivos antes de guardar.
 
 ---
 
@@ -54,19 +76,4 @@ Crea un usuario de solo lectura API en tu MikroTik:
 docker compose up -d --build
 ```
 
-3. Accede al panel en `https://<IP_SERVIDOR>:8443` y configura uno o varios routers MikroTik desde el menú o con el botón **Conectar Router MikroTik**. También puedes activar el **Modo Demo** para explorar todas las vistas sin router.
-
-
----
-
-## Autenticación Active Directory (LDAP/LDAPS) y Control de Acceso (RBAC)
-
-El usuario administrador local (`admin` por defecto) puede configurar **Active Directory** directamente desde la interfaz web (**Opciones → 🔐 Active Directory & Permisos**):
-
-1. **Servidores y Dominio AD**: soporta `ldaps://` (puerto 636), `ldap://` (puerto 389) con StartTLS opcional, varios controladores de dominio para failover y cuenta de servicio (`Bind DN`) o bind directo por UPN.
-2. **Grupos Administradores (`AD Admin Groups`)**: los miembros de estos grupos reciben acceso completo (gestión de routers, edición de paneles y reglas de acceso).
-3. **Reglas granulares por Grupo AD (`Viewer`)**:
-   - Define **qué routers MikroTik** puede ver cada grupo (`Todos` o equipos concretos) y un filtro opcional de conexiones (`sede-*`, etc.).
-   - **Modo Solo Estado por defecto**: si dejas las casillas de visibilidad desmarcadas, los usuarios de ese grupo **solo ven el nombre de cada conexión y si está En Línea o Fuera de Línea** (sin IPs, tráfico, logs ni última conexión — filtrado estrictamente tanto en el servidor HTTP/WebSocket como en la UI).
-   - Puedes habilitar bajo demanda campos o pestañas adicionales (última conexión, uptime, IPs, tráfico, gráficos, comparativa, auditoría, eventos o exportación CSV).
-   - Incluye un **probador en vivo de usuario AD** para validar credenciales, grupos devueltos y permisos efectivos antes de guardar.
+3. Accede al panel en `https://<IP_SERVIDOR>:8443` (puedes cambiar `MIKROVIGIA_HTTPS_PORT` y `MIKROVIGIA_HTTP_PORT` en `.env` si ya usas `8443`/`8080`) y configura uno o varios routers MikroTik desde el menú. También puedes activar el **Modo Demo** para explorar todas las vistas sin router.
