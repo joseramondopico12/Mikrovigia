@@ -2,7 +2,7 @@
 
 ![MikroVigia Banner](docs/img/mikrovigia_banner.svg)
 
-**MikroVigia v2.1** es un centro visual de monitorización, inventario de equipos, análisis de tráfico y visor de logs diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
+**MikroVigia v2.3** es un centro visual de monitorización, inventario de equipos, análisis de tráfico y visor de logs diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
 
 Permite desplegar en minutos un panel completo con Docker Compose en redes domésticas, laboratorios u oficinas, **sin servidores Syslog ni scripts `.rsc` en el router**: basta con habilitar el servicio `api` (o `api-ssl`) con un usuario dedicado de solo lectura (`read,api`).
 
@@ -14,7 +14,7 @@ Permite desplegar en minutos un panel completo con Docker Compose en redes domé
 
 MikroVigia ofrece dos ediciones públicas del mismo proyecto según cómo prefieras conectar tu router MikroTik:
 
-| Característica | **v2.1 — Edición API RouterOS** *(actual · rama `main`)* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
+| Característica | **v2.3 — Edición API RouterOS** *(actual · rama `main`)* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
 | :--- | :--- | :--- |
 | **Método de conexión** | **API binaria RouterOS** (`8729` TLS / `8728`) | **Receptor Syslog** (UDP `5140`) + reglas/scripts en el router |
 | **Configuración en MikroTik** | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Requiere reglas de logging/firewall y/o scripts hacia el servidor |
@@ -26,11 +26,13 @@ MikroVigia ofrece dos ediciones públicas del mismo proyecto según cómo prefie
 
 ## Características y Arquitectura Actual
 
-- **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, address-lists y `/log/print`.
+- **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, address-lists, colas, rutas, pools y `/log/print`.
+- **Gestión Multi-Router y Vista de Flota:** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales o la vista agregada de flota (`Flota`), e inspecciona el estado de cada equipo en tarjetas unificadas.
 - **Navegación unificada en 4 pestañas:** *Resumen & Radar*, *Equipos de la Red*, *Tráfico & Interfaces* y *Logs & Sistema*.
-- **Configuración desde la interfaz web:** Posibilidad de ajustar conexión al router, interfaces monitorizadas e intervalo de refresco directamente desde el panel.
+- **Webhooks salientes con firma HMAC-SHA256:** Notificaciones automáticas ante eventos críticos (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`) con protección anti-SSRF (bloqueo de IPs internas y redirecciones), cooldown y endpoint de prueba `POST /api/webhooks/test`.
+- **API Keys con scopes granulares:** Emisión y revocación de tokens (`read:stats`, `read:logs`, `read:settings`, `read:network`) para integraciones externas y consulta de salud profunda en `GET /api/health/deep`.
 - **Reverse Proxy HTTPS integrado:** Caddy (`mikrovigia-proxy`) con TLS local en el puerto `8443` y redirección automática desde HTTP (`8080`).
-- **Persistencia en MongoDB con TTL de 90 días:** Historial de tráfico por equipo, logs históricos, caché GeoIP (7 días) y métricas de disponibilidad.
+- **Persistencia resiliente en MongoDB (TTL 90d):** Historial de tráfico por equipo, logs históricos, caché GeoIP (7d), métricas (48h), sesiones y bloqueos de login con reconexión automática al arranque mediante *backoff* exponencial.
 
 ---
 
@@ -100,12 +102,6 @@ Copy-Item .env.example .env
 
 *(Opcionalmente puedes preconfigurar `MIKROTIK_HOST`, `MIKROTIK_USER` y `MIKROTIK_PASSWORD` en `.env`, o hacerlo directamente desde la interfaz web tras el primer arranque).*
 
-*(Recomendado para builds reproducibles en Docker)*: antes de construir la imagen por primera vez, genera `app/package-lock.json`:
-
-```bash
-cd app && npm install --package-lock-only
-```
-
 ### 2. Arrancar MikroVigia
 
 ```bash
@@ -163,19 +159,22 @@ Ejecuta estos comandos en la terminal de **WinBox** o **SSH**, sustituyendo `IP_
 | `MIKROTIK_WAN_INTERFACES` | `ether1,pppoe-out1` | Interfaces consideradas WAN |
 | `MIKROTIK_POLL_MS` | `5000` | Intervalo base de polling en milisegundos |
 | `GEOIP_EXTERNAL_ENABLED` | `true` | Consultas GeoIP externas a `get.geojs.io` (`false` = solo caché local) |
+| `WEBHOOK_URL` | *(vacío)* | URL destino para webhooks de eventos críticos |
+| `WEBHOOK_EVENTS` | *(vacío)* | Eventos a notificar (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`) |
+| `WEBHOOK_SECRET` | *(vacío)* | Secreto opcional para firma HMAC-SHA256 (`X-MikroVigia-Signature`) |
 | `MIKROVIGIA_HOME_LAT` / `LNG` | `40.4168` / `-3.7038` | Coordenadas base del radar GeoIP |
 | `TZ` | `Europe/Madrid` | Zona horaria de los contenedores |
 
 ---
 
-## Seguridad implementada (v2.1)
+## Seguridad implementada (v2.3)
 
 - **Permisos mínimos en RouterOS:** Usuario dedicado de solo lectura (`policy=read,api`) y restricción de IP origen tanto en `/ip service` como en `/user`.
 - **Cifrado de credenciales en reposo:** Las contraseñas de routers MikroTik se cifran en MongoDB con **AES-256-GCM** usando `MIKROVIGIA_ENCRYPTION_KEY` (AAD ligada al `routerId`) y protección contra reenvío de claves guardadas al cambiar destino o desactivar TLS.
 - **Cifrado en tránsito y pinning TLS:** Reverse proxy Caddy con TLS local en `:8443`, `Strict-Transport-Security` y `MIKROVIGIA_ALLOWED_HOSTS`; conexión API-SSL (`8729`, TLS 1.2+) por defecto hacia MikroTik con verificación **TOFU / Pinning SHA-256 / CA**.
-- **Autenticación, CSRF y sesiones WebSocket:** Hash con `scrypt` + `crypto.timingSafeEqual`, bloqueo temporal contra fuerza bruta en `/api/login`, límite de sesiones activas, validación de `Origin` y revocación inmediata de sockets WebSocket al cerrar sesión o expirar el token.
-- **Protección anti-SSRF y API Keys con scopes:** Bloqueo de destinos loopback/link-local/internos Docker y soporte de `MIKROTIK_ALLOWED_CIDRS`; redacción de campos sensibles cuando se usa API Key sin scope `read:network`.
-- **Cabeceras HTTP defensivas:** `Content-Security-Policy` sin scripts inline ni `ws:` sin cifrar, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y ocultación de `X-Powered-By`.
+- **Autenticación, CSRF, persistencia y sesiones WebSocket:** Hash con `scrypt` + `crypto.timingSafeEqual`, bloqueo temporal contra fuerza bruta en `/api/login`, persistencia de sesiones (hash SHA-256) y lockouts en MongoDB, límite de sesiones activas, validación de `Origin` y revocación inmediata de sockets WebSocket al cerrar sesión o expirar el token.
+- **Protección anti-SSRF y API Keys con scopes:** Bloqueo de destinos loopback/link-local/internos Docker y redirecciones HTTP en webhooks, soporte de `MIKROTIK_ALLOWED_CIDRS`, firma HMAC opcional en webhooks y redacción de campos sensibles cuando se usa API Key sin scope `read:network`.
+- **Cabeceras HTTP defensivas y CSP estricto:** `Content-Security-Policy` estricto (`script-src 'self'`, `style-src 'self'` sin estilos ni handlers inline, ni `ws:` sin cifrar), `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y ocultación de `X-Powered-By`.
 - **Protección contra XSS y CSV Injection:** Sanitización estricta de todos los campos procedentes del router y saneado en exportaciones CSV.
 - **Contenedores endurecidos y redes aisladas:** Dos redes Docker (`mikrovigia_frontend` y `mikrovigia_backend` con `internal: true`), usuario MongoDB dedicado `readWrite` (sin root en la app), `read_only: true` en `mikrovigia-ui`, `no-new-privileges:true`, `cap_drop: ALL`, usuario no-root (`node`), límites de CPU/RAM y rotación de logs Docker.
 

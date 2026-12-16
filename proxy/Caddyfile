@@ -17,7 +17,7 @@
 	}
 }
 
-# MikroVigia v2.1 (HTTPS + WSS con TLS local)
+# MikroVigia v2.3 (HTTPS + WSS con TLS local)
 :8443 {
 	tls internal {
 		on_demand

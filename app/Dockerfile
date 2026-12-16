@@ -1,4 +1,4 @@
-# MikroVigia v2.0.0 - Interfaz Web y Motor Analitico API MikroTik
+# MikroVigia v2.3.0 - Interfaz Web y Motor Analitico API MikroTik
 FROM node:20.18.1-alpine
 
 WORKDIR /app
