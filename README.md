@@ -10,17 +10,18 @@ Permite desplegar en minutos un panel completo con Docker Compose en redes domé
 
 ---
 
-## Versiones disponibles: v2 (API) vs v1 (Syslog)
+## Versiones disponibles: v2 (API) vs OVPN Client vs v1 (Syslog)
 
-MikroVigia ofrece dos ediciones públicas del mismo proyecto según cómo prefieras conectar tu router MikroTik:
+MikroVigia ofrece tres ediciones públicas del mismo proyecto según el escenario de monitorización y conexión que necesites:
 
-| Característica | **v2.3 — Edición API RouterOS** *(actual · rama `main`)* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
-| :--- | :--- | :--- |
-| **Método de conexión** | **API binaria RouterOS** (`8729` TLS / `8728`) | **Receptor Syslog** (UDP `5140`) + reglas/scripts en el router |
-| **Configuración en MikroTik** | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Requiere reglas de logging/firewall y/o scripts hacia el servidor |
-| **Datos y funciones clave** | Inventario en vivo (DHCP + ARP), tráfico por interfaz (`bps`) y por equipo, conexiones activas, Netwatch, WireGuard, **túneles EoIP**, address-lists y `/log/print` | Ingesta y análisis de eventos Syslog en tiempo real, radar GeoIP, bloqueos de firewall, concesiones DHCP y alertas por logs |
-| **Seguridad y acceso web** | Caddy HTTPS (`8443`), cifrado AES-256-GCM en MongoDB, TOFU/pinning TLS | Acceso HTTP/Docker estándar |
-| **Cómo descargarla** | `git clone https://github.com/joseramondopico12/MikroVigia.git` | `git clone -b v1 https://github.com/joseramondopico12/MikroVigia.git` |
+| Característica | **v2.3 — Edición API RouterOS** *(actual · rama `main`)* | **OVPN Client v1.0.0 — Edición OpenVPN + AD** *(rama [`OVPN_Client`](https://github.com/joseramondopico12/MikroVigia/tree/OVPN_Client) · [Release `ovpn-client-v1.0.0`](https://github.com/joseramondopico12/MikroVigia/releases/tag/ovpn-client-v1.0.0))* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
+| :--- | :--- | :--- | :--- |
+| **Método de conexión** | **API binaria RouterOS** (`8729` TLS / `8728`) | **API binaria RouterOS** (`8729` TLS / `8728`) | **Receptor Syslog** (UDP `5140`) + reglas/scripts en el router |
+| **Configuración en MikroTik** | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Mínima: activar `api-ssl`/`api` con usuario `read,api` (+ logs `ovpn,ppp` opcionales) | Requiere reglas de logging/firewall y/o scripts hacia el servidor |
+| **Datos y funciones clave** | Inventario en vivo (DHCP + ARP), tráfico por interfaz (`bps`) y por equipo, conexiones activas, Netwatch, WireGuard, **túneles EoIP**, address-lists y `/log/print` | Monitorización dedicada de túneles **OpenVPN** (server + client), comparativa **En Línea vs Fuera de Línea**, auditoría de **última conexión**, flota multi-router y exportación CSV | Ingesta y análisis de eventos Syslog en tiempo real, radar GeoIP, bloqueos de firewall, concesiones DHCP y alertas por logs |
+| **Control de acceso y autenticación** | Contraseña local admin + API Keys con scopes | **Active Directory (LDAP/LDAPS)** + RBAC por grupos (equipos y columnas visibles, modo *Solo Estado* por defecto) + admin local + API Keys | Contraseña / acceso estándar |
+| **Seguridad y acceso web** | Caddy HTTPS (`8443`), cifrado AES-256-GCM en MongoDB, TOFU/pinning TLS | Caddy HTTPS (`8443`), cifrado AES-256-GCM (routers y Bind DN AD), TOFU/pinning TLS | Acceso HTTP/Docker estándar |
+| **Cómo descargarla** | `git clone https://github.com/joseramondopico12/MikroVigia.git` | `git clone -b OVPN_Client https://github.com/joseramondopico12/MikroVigia.git` | `git clone -b v1 https://github.com/joseramondopico12/MikroVigia.git` |
 
 ---
 
