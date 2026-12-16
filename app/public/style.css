@@ -2912,3 +2912,147 @@ body {
     max-width: 170px;
   }
 }
+
+
+/* ============================================================================
+   v2.2 Accessibility, Toasts, TLS CA Cert & API Keys Modal
+   ============================================================================ */
+.hidden {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.mv-toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 380px;
+}
+
+.mv-toast {
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.mv-toast-error {
+  border-color: rgba(239, 68, 68, 0.7);
+  background: rgba(127, 29, 29, 0.95);
+}
+
+.mv-toast-success {
+  border-color: rgba(16, 185, 129, 0.7);
+  background: rgba(6, 78, 59, 0.95);
+}
+
+.mv-toast-warn {
+  border-color: rgba(245, 158, 11, 0.7);
+  background: rgba(120, 53, 15, 0.95);
+}
+
+.mv-toast-hide {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.tls-fp-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.tls-fp-input {
+  flex: 1;
+  font-family: monospace;
+  font-size: 0.78rem;
+}
+
+.full-span {
+  grid-column: 1 / -1;
+}
+
+#cfgTlsCaCert {
+  width: 100%;
+  font-family: monospace;
+  font-size: 0.76rem;
+  background: rgba(15, 23, 42, 0.75);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 8px;
+  padding: 8px;
+  resize: vertical;
+}
+
+.modal-card-wide {
+  max-width: 720px;
+  width: 95%;
+}
+
+.token-scopes-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 10px 0;
+  font-size: 0.84rem;
+}
+
+.token-scopes-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.token-created-banner {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  font-size: 0.84rem;
+}
+
+.token-created-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.token-created-row code {
+  flex: 1;
+  overflow-x: auto;
+  padding: 6px 8px;
+  background: rgba(0, 0, 0, 0.4);
+  border-radius: 6px;
+  font-size: 0.8rem;
+}
+
+.tokens-table-wrap {
+  max-height: 280px;
+  overflow-y: auto;
+  margin-top: 12px;
+}

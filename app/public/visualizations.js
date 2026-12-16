@@ -1,6 +1,6 @@
-(function () {
-  'use strict';
+import { sharedState, bridge } from './state.js';
 
+export function initVisualizations() {
   let latestSnapshot = null;
   let ifaceHistoryChart = null;
   let currentIfaceRange = '15m';
@@ -297,7 +297,7 @@
   }
 
   function openWanHistoryPanel() {
-    if (typeof window.__openSidePanelHtml !== 'function') return;
+    if (typeof bridge.openSidePanelHtml !== 'function') return;
     const history = Array.isArray(latestSnapshot?.wanIpHistory) ? latestSnapshot.wanIpHistory : [];
     const currentIp = latestSnapshot?.wanIp || 'Sin detectar';
     const body = `
@@ -317,11 +317,11 @@
         }
       </div>
     `;
-    window.__openSidePanelHtml('🌐 Historial de IP WAN', body);
+    bridge.openSidePanelHtml('🌐 Historial de IP WAN', body);
   }
 
   function openWireguardSidePanel() {
-    if (typeof window.__openSidePanelHtml !== 'function') return;
+    if (typeof bridge.openSidePanelHtml !== 'function') return;
     const peers = Array.isArray(latestSnapshot?.wireguardPeers) ? latestSnapshot.wireguardPeers : [];
     const body = peers.length
       ? peers.map((p) => `
@@ -339,14 +339,14 @@
         </div>
       `).join('')
       : '<div class="muted">No hay peers WireGuard configurados en el router.</div>';
-    window.__openSidePanelHtml('🔐 Túneles WireGuard', body);
+    bridge.openSidePanelHtml('🔐 Túneles WireGuard', body);
   }
 
   function openBlacklistSidePanel() {
-    if (typeof window.__openSidePanelHtml !== 'function') return;
+    if (typeof bridge.openSidePanelHtml !== 'function') return;
     const items = Array.isArray(latestSnapshot?.blacklist?.items) ? latestSnapshot.blacklist.items : [];
     if (!items.length) {
-      window.__openSidePanelHtml('🛡️ Address-Lists Externas', '<div class="muted">No hay IPs públicas en Address-Lists actualmente.</div>');
+      bridge.openSidePanelHtml('🛡️ Address-Lists Externas', '<div class="muted">No hay IPs públicas en Address-Lists actualmente.</div>');
       return;
     }
     const byList = new Map();
@@ -371,7 +371,7 @@
         </div>
       </div>
     `).join('');
-    window.__openSidePanelHtml(`🛡️ Address-Lists (${latestSnapshot?.blacklist?.total || items.length})`, html);
+    bridge.openSidePanelHtml(`🛡️ Address-Lists (${latestSnapshot?.blacklist?.total || items.length})`, html);
   }
 
   // =========================================================================
@@ -687,7 +687,7 @@
     const reqSeq = ++historyFetchSeq;
 
     try {
-      const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'default';
+      const rid = typeof bridge.getActiveRouterId === 'function' ? bridge.getActiveRouterId() : 'default';
       const params = new URLSearchParams({ range: currentIfaceRange, iface: currentIfaceTarget, routerId: rid });
       const res = await fetch(`/api/mikrotik/metrics-history?${params.toString()}`, { credentials: 'same-origin' });
       if (!res.ok || reqSeq !== historyFetchSeq) return;
@@ -713,8 +713,8 @@
     const proto = String(document.getElementById('liveConnProto')?.value || 'all');
 
     const resolveName = (ip) => {
-      if (typeof window.__resolveDeviceInfo === 'function') {
-        const info = window.__resolveDeviceInfo(ip);
+      if (typeof bridge.resolveDeviceInfo === 'function') {
+        const info = bridge.resolveDeviceInfo(ip);
         if (info && info.isLocal && info.displayName !== ip) {
           return `${info.iconEmoji} ${info.displayName} (${ip})`;
         }
@@ -751,7 +751,7 @@
     };
 
     const formatEndpoint = (ip, port) => {
-      const info = typeof window.__resolveDeviceInfo === 'function' ? window.__resolveDeviceInfo(ip) : null;
+      const info = typeof bridge.resolveDeviceInfo === 'function' ? bridge.resolveDeviceInfo(ip) : null;
       const portStr = port ? `:${esc(port)}` : '';
       if (info && info.isLocal) {
         const label = info.isAliased || info.displayName !== ip ? `${info.iconEmoji} ${esc(info.displayName)}` : `${info.iconEmoji} ${esc(ip)}`;
@@ -872,8 +872,8 @@
       wifiBody.innerHTML = wifiClients.length
         ? wifiClients.map((w) => {
           const matchedDev = devByMac.get(w.mac);
-          const info = typeof window.__resolveDeviceInfo === 'function'
-            ? window.__resolveDeviceInfo(matchedDev?.ip || '', w.mac)
+          const info = typeof bridge.resolveDeviceInfo === 'function'
+            ? bridge.resolveDeviceInfo(matchedDev?.ip || '', w.mac)
             : { displayName: matchedDev?.hostname || w.mac, iconEmoji: '📶' };
           return `<tr>
             <td>
@@ -982,7 +982,7 @@
     renderNetworkServicesTab(latestSnapshot);
   }
 
-  function initVisualizations() {
+  function initVisualizationsInner() {
     document.getElementById('apiRouterWanChanges')?.addEventListener('click', openWanHistoryPanel);
     document.getElementById('apiRouterWireguardBadge')?.addEventListener('click', openWireguardSidePanel);
     document.getElementById('apiRouterBlacklistBadge')?.addEventListener('click', openBlacklistSidePanel);
@@ -998,8 +998,8 @@
       const btn = e.target.closest('[data-open-device]');
       if (!btn) return;
       const ip = btn.getAttribute('data-open-device');
-      if (ip && typeof window.__openDeviceByIp === 'function') {
-        window.__openDeviceByIp(ip);
+      if (ip && typeof bridge.openDeviceByIp === 'function') {
+        bridge.openDeviceByIp(ip);
       }
     });
 
@@ -1030,8 +1030,8 @@
       });
     });
 
-    window.__onVisualizationsUpdate = renderAllVisualizations;
-    window.__refreshMetricsHistory = (force = true) => refreshIfaceHistoryChart(force);
+    bridge.onVisualizationsUpdate = renderAllVisualizations;
+    bridge.refreshMetricsHistory = (force = true) => refreshIfaceHistoryChart(force);
     const healthPanel = document.getElementById('apiRouterHealthPanel');
     if (healthPanel) {
       healthPanel.addEventListener('toggle', () => {
@@ -1047,14 +1047,10 @@
         if (latestSnapshot) renderRouterHealthVisuals(latestSnapshot);
       }, 120);
     });
-    if (window.__mikrotikSnapshot) {
-      renderAllVisualizations(window.__mikrotikSnapshot);
+    if (sharedState.mikrotikSnapshot) {
+      renderAllVisualizations(sharedState.mikrotikSnapshot);
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initVisualizations);
-  } else {
-    initVisualizations();
-  }
-})();
+  initVisualizationsInner();
+}

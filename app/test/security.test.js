@@ -162,3 +162,25 @@ test('createAdminPasswordVerifier valida con scrypt tanto password plano como AD
   assert.equal(asQueryString(['arr'], 20), '');
   assert.equal(asQueryString('  hola  ', 20), 'hola');
 });
+
+
+test('initEncryptionKey exige MIKROVIGIA_ENCRYPTION_KEY dedicada sin fallback a ADMIN_PASSWORD', () => {
+  assert.throws(
+    () => initEncryptionKey({ adminPassword: 'MiClaveSegura2026!' }),
+    /MIKROVIGIA_ENCRYPTION_KEY/
+  );
+});
+
+test('createAdminPasswordVerifier exige al menos 12 caracteres en password plano', () => {
+  assert.throws(
+    () => createAdminPasswordVerifier({ password: 'corta123' }),
+    /12 caracteres/
+  );
+});
+
+test('validateMikroTikTarget bloquea IPv6 ULA fc00::/7 y mapeos IPv4 expandidos', () => {
+  assert.equal(validateMikroTikTarget('fd12:3456::1', 8729).valid, false);
+  assert.equal(validateMikroTikTarget('fc00::1', 8729).valid, false);
+  assert.equal(validateMikroTikTarget('0:0:0:0:0:ffff:7f00:1', 8729).valid, false);
+  assert.equal(validateMikroTikTarget('0000:0000:0000:0000:0000:ffff:127.0.0.1', 8729).valid, false);
+});

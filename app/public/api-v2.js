@@ -1,16 +1,12 @@
-(function () {
-  function formatBytes(bytes) {
-    const num = Number(bytes) || 0;
-    if (num < 1024) return `${num} B`;
-    const units = ['KB', 'MB', 'GB', 'TB'];
-    let val = num / 1024;
-    let idx = 0;
-    while (val >= 1024 && idx < units.length - 1) {
-      val /= 1024;
-      idx++;
-    }
-    return `${val.toFixed(2)} ${units[idx]}`;
-  }
+import {
+  escapeHtml,
+  formatBytes,
+  apiFetch as baseApiFetch,
+  showToast,
+} from './utils.js';
+import { sharedState, bridge } from './state.js';
+
+export function initApiV2() {
 
   function formatCompactMemPair(usedBytes, totalBytes) {
     const total = Number(totalBytes) || 0;
@@ -185,40 +181,28 @@
   function formatDestLabel(ip) {
     const clean = String(ip || '').trim();
     if (!clean) return '--';
-    if (typeof window.__resolveDeviceInfo === 'function') {
-      const info = window.__resolveDeviceInfo(clean);
+    if (typeof bridge.resolveDeviceInfo === 'function') {
+      const info = bridge.resolveDeviceInfo(clean);
       if (info && info.isLocal) {
         return info.isAliased || info.displayName !== clean
           ? `${info.iconEmoji} ${escapeHtml(info.displayName)} <span class="muted mono" style="font-size:0.75rem;">(${escapeHtml(clean)})</span>`
           : `${info.iconEmoji} ${escapeHtml(clean)}`;
       }
     }
-    const geo = typeof window.__getGeoIpCached === 'function' ? window.__getGeoIpCached(clean) : null;
+    const geo = typeof bridge.getGeoIpCached === 'function' ? bridge.getGeoIpCached(clean) : null;
     if (geo && !geo.pending && geo.emoji) {
       return `${geo.emoji} ${escapeHtml(clean)}${geo.country && geo.country !== 'UNK' ? ` <span class="muted" style="font-size:0.75rem;">(${escapeHtml(geo.country)})</span>` : ''}`;
     }
-    if (typeof window.__resolveGeoIp === 'function' && clean.includes('.')) {
-      window.__resolveGeoIp(clean).catch(() => {});
+    if (typeof bridge.resolveGeoIp === 'function' && clean.includes('.')) {
+      bridge.resolveGeoIp(clean).catch(() => {});
     }
     return escapeHtml(clean);
-  }
-
-  function escapeHtml(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
   }
 
   async function apiFetch(url, options = {}) {
     const headers = { ...(options.headers || {}) };
     if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-    const res = await fetch(url, { ...options, credentials: 'same-origin', headers });
-    if (res.status === 401 && typeof window.__showLoginScreen === 'function') {
-      window.__showLoginScreen();
-    }
+    const res = await baseApiFetch(url, { ...options, headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
@@ -226,7 +210,7 @@
 
   function renderSnapshot(snap) {
     if (!snap) return;
-    window.__mikrotikSnapshot = snap;
+    sharedState.mikrotikSnapshot = snap;
 
     if (snap.mode === 'fleet' && Array.isArray(snap.routers)) {
       routersList = snap.routers;
@@ -279,9 +263,9 @@
     if (elUpd) elUpd.textContent = snap.lastUpdated ? `Actualizado: ${new Date(snap.lastUpdated).toLocaleTimeString()}` : 'Sin datos';
 
     const nowTs = Date.now();
-    if (window.__loadDeviceTraffic && (nowTs - lastDeviceTrafficFetchAt >= 10000)) {
+    if (bridge.loadDeviceTraffic && (nowTs - lastDeviceTrafficFetchAt >= 10000)) {
       lastDeviceTrafficFetchAt = nowTs;
-      window.__loadDeviceTraffic();
+      bridge.loadDeviceTraffic();
     }
 
     const destEl = document.getElementById('apiTopDestinations');
@@ -527,11 +511,11 @@
         : '<div class="muted">Sin sensores disponibles</div>';
     }
 
-    if (window.__onDevicesDataUpdated) {
-      window.__onDevicesDataUpdated();
+    if (bridge.onDevicesDataUpdated) {
+      bridge.onDevicesDataUpdated();
     }
-    if (window.__onVisualizationsUpdate) {
-      window.__onVisualizationsUpdate(snap);
+    if (bridge.onVisualizationsUpdate) {
+      bridge.onVisualizationsUpdate(snap);
     }
   }
 
@@ -581,7 +565,9 @@
       }
       renderRouterSelector();
       renderFleetCards();
-    } catch (_) {}
+    } catch (err) {
+      showToast(`Error cargando routers: ${err.message}`, 'error');
+    }
   }
 
   async function refreshSnapshot() {
@@ -593,37 +579,44 @@
       ]);
       renderSnapshot(snap);
       renderVmMetrics(vm);
-    } catch (_) {}
+    } catch (err) {
+      showToast(`Error actualizando snapshot: ${err.message}`, 'error');
+    }
   }
 
   function setActiveRouterId(nextId) {
     const clean = String(nextId || '').trim() || defaultRouterId || 'default';
     activeRouterId = clean;
+    sharedState.activeRouterId = clean;
     localStorage.setItem('mikrovigia_active_router', activeRouterId);
     renderRouterSelector();
     renderFleetCards();
     refreshSnapshot();
-    if (typeof window.__loadDeviceTraffic === 'function') window.__loadDeviceTraffic();
-    if (typeof window.__refreshMetricsHistory === 'function') window.__refreshMetricsHistory(true);
-    if (typeof window.__onActiveRouterChanged === 'function') window.__onActiveRouterChanged(activeRouterId);
+    if (typeof bridge.loadDeviceTraffic === 'function') bridge.loadDeviceTraffic();
+    if (typeof bridge.refreshMetricsHistory === 'function') bridge.refreshMetricsHistory(true);
+    if (typeof bridge.onActiveRouterChanged === 'function') bridge.onActiveRouterChanged(activeRouterId);
   }
 
-  window.__getActiveRouterId = getActiveRouterId;
-  window.__setActiveRouterId = setActiveRouterId;
-  window.__getRoutersList = () => routersList;
-  window.__onMikroTikFleet = (routers, defId) => {
-    if (Array.isArray(routers)) routersList = routers;
+  bridge.getActiveRouterId = getActiveRouterId;
+  bridge.setActiveRouterId = setActiveRouterId;
+  bridge.getRoutersList = () => routersList;
+  bridge.onMikroTikFleet = (routers, defId) => {
+    if (Array.isArray(routers)) {
+      routersList = routers;
+      sharedState.routersList = routers;
+    }
     if (defId) defaultRouterId = defId;
     if (activeRouterId === 'all' && routersList.length < 2) {
       activeRouterId = defaultRouterId;
     } else if (activeRouterId && activeRouterId !== 'all' && !routersList.some((r) => r.id === activeRouterId)) {
       activeRouterId = defaultRouterId;
     }
+    sharedState.activeRouterId = activeRouterId;
     renderRouterSelector();
     renderFleetCards();
   };
 
-  function initApiV2() {
+  function initApiV2Inner() {
     // Subtabs
     document.querySelectorAll('.api-subtab').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -646,6 +639,8 @@
     const cfgTlsWarningEl = document.getElementById('cfgTlsWarning');
     const cfgTlsVerifyModeEl = document.getElementById('cfgTlsVerifyMode');
     const cfgTlsFingerprintEl = document.getElementById('cfgTlsFingerprint');
+    const cfgTlsCaCertEl = document.getElementById('cfgTlsCaCert');
+    const cfgTlsCaStatusEl = document.getElementById('cfgTlsCaStatus');
     const btnResetTlsFingerprint = document.getElementById('btnResetTlsFingerprint');
     const cfgHelpSnippet = document.getElementById('cfgHelpSnippet');
     const routersManagerList = document.getElementById('routersManagerList');
@@ -660,6 +655,7 @@
       }
       if (cfgTlsVerifyModeEl) cfgTlsVerifyModeEl.disabled = !useTls;
       if (cfgTlsFingerprintEl) cfgTlsFingerprintEl.disabled = !useTls;
+      if (cfgTlsCaCertEl) cfgTlsCaCertEl.disabled = !useTls;
       if (btnResetTlsFingerprint) btnResetTlsFingerprint.disabled = !useTls;
     }
 
@@ -746,6 +742,8 @@
         document.getElementById('cfgTls').value = 'true';
         if (cfgTlsVerifyModeEl) cfgTlsVerifyModeEl.value = 'tofu';
         if (cfgTlsFingerprintEl) cfgTlsFingerprintEl.value = '';
+        if (cfgTlsCaCertEl) cfgTlsCaCertEl.value = '';
+        if (cfgTlsCaStatusEl) cfgTlsCaStatusEl.textContent = 'Sin certificado CA personalizado';
         document.getElementById('cfgUser').value = 'mikrovigia';
         document.getElementById('cfgPassword').value = '';
         document.getElementById('cfgWan').value = 'ether1,pppoe-out1';
@@ -766,6 +764,12 @@
         document.getElementById('cfgTls').value = String(Boolean(cfg.useTls));
         if (cfgTlsVerifyModeEl) cfgTlsVerifyModeEl.value = cfg.tlsVerifyMode || 'tofu';
         if (cfgTlsFingerprintEl) cfgTlsFingerprintEl.value = cfg.tlsFingerprint || '';
+        if (cfgTlsCaCertEl) cfgTlsCaCertEl.value = '';
+        if (cfgTlsCaStatusEl) {
+          cfgTlsCaStatusEl.textContent = cfg.hasCaCert
+            ? 'Certificado CA guardado en servidor (pega uno nuevo para reemplazarlo)'
+            : 'Sin certificado CA personalizado';
+        }
         document.getElementById('cfgUser').value = cfg.user || 'mikrovigia';
         document.getElementById('cfgPassword').value = '';
         document.getElementById('cfgWan').value = (cfg.wanInterfaces || []).join(',');
@@ -776,7 +780,9 @@
         } else {
           btnDeleteRouter?.classList.add('hidden');
         }
-      } catch (_) {}
+      } catch (err) {
+        showToast(`Error cargando configuracion del router: ${err.message}`, 'error');
+      }
       updateApiConfigHelp();
     }
 
@@ -829,17 +835,20 @@
 
     document.getElementById('btnApiConfigClose')?.addEventListener('click', () => modal?.classList.add('hidden'));
     document.getElementById('btnApiConfigCloseIcon')?.addEventListener('click', () => modal?.classList.add('hidden'));
+    modal?.querySelector('.modal-backdrop')?.addEventListener('click', () => modal?.classList.add('hidden'));
 
     document.getElementById('btnApiTest')?.addEventListener('click', async () => {
       if (feedback) feedback.textContent = 'Probando conexión...';
       try {
         const rid = document.getElementById('cfgRouterId')?.value || '';
+        const caVal = cfgTlsCaCertEl?.value.trim() || '';
         const payload = {
           host: document.getElementById('cfgHost').value,
           port: Number(document.getElementById('cfgPort').value),
           useTls: document.getElementById('cfgTls').value === 'true',
           tlsVerifyMode: cfgTlsVerifyModeEl?.value || 'tofu',
           tlsFingerprint: cfgTlsFingerprintEl?.value || '',
+          ...(caVal ? { tlsCaCert: caVal } : {}),
           resetTlsFingerprint: resetTlsFingerprintPending,
           user: document.getElementById('cfgUser').value,
           password: document.getElementById('cfgPassword').value,
@@ -879,6 +888,7 @@
       e.preventDefault();
       try {
         const rid = document.getElementById('cfgRouterId')?.value || '';
+        const caVal = cfgTlsCaCertEl?.value.trim() || '';
         const payload = {
           name: document.getElementById('cfgName').value,
           host: document.getElementById('cfgHost').value,
@@ -886,6 +896,7 @@
           useTls: document.getElementById('cfgTls').value === 'true',
           tlsVerifyMode: cfgTlsVerifyModeEl?.value || 'tofu',
           tlsFingerprint: cfgTlsFingerprintEl?.value || '',
+          ...(caVal ? { tlsCaCert: caVal } : {}),
           resetTlsFingerprint: resetTlsFingerprintPending,
           user: document.getElementById('cfgUser').value,
           password: document.getElementById('cfgPassword').value,
@@ -906,7 +917,7 @@
         modal?.classList.add('hidden');
         setTimeout(() => {
           refreshSnapshot();
-          if (typeof window.__onActiveRouterChanged === 'function') window.__onActiveRouterChanged(activeRouterId);
+          if (typeof bridge.onActiveRouterChanged === 'function') bridge.onActiveRouterChanged(activeRouterId);
         }, 600);
       } catch (err) {
         if (feedback) feedback.textContent = `❌ Error guardando: ${err.message}`;
@@ -997,7 +1008,7 @@
       if (lastSnapshot) renderSnapshot(lastSnapshot);
     });
 
-    window.__onMikroTikUpdate = (snap) => {
+    bridge.onMikroTikUpdate = (snap) => {
       if (!snap) return;
       const cur = getActiveRouterId();
       if (cur === 'all') {
@@ -1032,14 +1043,14 @@
     let apiV2Started = false;
     let apiV2Timer = null;
 
-    window.__refreshApiSnapshot = () => {
+    bridge.refreshApiSnapshot = () => {
       loadRouters().then(refreshSnapshot);
     };
 
-    window.__startApiV2 = () => {
+    bridge.startApiV2 = () => {
       loadRouters().then(refreshSnapshot);
-      if (typeof window.__loadDeviceTraffic === 'function') {
-        window.__loadDeviceTraffic();
+      if (typeof bridge.loadDeviceTraffic === 'function') {
+        bridge.loadDeviceTraffic();
       }
       if (!apiV2Started) {
         apiV2Started = true;
@@ -1052,7 +1063,7 @@
       }
     };
 
-    window.__stopApiV2 = () => {
+    bridge.stopApiV2 = () => {
       apiV2Started = false;
       if (apiV2Timer) {
         clearInterval(apiV2Timer);
@@ -1061,15 +1072,9 @@
     };
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initApiV2);
-  } else {
-    initApiV2();
-  }
-})();
+  initApiV2Inner();
 
-// === Consumo acumulado por equipo (24h / Total Historico en MongoDB) ===
-(function initDeviceTraffic() {
+  // === Consumo acumulado por equipo (24h / Total Historico en MongoDB) ===
   let currentRange = '24h';
   const btn24h = document.getElementById('btnTraffic24h');
   const btnTotal = document.getElementById('btnTrafficTotal');
@@ -1077,23 +1082,11 @@
   const winEl = document.getElementById('apiDeviceTrafficWindow');
   const listEl = document.getElementById('apiTopTalkers');
 
-  function formatBytesLocal(bytes) {
-    const n = Number(bytes) || 0;
-    if (n < 1024) return `${n} B`;
-    if (n < 1048576) return `${(n / 1024).toFixed(2)} KB`;
-    if (n < 1073741824) return `${(n / 1048576).toFixed(2)} MB`;
-    return `${(n / 1073741824).toFixed(2)} GB`;
-  }
-
-  function esc(str) {
-    return String(str || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-
   async function loadDeviceTraffic() {
     if (!listEl) return;
     try {
-      const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'default';
-      const res = await fetch(`/api/mikrotik/device-traffic?range=${currentRange}&routerId=${encodeURIComponent(rid)}`, { credentials: 'same-origin' });
+      const rid = typeof bridge.getActiveRouterId === 'function' ? bridge.getActiveRouterId() : 'default';
+      const res = await baseApiFetch(`/api/mikrotik/device-traffic?range=${currentRange}&routerId=${encodeURIComponent(rid)}`);
       if (!res.ok) {
         if (res.status !== 401) {
           listEl.innerHTML = `<div class="muted">Sin datos disponibles (HTTP ${res.status}).</div>`;
@@ -1102,7 +1095,7 @@
       }
       const data = await res.json();
       if (!data.success) {
-        listEl.innerHTML = `<div class="muted">${esc(data.error || 'Error al cargar consumo.')}</div>`;
+        listEl.innerHTML = `<div class="muted">${escapeHtml(data.error || 'Error al cargar consumo.')}</div>`;
         return;
       }
 
@@ -1115,9 +1108,9 @@
       }
 
       const devices = data.devices || [];
-      window.__deviceTrafficMap = new Map(devices.map((d) => [d.ip, d]));
-      if (window.__onDevicesDataUpdated) {
-        window.__onDevicesDataUpdated();
+      sharedState.deviceTrafficMap = new Map(devices.map((d) => [d.ip, d]));
+      if (bridge.onDevicesDataUpdated) {
+        bridge.onDevicesDataUpdated();
       }
 
       if (!devices.length) {
@@ -1126,18 +1119,18 @@
       }
 
       listEl.innerHTML = devices.slice(0, 20).map((d) => {
-        const info = typeof window.__resolveDeviceInfo === 'function' ? window.__resolveDeviceInfo(d.ip) : null;
+        const info = typeof bridge.resolveDeviceInfo === 'function' ? bridge.resolveDeviceInfo(d.ip) : null;
         const label = info && (info.isAliased || info.displayName !== d.ip)
-          ? `${info.iconEmoji} <strong>${esc(info.displayName)}</strong> <span class="muted mono" style="font-size:0.75rem;">(${esc(d.ip)})</span>`
-          : `${info ? info.iconEmoji + ' ' : ''}<strong>${esc(d.ip)}</strong>`;
-        const routerBadge = rid === 'all' && d.routerName ? `<span class="router-chip">${esc(d.routerName)}</span>` : '';
+          ? `${info.iconEmoji} <strong>${escapeHtml(info.displayName)}</strong> <span class="muted mono" style="font-size:0.75rem;">(${escapeHtml(d.ip)})</span>`
+          : `${info ? info.iconEmoji + ' ' : ''}<strong>${escapeHtml(d.ip)}</strong>`;
+        const routerBadge = rid === 'all' && d.routerName ? `<span class="router-chip">${escapeHtml(d.routerName)}</span>` : '';
         return `
-        <div class="api-list-item api-talker-row" data-talker-ip="${esc(d.ip)}" style="cursor:pointer;" title="Clic para abrir ficha del equipo">
+        <div class="api-list-item api-talker-row" data-talker-ip="${escapeHtml(d.ip)}" style="cursor:pointer;" title="Clic para abrir ficha del equipo">
           <div>
             <div>${label}${routerBadge}</div>
-            <div class="muted" style="font-size:0.75rem;">WAN: ${formatBytesLocal(d.wanBytes)} · LAN: ${formatBytesLocal(d.lanBytes)}</div>
+            <div class="muted" style="font-size:0.75rem;">WAN: ${formatBytes(d.wanBytes)} · LAN: ${formatBytes(d.lanBytes)}</div>
           </div>
-          <strong>${formatBytesLocal(d.bytes)}</strong>
+          <strong>${formatBytes(d.bytes)}</strong>
         </div>
       `;
       }).join('');
@@ -1145,12 +1138,14 @@
       listEl.querySelectorAll('.api-talker-row[data-talker-ip]').forEach((row) => {
         row.addEventListener('click', () => {
           const ip = row.getAttribute('data-talker-ip');
-          if (ip && typeof window.__openDeviceByIp === 'function') {
-            window.__openDeviceByIp(ip);
+          if (ip && typeof bridge.openDeviceByIp === 'function') {
+            bridge.openDeviceByIp(ip);
           }
         });
       });
-    } catch (_) {}
+    } catch (err) {
+      showToast(`Error cargando consumo por equipo: ${err.message}`, 'error');
+    }
   }
 
   if (btn24h && btnTotal) {
@@ -1176,17 +1171,20 @@
         : '¿Reiniciar los contadores de las últimas 24h? (El total histórico se conservará)';
       if (!confirm(msg)) return;
       try {
-        const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'default';
-        const res = await fetch('/api/mikrotik/device-traffic/reset', {
+        const rid = typeof bridge.getActiveRouterId === 'function' ? bridge.getActiveRouterId() : 'default';
+        const res = await baseApiFetch('/api/mikrotik/device-traffic/reset', {
           method: 'POST',
-          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ scope, routerId: rid }),
         });
-        if (res.ok) loadDeviceTraffic();
-      } catch (_) {}
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        showToast('Contadores reiniciados.', 'success');
+        loadDeviceTraffic();
+      } catch (err) {
+        showToast(`Error reiniciando contadores: ${err.message}`, 'error');
+      }
     });
   }
 
-  window.__loadDeviceTraffic = loadDeviceTraffic;
-})();
+  bridge.loadDeviceTraffic = loadDeviceTraffic;
+}

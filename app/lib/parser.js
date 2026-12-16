@@ -1,27 +1,6 @@
 'use strict';
 
-function isPrivateOrReservedIpv4(ip) {
-  if (typeof ip !== 'string') return true;
-  const parts = ip.split('.');
-  if (parts.length !== 4) return true;
-  const nums = parts.map(p => (/^\d{1,3}$/.test(p) ? Number(p) : -1));
-  if (nums.some(n => n < 0 || n > 255)) return true;
-  const [a, b, c] = nums;
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 192 && b === 0 && c === 2) ||
-    (a === 198 && (b === 18 || b === 19)) ||
-    (a === 198 && b === 51 && c === 100) ||
-    (a === 203 && b === 0 && c === 113) ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    a >= 224
-  );
-}
+const { isPrivateOrReservedIpv4 } = require('./net-utils');
 
 function classifyFlowDirection(srcIp, dstIp) {
   const srcPriv = isPrivateOrReservedIpv4(srcIp);

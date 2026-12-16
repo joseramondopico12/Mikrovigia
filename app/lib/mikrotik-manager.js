@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { MikroTikService } = require('./mikrotik-service');
+const { MikroTikService, buildConnectionSummary } = require('./mikrotik-service');
 
 function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar') {
   return {
@@ -572,7 +572,7 @@ class MikroTikManager {
       return {
         connections: sorted.slice(0, 200),
         totalMatched: sorted.length,
-        summary: this._aggregateFleetSummary(sorted, [this.getFleetSnapshot().summary]),
+        summary: buildConnectionSummary(sorted),
       };
     }
 

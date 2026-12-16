@@ -3,12 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v2.1 — Centro de Monitorización MikroTik API</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <title>MikroVigia v2.2 — Centro de Monitorización MikroTik API</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css"/>
+  <script src="vendor/leaflet/leaflet.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -31,7 +28,7 @@
     </div>
   </div>
 
-  <div class="app-container" id="mainApp" style="display: none;">
+  <div class="app-container hidden" id="mainApp">
     <!-- Cabecera Principal -->
     <header class="navbar">
       <div class="brand">
@@ -91,6 +88,7 @@
             <div class="dropdown-divider"></div>
             <button type="button" class="dropdown-item" id="btnSettings">⚙️ Ajustes y Radar Mundial</button>
             <button type="button" class="dropdown-item" id="btnAlias">🏷️ Alias de Puertos</button>
+            <button type="button" class="dropdown-item" id="btnTokensOpen">🔑 API Keys (Tokens)</button>
             <button type="button" class="dropdown-item" id="btnHistory">🕰️ Buscador Historico (DB)</button>
             <button type="button" class="dropdown-item" id="btnExportCsv">📥 Exportar Logs (CSV)</button>
             <button type="button" class="dropdown-item" id="btnSocMode">🖥️ Pantalla Completa</button>
@@ -98,6 +96,7 @@
             <div class="dropdown-divider"></div>
             <button type="button" class="dropdown-item text-danger" id="btnClearLogs">🗑️ Vaciar Panel Actual</button>
             <button type="button" class="dropdown-item text-danger" id="btnLogout">🚪 Cerrar Sesion</button>
+            <button type="button" class="dropdown-item text-danger" id="btnLogoutAll">🔒 Cerrar Todas las Sesiones</button>
           </div>
         </div>
       </div>
@@ -1084,10 +1083,16 @@
                 </select>
               </label>
               <label>Huella TLS SHA-256
-                <div style="display:flex;gap:6px;align-items:center;">
-                  <input type="text" id="cfgTlsFingerprint" placeholder="Aprendida automáticamente (TOFU)" style="flex:1;font-family:monospace;font-size:0.78rem;" />
+                <div class="tls-fp-row">
+                  <input type="text" id="cfgTlsFingerprint" placeholder="Aprendida automáticamente (TOFU)" class="tls-fp-input" />
                   <button type="button" class="btn btn-secondary btn-sm" id="btnResetTlsFingerprint" title="Olvidar huella TLS guardada">🔄</button>
                 </div>
+              </label>
+            </div>
+            <div class="api-form-grid">
+              <label class="full-span">Certificado CA TLS personalizado (PEM, opcional)
+                <textarea id="cfgTlsCaCert" rows="3" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea>
+                <span class="muted" id="cfgTlsCaStatus">Sin certificado CA personalizado</span>
               </label>
             </div>
             <div class="api-form-grid">
@@ -1295,10 +1300,63 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js" integrity="sha384-Sse/HDqcypGpyTDpvZOJNnG0TT3feGQUkF9H+mnRvic+LjR+K1NhTt8f51KIQ3v3" crossorigin="anonymous"></script>
-  <script src="oui-vendors.js"></script>
-  <script src="app.js"></script>
-  <script src="api-v2.js"></script>
-  <script src="visualizations.js"></script>
+  <!-- Modal de API Keys (Tokens) -->
+  <div id="tokensModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Gestión de API Keys">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3>🔑 API Keys (Tokens de Integración)</h3>
+        <button type="button" class="close-btn" id="btnCloseTokensModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="tokenCreateForm" class="tokens-create-form">
+          <div class="api-form-grid">
+            <label>Nombre del Token
+              <input type="text" id="tokenNameInput" placeholder="ej. Prometheus / Grafana" maxlength="64" required />
+            </label>
+            <label>Expiración (días, 0 = sin caducidad)
+              <input type="number" id="tokenExpiresInput" min="0" max="3650" value="90" />
+            </label>
+          </div>
+          <div class="token-scopes-row">
+            <span>Scopes:</span>
+            <label><input type="checkbox" class="token-scope-cb" value="read:stats" checked /> read:stats</label>
+            <label><input type="checkbox" class="token-scope-cb" value="read:logs" /> read:logs</label>
+            <label><input type="checkbox" class="token-scope-cb" value="read:settings" /> read:settings</label>
+            <label><input type="checkbox" class="token-scope-cb" value="read:network" /> read:network</label>
+          </div>
+          <div class="api-form-actions">
+            <button type="submit" class="btn-primary">Generar API Key</button>
+          </div>
+        </form>
+        <div id="tokenCreatedBanner" class="token-created-banner hidden">
+          <strong>Copia tu nueva API Key ahora (no se volverá a mostrar):</strong>
+          <div class="token-created-row">
+            <code id="tokenCreatedValue"></code>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCopyNewToken">📋 Copiar</button>
+          </div>
+        </div>
+        <div class="table-container tokens-table-wrap">
+          <table class="logs-table">
+            <thead>
+              <tr>
+                <th>Nombre</th>
+                <th>Prefijo</th>
+                <th>Scopes</th>
+                <th>Expira</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="tokensTableBody">
+              <tr class="empty-row"><td colspan="5">Cargando tokens...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="vendor/chart.umd.min.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

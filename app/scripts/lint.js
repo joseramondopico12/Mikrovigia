@@ -1,0 +1,60 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const rootDir = path.resolve(__dirname, '..');
+const targetDirs = ['lib', 'public', 'test', 'scripts'];
+const files = [path.join(rootDir, 'server.js')];
+
+function collectJsFiles(dir) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'vendor' || entry.name === 'node_modules') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectJsFiles(full);
+    } else if (entry.isFile() && entry.name.endsWith('.js')) {
+      files.push(full);
+    }
+  }
+}
+
+for (const d of targetDirs) {
+  collectJsFiles(path.join(rootDir, d));
+}
+
+let errors = 0;
+for (const file of files) {
+  const rel = path.relative(rootDir, file).replace(/\\/g, '/');
+  const isFrontendEsm = rel.startsWith('public/');
+  const content = isFrontendEsm ? fs.readFileSync(file, 'utf8') : '';
+  try {
+    if (isFrontendEsm) {
+      execFileSync(process.execPath, ['--input-type=module', '--check'], {
+        input: content,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } else {
+      execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+    }
+  } catch (err) {
+    errors += 1;
+    console.error(`[LINT] Syntax error in ${rel}:\n${err.stderr?.toString() || err.message}`);
+  }
+
+  if (isFrontendEsm) {
+    if (/\bwindow\.__[A-Za-z0-9_]+/.test(content)) {
+      errors += 1;
+      console.error(`[LINT] Forbidden window.__* coupling found in ${rel}`);
+    }
+  }
+}
+
+if (errors > 0) {
+  console.error(`[LINT] Failed with ${errors} error(s).`);
+  process.exit(1);
+}
+
+console.log(`[LINT] Passed (${files.length} JS files checked).`);

@@ -1,8 +1,5 @@
-(function () {
-  'use strict';
-
-  // Tabla ligera de prefijos OUI frecuentes en redes domesticas, oficina y homelab
-  const OUI_TABLE = {
+// Tabla ligera de prefijos OUI frecuentes en redes domesticas, oficina y homelab
+const OUI_TABLE = {
     // MikroTik
     '000C42': ['MikroTik', 'router'],
     '085531': ['MikroTik', 'router'],
@@ -225,7 +222,7 @@
     '180C77': ['Canon', 'printer']
   };
 
-  function lookupMacVendor(mac) {
+export function lookupMacVendor(mac) {
     if (!mac || typeof mac !== 'string') return { vendor: null, suggestedIcon: null };
     const hex = mac.replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
     if (hex.length < 6) return { vendor: null, suggestedIcon: null };
@@ -241,6 +238,3 @@
     }
     return { vendor: null, suggestedIcon: null };
   }
-
-  window.lookupMacVendor = lookupMacVendor;
-})();

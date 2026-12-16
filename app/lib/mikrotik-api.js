@@ -1,9 +1,68 @@
 const net = require('net');
 const tls = require('tls');
+const dns = require('dns');
 const crypto = require('crypto');
-const { formatCertFingerprint, normalizeFingerprint } = require('./security');
+const { formatCertFingerprint, normalizeFingerprint, validateResolvedIp, auditLog } = require('./security');
 
 const VALID_TLS_VERIFY_MODES = new Set(['tofu', 'strict', 'pin', 'insecure']);
+
+function createSafeLookup() {
+  return function safeLookup(hostname, options, callback) {
+    let opts = options;
+    let cb = callback;
+    if (typeof opts === 'function') {
+      cb = opts;
+      opts = {};
+    }
+    const allowedCidrs = process.env.MIKROTIK_ALLOWED_CIDRS || '';
+    dns.lookup(hostname, opts || {}, (err, address, family) => {
+      if (err) return cb(err);
+      if (Array.isArray(address)) {
+        for (const entry of address) {
+          const check = validateResolvedIp(entry.address, allowedCidrs);
+          if (!check.valid) {
+            return cb(new Error(check.error));
+          }
+        }
+        return cb(null, address);
+      }
+      const check = validateResolvedIp(address, allowedCidrs);
+      if (!check.valid) {
+        return cb(new Error(check.error));
+      }
+      return cb(null, address, family);
+    });
+  };
+}
+
+function checkCertMetadataWarnings(cert, host) {
+  const warnings = [];
+  if (!cert || typeof cert !== 'object') return warnings;
+  const now = Date.now();
+  if (cert.valid_to) {
+    const exp = Date.parse(cert.valid_to);
+    if (Number.isFinite(exp) && exp < now) {
+      warnings.push(`Certificado TLS caducado (${cert.valid_to})`);
+    }
+  }
+  if (cert.valid_from) {
+    const start = Date.parse(cert.valid_from);
+    if (Number.isFinite(start) && start > now) {
+      warnings.push(`Certificado TLS aun no valido (${cert.valid_from})`);
+    }
+  }
+  const cleanHost = String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  const san = String(cert.subjectaltname || '').toLowerCase();
+  const cn = String(cert.subject?.CN || '').toLowerCase();
+  if (cleanHost && (san || cn)) {
+    const matchesSan = san.includes(`dns:${cleanHost}`) || san.includes(`ip address:${cleanHost}`);
+    const matchesCn = cn === cleanHost;
+    if (!matchesSan && !matchesCn) {
+      warnings.push(`El certificado TLS no coincide con el host "${cleanHost}" (CN=${cn || '-'})`);
+    }
+  }
+  return warnings;
+}
 
 /**
  * Lightweight, zero-dependency MikroTik RouterOS Binary API client (ports 8728 / 8729).
@@ -21,6 +80,8 @@ class MikroTikAPI {
     tlsFingerprint = '',
     tlsCaCert = '',
     onFingerprintLearned = null,
+    onTlsWarning = null,
+    allowLegacyMd5 = String(process.env.MIKROTIK_ALLOW_LEGACY_MD5 || 'false').toLowerCase() === 'true',
     maxBufferBytes = 16 * 1024 * 1024,
     maxWordBytes = 4 * 1024 * 1024,
   }) {
@@ -34,6 +95,9 @@ class MikroTikAPI {
     this.tlsFingerprint = normalizeFingerprint(tlsFingerprint || '');
     this.tlsCaCert = typeof tlsCaCert === 'string' ? tlsCaCert.trim() : '';
     this.onFingerprintLearned = typeof onFingerprintLearned === 'function' ? onFingerprintLearned : null;
+    this.onTlsWarning = typeof onTlsWarning === 'function' ? onTlsWarning : null;
+    this.allowLegacyMd5 = Boolean(allowLegacyMd5);
+    this.tlsWarnings = [];
     this.maxBufferBytes = Number(maxBufferBytes) > 0 ? Number(maxBufferBytes) : 16 * 1024 * 1024;
     this.maxWordBytes = Number(maxWordBytes) > 0 ? Number(maxWordBytes) : 4 * 1024 * 1024;
     this.peerFingerprint = null;
@@ -164,6 +228,7 @@ class MikroTikAPI {
               return;
             } else if (this.tlsVerifyMode === 'tofu' && !this.tlsCaCert) {
               this.tlsFingerprint = peerFp;
+              auditLog('tls_tofu_learned', { host: this.host, port: this.port, fingerprint: peerFp });
               if (this.onFingerprintLearned) {
                 try {
                   this.onFingerprintLearned(peerFp, {
@@ -173,18 +238,28 @@ class MikroTikAPI {
                 } catch (_) {}
               }
             }
+            const certWarnings = checkCertMetadataWarnings(cert, this.host);
+            this.tlsWarnings = certWarnings;
+            if (certWarnings.length > 0) {
+              auditLog('tls_cert_warning', { host: this.host, port: this.port, warnings: certWarnings });
+              if (this.onTlsWarning) {
+                try { this.onTlsWarning(certWarnings); } catch (_) {}
+              }
+            }
           }
         }
         this.connected = true;
         resolve();
       };
 
+      const safeLookup = createSafeLookup();
       if (this.useTls) {
         const tlsOpts = {
           host: this.host,
           port: this.port,
           minVersion: 'TLSv1.2',
           timeout: this.timeout,
+          lookup: safeLookup,
         };
         if (this.tlsCaCert) {
           tlsOpts.ca = this.tlsCaCert;
@@ -201,6 +276,7 @@ class MikroTikAPI {
             host: this.host,
             port: this.port,
             timeout: this.timeout,
+            lookup: safeLookup,
           },
           onConnect
         );
@@ -356,6 +432,9 @@ class MikroTikAPI {
     if (done) {
       const retWord = done.find((w) => w.startsWith('=ret='));
       if (retWord) {
+        if (!this.allowLegacyMd5) {
+          throw new Error('Autenticacion legacy MD5 deshabilitada por seguridad (activa MIKROTIK_ALLOW_LEGACY_MD5=true si tu RouterOS < 6.43).');
+        }
         const challengeHex = retWord.slice(5);
         const challenge = Buffer.from(challengeHex, 'hex');
         const md5 = crypto.createHash('md5');

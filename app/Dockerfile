@@ -3,9 +3,9 @@ FROM node:20.18.1-alpine
 
 WORKDIR /app
 
-COPY package*.json ./
-RUN apk add --no-cache tzdata && \
-    if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
+COPY package.json package-lock.json ./
+RUN apk add --no-cache "tzdata>=2024b" && \
+    npm ci --omit=dev
 
 COPY . ./
 RUN mkdir -p /app/data && chown -R node:node /app

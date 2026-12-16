@@ -1,3 +1,16 @@
+import {
+  escapeHtml as escapeHtmlSafe,
+  isPrivateIp,
+  isValidIpv4OrCidr,
+  apiFetch,
+  showToast,
+  eventBus,
+} from './utils.js';
+import { sharedState, bridge } from './state.js';
+import { lookupMacVendor } from './oui-vendors.js';
+import { initApiV2 } from './api-v2.js';
+import { initVisualizations } from './visualizations.js';
+
 document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // ESTADO GLOBAL
@@ -7,16 +20,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function isLogInActiveScope(log) {
     if (!log) return false;
-    const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'all';
+    const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all';
     if (!rid || rid === 'all') return true;
     if (log.sourceRouterId) return log.sourceRouterId === rid;
-    const routers = typeof window.__getRoutersList === 'function' ? window.__getRoutersList() : [];
+    const routers = bridge.getRoutersList ? bridge.getRoutersList() : [];
     const defId = routers.find((r) => r.enabled !== false)?.id || routers[0]?.id || 'default';
     return rid === defId || rid === 'default';
   }
 
   function getScopedLogs() {
-    const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : 'all';
+    const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all';
     if (!rid || rid === 'all') return logsStore;
     return logsStore.filter(isLogInActiveScope);
   }
@@ -156,44 +169,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnToggleAlerts = document.getElementById('btnToggleAlerts');
   const btnClearLogs = document.getElementById('btnClearLogs');
   const btnLogout = document.getElementById('btnLogout');
-
-  // =========================================================================
-  // UTILIDADES SEGURAS
-  // =========================================================================
-  function escapeHtmlSafe(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  async function apiFetch(url, options = {}) {
-    const res = await fetch(url, { ...options, credentials: 'same-origin' });
-    if (res.status === 401 && !String(url).includes('/api/login') && !String(url).includes('/api/auth/login')) {
-      showLoginScreen();
-    }
-    return res;
-  }
-
-  function isPrivateIp(ip) {
-    if (!ip || typeof ip !== 'string') return true;
-    return (
-      ip.startsWith('0.') ||
-      ip.startsWith('192.168.') ||
-      ip.startsWith('10.') ||
-      ip.startsWith('127.') ||
-      ip.startsWith('169.254.') ||
-      ip.startsWith('192.0.2.') ||
-      ip.startsWith('198.51.100.') ||
-      ip.startsWith('203.0.113.') ||
-      /^198\.(18|19)\./.test(ip) ||
-      /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(ip) ||
-      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) ||
-      /^(22[4-9]|23\d|24\d|25[0-5])\./.test(ip)
-    );
-  }
+  const btnLogoutAll = document.getElementById('btnLogoutAll');
+  const btnTokensOpen = document.getElementById('btnTokensOpen');
+  const tokensModal = document.getElementById('tokensModal');
 
   function getFlagEmoji(countryCode) {
     if (!countryCode || countryCode.length !== 2) return '🌍';
@@ -232,13 +210,24 @@ document.addEventListener('DOMContentLoaded', () => {
     return [lat, lng];
   }
 
+  function lookupDeviceAlias(key, routerIdOverride = null) {
+    if (!key) return null;
+    const rid = routerIdOverride || (bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'default');
+    const aliases = appSettings.deviceAliases || {};
+    if (rid && rid !== 'all' && aliases[`${rid}::${key}`]) {
+      return aliases[`${rid}::${key}`];
+    }
+    return aliases[key] || null;
+  }
+
   function resolveDeviceInfo(ip, macOverride) {
     const cleanIp = String(ip || '').trim();
-    const snapDevices = Array.isArray(window.__mikrotikSnapshot?.devices) ? window.__mikrotikSnapshot.devices : [];
+    const snapDevices = Array.isArray(sharedState.mikrotikSnapshot?.devices) ? sharedState.mikrotikSnapshot.devices : [];
     const apiDev = cleanIp ? snapDevices.find(d => d.ip === cleanIp) : null;
     const mac = String(macOverride || apiDev?.mac || '').trim().toUpperCase() || null;
-    const aliasEntry = (mac && appSettings.deviceAliases?.[mac]) || (cleanIp && appSettings.deviceAliases?.[cleanIp]) || null;
-    const vendorInfo = typeof window.lookupMacVendor === 'function' ? window.lookupMacVendor(mac) : { vendor: null, suggestedIcon: null };
+    const rid = apiDev?.sourceRouterId || (bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'default');
+    const aliasEntry = (mac && lookupDeviceAlias(mac, rid)) || (cleanIp && lookupDeviceAlias(cleanIp, rid)) || null;
+    const vendorInfo = lookupMacVendor(mac);
     const iconKey = aliasEntry?.icon && DEVICE_ICONS[aliasEntry.icon]
       ? aliasEntry.icon
       : (cleanIp.endsWith('.1') ? 'router' : (vendorInfo.suggestedIcon && DEVICE_ICONS[vendorInfo.suggestedIcon] ? vendorInfo.suggestedIcon : 'generic'));
@@ -254,19 +243,19 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   }
 
-  window.__resolveDeviceInfo = resolveDeviceInfo;
-  window.__openSidePanelHtml = (title, html, onMount) => {
+  bridge.resolveDeviceInfo = resolveDeviceInfo;
+  bridge.openSidePanelHtml = (title, html, onMount) => {
     sidePanelTitle.textContent = title || 'Detalles';
     sidePanelBody.innerHTML = html || '';
     if (typeof onMount === 'function') onMount(sidePanelBody);
     sidePanel.classList.add('active');
     sidePanelOverlay.classList.add('active');
   };
-  window.__openDeviceByIp = (ip) => {
+  bridge.openDeviceByIp = (ip) => {
     const dev = buildDevicesInventory().find(d => d.ip === ip);
     if (dev) openDeviceSidePanel(dev);
   };
-  window.__filterLogsByText = (query) => {
+  bridge.filterLogsByText = (query) => {
     if (searchInput) {
       searchInput.value = String(query || '');
       searchQuery = searchInput.value;
@@ -274,8 +263,8 @@ document.addEventListener('DOMContentLoaded', () => {
       switchTab('logs');
     }
   };
-  window.__getGeoIpCached = (ip) => geoIpCache[ip] || null;
-  window.__resolveGeoIp = (ip) => resolveGeoIP(ip);
+  bridge.getGeoIpCached = (ip) => geoIpCache[ip] || null;
+  bridge.resolveGeoIp = (ip) => resolveGeoIP(ip);
 
   // =========================================================================
   // LOGIN / LOGOUT
@@ -285,14 +274,18 @@ document.addEventListener('DOMContentLoaded', () => {
       ws.close();
       ws = null;
     }
-    if (typeof window.__stopApiV2 === 'function') {
-      window.__stopApiV2();
+    if (typeof bridge.stopApiV2 === 'function') {
+      bridge.stopApiV2();
     }
     isAuthenticated = false;
-    if (mainApp) mainApp.style.display = 'none';
+    if (mainApp) {
+      mainApp.classList.add('hidden');
+      mainApp.style.display = 'none';
+    }
     if (loginModal) loginModal.classList.add('active');
   }
-  window.__showLoginScreen = showLoginScreen;
+  bridge.showLoginScreen = showLoginScreen;
+  eventBus.on('auth:unauthorized', showLoginScreen);
 
   async function verifyStoredSession() {
     try {
@@ -326,18 +319,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  async function doLogout() {
+  async function doLogout(allSessions = false) {
     try {
-      await apiFetch('/api/logout', { method: 'POST' });
+      await apiFetch('/api/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allSessions: Boolean(allSessions) }),
+      });
     } catch (e) {}
     if (ws) {
       ws.close();
       ws = null;
     }
-    if (typeof window.__stopApiV2 === 'function') {
-      window.__stopApiV2();
+    if (typeof bridge.stopApiV2 === 'function') {
+      bridge.stopApiV2();
     }
     isAuthenticated = false;
+    mainApp.classList.add('hidden');
     mainApp.style.display = 'none';
     loginModal.classList.add('active');
   }
@@ -347,19 +345,27 @@ document.addEventListener('DOMContentLoaded', () => {
     doLogin(loginPassword.value);
   });
 
-  if (btnLogout) btnLogout.addEventListener('click', doLogout);
+  if (btnLogout) btnLogout.addEventListener('click', () => doLogout(false));
+  if (btnLogoutAll) {
+    btnLogoutAll.addEventListener('click', () => {
+      if (confirm('¿Cerrar todas las sesiones activas en todos los navegadores?')) {
+        doLogout(true);
+      }
+    });
+  }
 
   async function unlockApp() {
     loginModal.classList.remove('active');
+    mainApp.classList.remove('hidden');
     mainApp.style.display = 'flex';
     await loadSettings();
     initWorldMap();
     switchTab(activeTab);
     await fetchInitialLogs();
-    if (typeof window.__startApiV2 === 'function') {
-      window.__startApiV2();
-    } else if (window.__refreshApiSnapshot) {
-      window.__refreshApiSnapshot();
+    if (typeof bridge.startApiV2 === 'function') {
+      bridge.startApiV2();
+    } else if (bridge.refreshApiSnapshot) {
+      bridge.refreshApiSnapshot();
     }
     connectWebSocket();
   }
@@ -436,7 +442,7 @@ document.addEventListener('DOMContentLoaded', () => {
         logsStore = data.logs.map(normalizeLog).filter(Boolean)
           .sort((a, b) => (b.timeMs || 0) - (a.timeMs || 0));
         seenLogIds.clear();
-        for (const l of getScopedLogs()) {
+        for (const l of logsStore) {
           if (l.id) seenLogIds.add(l.id);
         }
         refreshAllViews(false);
@@ -459,17 +465,26 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         const msg = JSON.parse(evt.data);
         if (msg.type === 'mikrotik_fleet') {
-          if (window.__onMikroTikFleet) window.__onMikroTikFleet(msg.routers, msg.defaultRouterId);
+          if (bridge.onMikroTikFleet) bridge.onMikroTikFleet(msg.routers, msg.defaultRouterId);
           return;
         }
         if (msg.type === 'mikrotik_update') {
-          if (window.__onMikroTikUpdate) window.__onMikroTikUpdate(msg.data);
+          if (bridge.onMikroTikUpdate) bridge.onMikroTikUpdate(msg.data);
           return;
         }
         if (msg.type === 'sys_clear_panel') {
-          logsStore = [];
-          seenLogIds.clear();
-          clearRadarMarkers();
+          const clearedRid = msg.routerId || 'all';
+          if (clearedRid === 'all') {
+            logsStore = [];
+            seenLogIds.clear();
+            clearRadarMarkers();
+          } else {
+            logsStore = logsStore.filter((l) => (l.sourceRouterId || 'default') !== clearedRid);
+            seenLogIds.clear();
+            for (const l of logsStore) {
+              if (l.id) seenLogIds.add(l.id);
+            }
+          }
           refreshAllViews(false);
           return;
         }
@@ -807,7 +822,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 1. Equipos descubiertos por la API de MikroTik (DHCP + ARP + Conexiones)
-    const snap = window.__mikrotikSnapshot;
+    const snap = sharedState.mikrotikSnapshot;
     if (snap && Array.isArray(snap.devices)) {
       for (const apiDev of snap.devices) {
         const dev = ensureDevice(apiDev.ip);
@@ -844,7 +859,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 3. Consumo acumulado por IP desde MongoDB
-    const trafficMap = window.__deviceTrafficMap;
+    const trafficMap = sharedState.deviceTrafficMap;
     if (trafficMap instanceof Map) {
       for (const [ip, t] of trafficMap.entries()) {
         const dev = ensureDevice(ip);
@@ -906,7 +921,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const devices = Array.from(map.values()).map(dev => {
-      const aliasEntry = (dev.mac && appSettings.deviceAliases?.[dev.mac]) || appSettings.deviceAliases?.[dev.ip] || null;
+      const rid = dev.sourceRouterId || (bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'default');
+      const aliasEntry = (dev.mac && lookupDeviceAlias(dev.mac, rid)) || lookupDeviceAlias(dev.ip, rid) || null;
       const vendorInfo = typeof window.lookupMacVendor === 'function' ? window.lookupMacVendor(dev.mac) : { vendor: null, suggestedIcon: null };
       const iconKey = aliasEntry?.icon && DEVICE_ICONS[aliasEntry.icon]
         ? aliasEntry.icon
@@ -970,7 +986,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const isFleetView = (typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : '') === 'all';
+    const isFleetView = (bridge.getActiveRouterId ? bridge.getActiveRouterId() : '') === 'all';
     devicesGrid.innerHTML = filtered.map(dev => {
       const sourceLabel = dev.dhcpServer
         ? `DHCP: ${escapeHtmlSafe(dev.dhcpServer)}`
@@ -1087,7 +1103,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const wanPct = totalTraffic > 0 ? Math.round(((dev.wanBytes24h || 0) / totalTraffic) * 100) : 0;
     const lanPct = totalTraffic > 0 ? 100 - wanPct : 0;
 
-    const liveConns = (window.__mikrotikSnapshot?.connections || [])
+    const liveConns = (sharedState.mikrotikSnapshot?.connections || [])
       .filter(c => c.srcIp === dev.ip || c.dstIp === dev.ip)
       .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0))
       .slice(0, 15);
@@ -1193,7 +1209,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (viewLogsBtn) {
       viewLogsBtn.addEventListener('click', () => {
         closeSidePanel();
-        window.__filterLogsByText(dev.ip);
+        bridge.filterLogsByText(dev.ip);
       });
     }
 
@@ -1205,10 +1221,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const icon = document.getElementById('devEditIcon').value;
         saveBtn.textContent = 'Guardando...';
         try {
+          const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'default';
           const res = await apiFetch('/api/devices/alias', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key, name, icon })
+            body: JSON.stringify({ key, name, icon, routerId: rid })
           });
           const data = await res.json();
           if (data.success) {
@@ -1233,7 +1250,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // TRAFICO, DIRECCION DEL TRAFICO Y PATRONES (API + LOGS)
   // =========================================================================
   function renderFlowsTab() {
-    const snap = window.__mikrotikSnapshot;
+    const snap = sharedState.mikrotikSnapshot;
     const apiConns = Array.isArray(snap?.connections) ? snap.connections : [];
     const flowLogs = getScopedLogs().filter(l => Boolean(l.flow));
 
@@ -1412,7 +1429,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // RESUMEN, TOP IPS Y RADAR
   // =========================================================================
   function updateOverviewAndBadges() {
-    const snap = window.__mikrotikSnapshot;
+    const snap = sharedState.mikrotikSnapshot;
     const scopedLogs = getScopedLogs();
     const devicesCount = buildDevicesInventory().length;
     let flowsCount = 0;
@@ -1466,7 +1483,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Complementar con IPs bloqueadas en Address-List de MikroTik
-    const blItems = window.__mikrotikSnapshot?.blacklist?.items || [];
+    const blItems = sharedState.mikrotikSnapshot?.blacklist?.items || [];
     for (const item of blItems) {
       const ip = String(item.address || '').split('/')[0].trim();
       if (!ip || isPrivateIp(ip)) continue;
@@ -1559,7 +1576,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const mkBtn = e.target.closest('.btn-mk-block');
     if (mkBtn) {
       e.stopPropagation();
-      const ip = mkBtn.getAttribute('data-ip');
+      const ip = String(mkBtn.getAttribute('data-ip') || '').trim();
+      if (!isValidIpv4OrCidr(ip)) {
+        showToast('IP o CIDR no valido para comando RouterOS.', 'error');
+        return;
+      }
       const cmd = `/ip firewall address-list add list=blacklist address=${ip} comment="MikroVigia-Block"`;
       navigator.clipboard.writeText(cmd).then(() => {
         mkBtn.textContent = '✅';
@@ -1839,7 +1860,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const ipChip = e.target.closest('.inline-ip-chip[data-ip]');
     if (ipChip) {
       e.stopPropagation();
-      window.__filterLogsByText(ipChip.getAttribute('data-ip'));
+      bridge.filterLogsByText(ipChip.getAttribute('data-ip'));
       return;
     }
     const tr = e.target.closest('tr[data-log-id]');
@@ -1891,13 +1912,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  window.__onActiveRouterChanged = () => {
+  bridge.onActiveRouterChanged = () => {
     clearRadarMarkers();
     refreshAllViews(false);
   };
 
-  window.__onDevicesDataUpdated = () => {
-    const blItems = window.__mikrotikSnapshot?.blacklist?.items || [];
+  bridge.onDevicesDataUpdated = () => {
+    const blItems = sharedState.mikrotikSnapshot?.blacklist?.items || [];
     let plotted = 0;
     for (const item of blItems) {
       if (plotted >= 30) break;
@@ -2069,6 +2090,7 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     if (e.key === 'Escape') {
       dropdownMenu.classList.remove('active');
       document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active'));
+      document.querySelectorAll('.modal:not(.hidden)').forEach(m => m.classList.add('hidden'));
     }
   });
   dropdownMenu.addEventListener('click', (e) => {
@@ -2078,13 +2100,28 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
   btnClearLogs.addEventListener('click', async () => {
     if (!confirm('¿Vaciar los logs del panel actual? El histórico en MongoDB se mantiene intacto.')) return;
     try {
-      const res = await apiFetch('/api/logs/clear', { method: 'POST' });
+      const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all';
+      const res = await apiFetch('/api/logs/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ routerId: rid }),
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      logsStore = [];
-      clearRadarMarkers();
+      if (!rid || rid === 'all') {
+        logsStore = [];
+        seenLogIds.clear();
+        clearRadarMarkers();
+      } else {
+        logsStore = logsStore.filter((l) => (l.sourceRouterId || 'default') !== rid);
+        seenLogIds.clear();
+        for (const l of logsStore) {
+          if (l.id) seenLogIds.add(l.id);
+        }
+      }
       refreshAllViews(false);
+      showToast('Panel de logs vaciado.', 'success');
     } catch (err) {
-      alert('No se pudieron vaciar los logs: ' + err.message);
+      showToast('No se pudieron vaciar los logs: ' + err.message, 'error');
     }
   });
 
@@ -2225,7 +2262,7 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     const includeDemo = chkHistDemo ? chkHistDemo.checked : false;
     histLogsTbody.innerHTML = '<tr><td colspan="5" class="empty-placeholder">Consultando MongoDB...</td></tr>';
     try {
-      const rid = typeof window.__getActiveRouterId === 'function' ? window.__getActiveRouterId() : '';
+      const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : '';
       let url = `/api/history?page=${histPage}&limit=${HIST_LIMIT}&`;
       if (rid && rid !== 'all') url += `routerId=${encodeURIComponent(rid)}&`;
       if (from) url += `from=${encodeURIComponent(from)}&`;
@@ -2313,9 +2350,117 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     } catch (e) {}
   }
 
+  // Gestion de API Keys (/api/tokens)
+  const tokenCreateForm = document.getElementById('tokenCreateForm');
+  const tokenNameInput = document.getElementById('tokenNameInput');
+  const tokenExpiresInput = document.getElementById('tokenExpiresInput');
+  const tokenCreatedBanner = document.getElementById('tokenCreatedBanner');
+  const tokenCreatedValue = document.getElementById('tokenCreatedValue');
+  const btnCopyNewToken = document.getElementById('btnCopyNewToken');
+  const tokensTableBody = document.getElementById('tokensTableBody');
+  const btnCloseTokensModal = document.getElementById('btnCloseTokensModal');
+
+  async function loadApiTokens() {
+    if (!tokensTableBody) return;
+    tokensTableBody.innerHTML = '<tr class="empty-row"><td colspan="5">Cargando tokens...</td></tr>';
+    try {
+      const res = await apiFetch('/api/tokens');
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+      const tokens = data.tokens || [];
+      if (tokens.length === 0) {
+        tokensTableBody.innerHTML = '<tr class="empty-row"><td colspan="5">No hay API Keys creadas.</td></tr>';
+        return;
+      }
+      tokensTableBody.innerHTML = tokens.map((t) => {
+        const expStr = t.expiresAt ? new Date(t.expiresAt).toLocaleDateString() : 'Sin caducidad';
+        const scopesStr = Array.isArray(t.scopes) ? t.scopes.map(escapeHtmlSafe).join(', ') : '';
+        return `
+          <tr>
+            <td><strong>${escapeHtmlSafe(t.name)}</strong></td>
+            <td class="mono">${escapeHtmlSafe(t.prefix)}...</td>
+            <td>${scopesStr}</td>
+            <td>${escapeHtmlSafe(expStr)}</td>
+            <td><button type="button" class="btn btn-danger btn-sm btn-revoke-token" data-token-id="${escapeHtmlSafe(t.id)}">Revocar</button></td>
+          </tr>
+        `;
+      }).join('');
+    } catch (err) {
+      tokensTableBody.innerHTML = `<tr class="empty-row"><td colspan="5">Error: ${escapeHtmlSafe(err.message)}</td></tr>`;
+    }
+  }
+
+  if (btnTokensOpen && tokensModal) {
+    btnTokensOpen.addEventListener('click', () => {
+      if (tokenCreatedBanner) tokenCreatedBanner.classList.add('hidden');
+      tokensModal.classList.remove('hidden');
+      loadApiTokens();
+    });
+  }
+  if (btnCloseTokensModal && tokensModal) {
+    btnCloseTokensModal.addEventListener('click', () => tokensModal.classList.add('hidden'));
+  }
+  if (tokensModal) {
+    const backdrop = tokensModal.querySelector('.modal-backdrop');
+    if (backdrop) backdrop.addEventListener('click', () => tokensModal.classList.add('hidden'));
+  }
+  if (btnCopyNewToken && tokenCreatedValue) {
+    btnCopyNewToken.addEventListener('click', () => {
+      navigator.clipboard.writeText(tokenCreatedValue.textContent || '').then(() => {
+        showToast('API Key copiada al portapapeles.', 'success');
+      });
+    });
+  }
+  if (tokenCreateForm) {
+    tokenCreateForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = tokenNameInput?.value.trim() || '';
+      const expiresInDays = Number(tokenExpiresInput?.value || 0);
+      const scopes = Array.from(document.querySelectorAll('.token-scope-cb:checked')).map((el) => el.value);
+      try {
+        const res = await apiFetch('/api/tokens', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, scopes, expiresInDays }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+        if (tokenCreatedValue && tokenCreatedBanner) {
+          tokenCreatedValue.textContent = data.token;
+          tokenCreatedBanner.classList.remove('hidden');
+        }
+        if (tokenNameInput) tokenNameInput.value = '';
+        showToast('API Key generada correctamente.', 'success');
+        loadApiTokens();
+      } catch (err) {
+        showToast('Error creando API Key: ' + err.message, 'error');
+      }
+    });
+  }
+  if (tokensTableBody) {
+    tokensTableBody.addEventListener('click', async (e) => {
+      const btn = e.target.closest('.btn-revoke-token');
+      if (!btn) return;
+      const id = btn.getAttribute('data-token-id');
+      if (!id || !confirm('¿Revocar esta API Key? Dejará de funcionar inmediatamente.')) return;
+      try {
+        const res = await apiFetch(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+        showToast('API Key revocada.', 'success');
+        loadApiTokens();
+      } catch (err) {
+        showToast('Error revocando API Key: ' + err.message, 'error');
+      }
+    });
+  }
+
   btnToggleAlerts.addEventListener('click', () => {
     alertsEnabled = !alertsEnabled;
     btnToggleAlerts.textContent = alertsEnabled ? '🔔 Desactivar Alertas de Sonido' : '🔕 Activar Alertas de Sonido';
     if (alertsEnabled) playAlertBeep();
   });
+
+  initApiV2();
+  initVisualizations();
 });

@@ -1,30 +1,26 @@
 'use strict';
 
 const crypto = require('crypto');
+const {
+  parseIpv4Octets,
+  isIpInIpv4Cidr,
+  isStrictLanIpv4,
+  isForbiddenIpv4,
+  isForbiddenIpv6,
+  validateResolvedIp,
+} = require('./net-utils');
 
 const MASTER_SALT = 'mikrovigia-v2.1-master-salt';
-const FALLBACK_SALT = 'mikrovigia-v2.1-fallback-salt';
 
 let masterEncryptionKey = null;
 
-function initEncryptionKey({ encryptionKey, adminPassword } = {}) {
+function initEncryptionKey({ encryptionKey } = {}) {
   const rawKey = typeof encryptionKey === 'string' ? encryptionKey.trim() : '';
-  if (rawKey) {
-    if (rawKey === 'cambia-esta-clave-cifrado' || rawKey.length < 16) {
-      throw new Error('MIKROVIGIA_ENCRYPTION_KEY invalida (minimo 16 caracteres y distinta del ejemplo).');
-    }
-    masterEncryptionKey = crypto.scryptSync(rawKey, MASTER_SALT, 32);
-    return masterEncryptionKey;
+  if (!rawKey || rawKey === 'cambia-esta-clave-cifrado' || rawKey.length < 16) {
+    throw new Error('Se requiere MIKROVIGIA_ENCRYPTION_KEY dedicada (minimo 16 caracteres y distinta del ejemplo).');
   }
-
-  const fallbackPwd = typeof adminPassword === 'string' ? adminPassword : '';
-  if (fallbackPwd) {
-    console.warn('[SEGURIDAD] MIKROVIGIA_ENCRYPTION_KEY no definida; derivando clave de cifrado temporal desde ADMIN_PASSWORD. Define MIKROVIGIA_ENCRYPTION_KEY en .env.');
-    masterEncryptionKey = crypto.scryptSync(fallbackPwd, FALLBACK_SALT, 32);
-    return masterEncryptionKey;
-  }
-
-  throw new Error('Se requiere MIKROVIGIA_ENCRYPTION_KEY o ADMIN_PASSWORD para inicializar el cifrado.');
+  masterEncryptionKey = crypto.scryptSync(rawKey, MASTER_SALT, 32);
+  return masterEncryptionKey;
 }
 
 function isEncryptedSecret(val) {
@@ -109,59 +105,6 @@ const FORBIDDEN_HOSTNAMES = new Set([
   'host.docker.internal',
 ]);
 
-function parseIpv4Octets(ip) {
-  if (typeof ip !== 'string' || !/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) return null;
-  const nums = ip.split('.').map(Number);
-  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return nums;
-}
-
-function ipv4ToUint32(octets) {
-  return (((octets[0] * 256 + octets[1]) * 256 + octets[2]) * 256 + octets[3]) >>> 0;
-}
-
-function isIpInIpv4Cidr(ipStr, cidrStr) {
-  const octets = parseIpv4Octets(ipStr);
-  if (!octets) return false;
-  const ipInt = ipv4ToUint32(octets);
-
-  const [netStr, prefixRaw] = String(cidrStr || '').trim().split('/');
-  const netOctets = parseIpv4Octets(netStr);
-  if (!netOctets) return false;
-  const prefix = prefixRaw === undefined ? 32 : Number(prefixRaw);
-  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
-
-  const netInt = ipv4ToUint32(netOctets);
-  if (prefix === 0) return true;
-  const mask = (0xffffffff << (32 - prefix)) >>> 0;
-  return (ipInt & mask) === (netInt & mask);
-}
-
-function isForbiddenIpv6(host) {
-  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
-  if (bare === '::' || bare === '::1' || bare === '0:0:0:0:0:0:0:1' || bare === '0:0:0:0:0:0:0:0') {
-    return true;
-  }
-  if (/^fe[89ab][0-9a-f]:/i.test(bare)) {
-    return true;
-  }
-  if (bare.startsWith('::ffff:')) {
-    const mapped = bare.slice(7);
-    const octets = parseIpv4Octets(mapped);
-    if (octets) {
-      const [a, b] = octets;
-      if (a === 0 || a === 127 || (a === 169 && b === 254) || a >= 224) {
-        return true;
-      }
-    }
-    // Reject hex-encoded mapped IPv4 loopback/link-local/unspecified (e.g. ::ffff:7f00:1)
-    if (/^(0{0,4}|7f[0-9a-f]{2}|a9fe):/i.test(mapped)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function validateMikroTikTarget(host, port, options = {}) {
   if (typeof host !== 'string') {
     return { valid: false, error: 'El Host / IP debe ser texto valido.' };
@@ -190,11 +133,8 @@ function validateMikroTikTarget(host, port, options = {}) {
     }
   } else {
     const octets = parseIpv4Octets(normalizedHost);
-    if (octets) {
-      const [a, b] = octets;
-      if (a === 0 || a === 127 || (a === 169 && b === 254) || a >= 224) {
-        return { valid: false, error: `Direccion IPv4 "${cleanHost}" bloqueada por seguridad (loopback, link-local o reservada).` };
-      }
+    if (octets && isForbiddenIpv4(normalizedHost)) {
+      return { valid: false, error: `Direccion IPv4 "${cleanHost}" bloqueada por seguridad (loopback, link-local o reservada).` };
     }
   }
 
@@ -260,8 +200,8 @@ function createAdminPasswordVerifier({ password, passwordHash } = {}) {
   }
 
   const rawPwd = typeof password === 'string' ? password : '';
-  if (!rawPwd || rawPwd === 'cambia-esta-clave-segura' || rawPwd.length < 8) {
-    throw new Error('ADMIN_PASSWORD invalida o no definida (minimo 8 caracteres y distinta del ejemplo).');
+  if (!rawPwd || rawPwd === 'cambia-esta-clave-segura' || rawPwd.length < 12) {
+    throw new Error('ADMIN_PASSWORD invalida o no definida (minimo 12 caracteres y distinta del ejemplo).');
   }
   const runtimeSalt = crypto.randomBytes(16);
   const expectedBuf = crypto.scryptSync(rawPwd, runtimeSalt, 64);
@@ -270,18 +210,6 @@ function createAdminPasswordVerifier({ password, passwordHash } = {}) {
     const derived = crypto.scryptSync(inputPassword, runtimeSalt, expectedBuf.length);
     return crypto.timingSafeEqual(derived, expectedBuf);
   };
-}
-
-function isStrictLanIpv4(ip) {
-  const octets = parseIpv4Octets(ip);
-  if (!octets) return false;
-  const [a, b] = octets;
-  return (
-    a === 10 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127)
-  );
 }
 
 function createTlsAskValidator({ allowedHostsEnv = '', corsOriginsEnv = '', maxDynamicHosts = 32 } = {}) {
@@ -389,6 +317,8 @@ module.exports = {
   encryptSecret,
   decryptSecret,
   validateMikroTikTarget,
+  validateResolvedIp,
+  isForbiddenIpv6,
   normalizeFingerprint,
   formatCertFingerprint,
   createAdminPasswordVerifier,

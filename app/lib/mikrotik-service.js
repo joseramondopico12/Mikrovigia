@@ -182,6 +182,13 @@ class MikroTikService {
       };
     }
 
+    if (this.config.host) {
+      const targetCheck = validateMikroTikTarget(this.config.host, this.config.port);
+      if (!targetCheck.valid) {
+        throw new Error(targetCheck.error);
+      }
+    }
+
     this.state = {
       status: 'unconfigured', // unconfigured | connected | error
       lastError: null,
@@ -252,7 +259,10 @@ class MikroTikService {
     this._onLogs = null;
     this._prevInterfaces = new Map();
     this._prevConnBytes = new Map();
+    this._connSeeded = false;
+    this._prevNetwatchStatus = new Map();
     this._onTrafficDeltas = null;
+    this._onCriticalEvent = null;
     this._metricsHistory = [];
     this._onMetricsSample = null;
     this._onConfigAutoUpdate = null;
@@ -269,6 +279,10 @@ class MikroTikService {
 
   setOnTrafficDeltas(cb) {
     this._onTrafficDeltas = cb;
+  }
+
+  setOnCriticalEvent(cb) {
+    this._onCriticalEvent = typeof cb === 'function' ? cb : null;
   }
 
   setOnMetricsSample(cb) {
@@ -317,15 +331,31 @@ class MikroTikService {
     const nextHost = newCfg.host !== undefined ? String(newCfg.host).trim() : this.config.host;
     const nextPort = newCfg.port !== undefined ? (Number(newCfg.port) || (nextUseTls ? 8729 : 8728)) : this.config.port;
     const nextUser = newCfg.user !== undefined ? (String(newCfg.user).trim() || 'admin') : this.config.user;
+    const reqVerify = newCfg.tlsVerifyMode !== undefined
+      ? String(newCfg.tlsVerifyMode || '').trim().toLowerCase()
+      : this.config.tlsVerifyMode;
+    const nextVerifyMode = VALID_TLS_MODES.has(reqVerify) ? reqVerify : this.config.tlsVerifyMode;
+    const nextCaCert = newCfg.tlsCaCert !== undefined
+      ? String(newCfg.tlsCaCert || '').trim().slice(0, 16384)
+      : this.config.tlsCaCert;
+    const nextResetFp = newCfg.resetTlsFingerprint === true;
+    const nextClearedFp = newCfg.tlsFingerprint !== undefined && !normalizeFingerprint(String(newCfg.tlsFingerprint || '')) && Boolean(this.config.tlsFingerprint);
+    const tlsDowngraded =
+      (this.config.tlsVerifyMode !== 'insecure' && nextVerifyMode === 'insecure') ||
+      ((this.config.tlsVerifyMode === 'strict' || this.config.tlsVerifyMode === 'pin') && nextVerifyMode === 'tofu') ||
+      nextCaCert !== this.config.tlsCaCert ||
+      nextResetFp ||
+      nextClearedFp;
     const hasNewPassword = typeof newCfg.password === 'string' && newCfg.password.length > 0;
     const sensitiveChanged =
       nextHost !== this.config.host ||
       nextPort !== this.config.port ||
       nextUser !== this.config.user ||
-      (this.config.useTls && !nextUseTls);
+      (this.config.useTls && !nextUseTls) ||
+      tlsDowngraded;
 
     if (sensitiveChanged && this.config.host && this.config.password && !hasNewPassword) {
-      throw new Error('Por seguridad, debes introducir de nuevo la contrasena al cambiar host, puerto, usuario o desactivar TLS.');
+      throw new Error('Por seguridad, debes introducir de nuevo la contrasena al cambiar host, puerto, usuario, certificado CA o degradar el modo TLS.');
     }
 
     if (nextHost) {
@@ -438,29 +468,38 @@ class MikroTikService {
       const nextHost = overrideCfg.host !== undefined ? String(overrideCfg.host).trim() : this.config.host;
       const nextPort = Number(overrideCfg.port ?? this.config.port) || (nextUseTls ? 8729 : 8728);
       const nextUser = overrideCfg.user !== undefined ? (String(overrideCfg.user).trim() || 'admin') : this.config.user;
+      const mode = overrideCfg.tlsVerifyMode !== undefined
+        ? String(overrideCfg.tlsVerifyMode || '').trim().toLowerCase()
+        : this.config.tlsVerifyMode;
+      const tlsVerifyMode = VALID_TLS_MODES.has(mode) ? mode : this.config.tlsVerifyMode;
+      const tlsCaCert = overrideCfg.tlsCaCert !== undefined
+        ? String(overrideCfg.tlsCaCert || '').trim().slice(0, 16384)
+        : this.config.tlsCaCert;
+      const nextResetFp = overrideCfg.resetTlsFingerprint === true;
+      const nextClearedFp = overrideCfg.tlsFingerprint !== undefined && !normalizeFingerprint(String(overrideCfg.tlsFingerprint || '')) && Boolean(this.config.tlsFingerprint);
+      const tlsDowngraded =
+        (this.config.tlsVerifyMode !== 'insecure' && tlsVerifyMode === 'insecure') ||
+        ((this.config.tlsVerifyMode === 'strict' || this.config.tlsVerifyMode === 'pin') && tlsVerifyMode === 'tofu') ||
+        tlsCaCert !== this.config.tlsCaCert ||
+        nextResetFp ||
+        nextClearedFp;
       const hasOverridePwd = typeof overrideCfg.password === 'string' && overrideCfg.password.length > 0;
       const sensitiveChanged =
         nextHost !== this.config.host ||
         nextPort !== this.config.port ||
         nextUser !== this.config.user ||
-        (this.config.useTls && !nextUseTls);
+        (this.config.useTls && !nextUseTls) ||
+        tlsDowngraded;
 
       if (sensitiveChanged && this.config.password && !hasOverridePwd) {
-        throw new Error('Por seguridad, debes introducir la contrasena para probar un destino, usuario o modo TLS distinto.');
+        throw new Error('Por seguridad, debes introducir la contrasena para probar un destino, usuario, certificado CA o modo TLS distinto.');
       }
 
-      const mode = overrideCfg.tlsVerifyMode !== undefined
-        ? String(overrideCfg.tlsVerifyMode || '').trim().toLowerCase()
-        : this.config.tlsVerifyMode;
-      const tlsVerifyMode = VALID_TLS_MODES.has(mode) ? mode : this.config.tlsVerifyMode;
       const tlsFingerprint = overrideCfg.resetTlsFingerprint === true
         ? ''
         : (overrideCfg.tlsFingerprint !== undefined
             ? normalizeFingerprint(String(overrideCfg.tlsFingerprint || ''))
             : (nextHost !== this.config.host || nextPort !== this.config.port ? '' : this.config.tlsFingerprint));
-      const tlsCaCert = overrideCfg.tlsCaCert !== undefined
-        ? String(overrideCfg.tlsCaCert || '').trim().slice(0, 16384)
-        : this.config.tlsCaCert;
 
       cfg = {
         host: nextHost,
@@ -947,6 +986,17 @@ class MikroTikService {
           }, logHost), logHost);
           if (synthetic) this._onLogs([synthetic], { isInitial: false, routerId: this.config.id });
         }
+        if (this._onCriticalEvent) {
+          this._onCriticalEvent({
+            type: 'WAN-IP-CHANGE',
+            routerId: this.config.id,
+            routerName: logHost,
+            oldIp: this._lastWanIp,
+            newIp: wanIp,
+            interface: wanAddr?.interface || 'WAN',
+            timestamp: nowIso,
+          });
+        }
       }
       if (wanIp) {
         this._lastWanIp = wanIp;
@@ -961,6 +1011,22 @@ class MikroTikService {
         since: n.since || '',
         comment: n.comment || '',
       }));
+      for (const nw of netwatch) {
+        if (!nw.host) continue;
+        const prevStatus = this._prevNetwatchStatus.get(nw.host);
+        if (nw.status === 'down' && prevStatus !== 'down' && this._onCriticalEvent) {
+          this._onCriticalEvent({
+            type: 'NETWATCH-DOWN',
+            routerId: this.config.id,
+            routerName: logHost,
+            host: nw.host,
+            comment: nw.comment,
+            since: nw.since,
+            timestamp: nowIso,
+          });
+        }
+        this._prevNetwatchStatus.set(nw.host, nw.status);
+      }
 
       const health = rawHealth.map((h) => ({
         name: h.name || 'sensor',
@@ -1207,9 +1273,11 @@ class MikroTikService {
 
       const nextConnBytes = new Map();
       const deltasByIp = new Map();
+      const shouldEmitDeltas = this._connSeeded;
       for (const c of connections) {
         const key = `${c.protocol}|${c.srcIp}:${c.srcPort}|${c.dstIp}:${c.dstPort}`;
         nextConnBytes.set(key, c.totalBytes);
+        if (!shouldEmitDeltas) continue;
         const prevBytes = this._prevConnBytes.get(key);
         const delta = prevBytes !== undefined && c.totalBytes >= prevBytes
           ? c.totalBytes - prevBytes
@@ -1224,7 +1292,8 @@ class MikroTikService {
         }
       }
       this._prevConnBytes = nextConnBytes;
-      if (this._onTrafficDeltas && deltasByIp.size > 0) {
+      this._connSeeded = true;
+      if (shouldEmitDeltas && this._onTrafficDeltas && deltasByIp.size > 0) {
         this._onTrafficDeltas(Array.from(deltasByIp.values()), this.config.id);
       }
 
@@ -1246,63 +1315,7 @@ class MikroTikService {
   }
 
   _buildSummary(connections) {
-    let internetBytes = 0;
-    let internalBytes = 0;
-    let internetConnections = 0;
-    let internalConnections = 0;
-    let inboundCount = 0;
-    let outboundCount = 0;
-    let lateralCount = 0;
-    const talkers = new Map();
-    const destinations = new Map();
-    const protocols = {};
-
-    for (const c of connections) {
-      if (c.direction === 'internet') {
-        internetBytes += c.totalBytes;
-        internetConnections++;
-      } else {
-        internalBytes += c.totalBytes;
-        internalConnections++;
-      }
-
-      if (c.flowDirection === 'inbound') inboundCount++;
-      else if (c.flowDirection === 'outbound') outboundCount++;
-      else lateralCount++;
-
-      protocols[c.protocol] = (protocols[c.protocol] || 0) + c.totalBytes;
-
-      if (c.srcIp) {
-        talkers.set(c.srcIp, (talkers.get(c.srcIp) || 0) + c.totalBytes);
-      }
-      if (c.dstIp) {
-        destinations.set(c.dstIp, (destinations.get(c.dstIp) || 0) + c.totalBytes);
-      }
-    }
-
-    const topTalkers = Array.from(talkers.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([ip, bytes]) => ({ ip, bytes }));
-
-    const topDestinations = Array.from(destinations.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([ip, bytes]) => ({ ip, bytes }));
-
-    return {
-      internetBytes,
-      internalBytes,
-      internetConnections,
-      internalConnections,
-      inboundCount,
-      outboundCount,
-      lateralCount,
-      totalConnections: connections.length,
-      topTalkers,
-      topDestinations,
-      protocols,
-    };
+    return buildConnectionSummary(connections);
   }
 
   filterConnections(filters = {}) {
@@ -1366,8 +1379,69 @@ class MikroTikService {
   }
 }
 
+function buildConnectionSummary(connections) {
+  let internetBytes = 0;
+  let internalBytes = 0;
+  let internetConnections = 0;
+  let internalConnections = 0;
+  let inboundCount = 0;
+  let outboundCount = 0;
+  let lateralCount = 0;
+  const talkers = new Map();
+  const destinations = new Map();
+  const protocols = {};
+
+  for (const c of connections) {
+    if (c.direction === 'internet') {
+      internetBytes += c.totalBytes || 0;
+      internetConnections++;
+    } else {
+      internalBytes += c.totalBytes || 0;
+      internalConnections++;
+    }
+
+    if (c.flowDirection === 'inbound') inboundCount++;
+    else if (c.flowDirection === 'outbound') outboundCount++;
+    else lateralCount++;
+
+    protocols[c.protocol] = (protocols[c.protocol] || 0) + (c.totalBytes || 0);
+
+    if (c.srcIp) {
+      talkers.set(c.srcIp, (talkers.get(c.srcIp) || 0) + (c.totalBytes || 0));
+    }
+    if (c.dstIp) {
+      destinations.set(c.dstIp, (destinations.get(c.dstIp) || 0) + (c.totalBytes || 0));
+    }
+  }
+
+  const topTalkers = Array.from(talkers.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([ip, bytes]) => ({ ip, bytes }));
+
+  const topDestinations = Array.from(destinations.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([ip, bytes]) => ({ ip, bytes }));
+
+  return {
+    internetBytes,
+    internalBytes,
+    internetConnections,
+    internalConnections,
+    inboundCount,
+    outboundCount,
+    lateralCount,
+    totalConnections: connections.length,
+    topTalkers,
+    topDestinations,
+    protocols,
+  };
+}
+
 const serviceInstance = new MikroTikService();
 serviceInstance.MikroTikService = MikroTikService;
+serviceInstance.buildConnectionSummary = buildConnectionSummary;
 serviceInstance.parseRouterOsDurationSeconds = parseRouterOsDurationSeconds;
 serviceInstance.parseRouterOsRatePair = parseRouterOsRatePair;
 serviceInstance.estimatePoolSize = estimatePoolSize;
