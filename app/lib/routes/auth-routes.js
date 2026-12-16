@@ -15,6 +15,7 @@ function createAuthRouter({
     requireAdminAuth,
     checkLoginRateLimit,
     recordFailedLogin,
+    clearFailedLogins,
     loginAttemptsMap,
     issueSessionToken,
     setSessionCookie,
@@ -38,7 +39,11 @@ function createAuthRouter({
 
     const { password } = req.body || {};
     if (verifyAdminPassword(password)) {
-      loginAttemptsMap.delete(clientIp);
+      if (typeof clearFailedLogins === 'function') {
+        clearFailedLogins(clientIp);
+      } else {
+        loginAttemptsMap.delete(clientIp);
+      }
       const sessionToken = issueSessionToken();
       setSessionCookie(req, res, sessionToken);
       auditLog('login_success', { ip: clientIp });

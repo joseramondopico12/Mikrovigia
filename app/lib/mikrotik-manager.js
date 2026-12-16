@@ -71,6 +71,7 @@ class MikroTikManager {
     this._onMetricsSample = null;
     this._onFleetChange = null;
     this._onConfigAutoUpdate = null;
+    this._onCriticalEvent = null;
   }
 
   static generateId() {
@@ -101,6 +102,10 @@ class MikroTikManager {
     this._onConfigAutoUpdate = cb;
   }
 
+  setOnCriticalEvent(cb) {
+    this._onCriticalEvent = typeof cb === 'function' ? cb : null;
+  }
+
   _wireServiceCallbacks(svc) {
     svc.setOnUpdate((snap) => {
       if (this._onUpdate) this._onUpdate(snap);
@@ -117,6 +122,11 @@ class MikroTikManager {
     svc.setOnConfigAutoUpdate((updatedSvc) => {
       if (this._onConfigAutoUpdate) this._onConfigAutoUpdate(updatedSvc);
     });
+    if (typeof svc.setOnCriticalEvent === 'function') {
+      svc.setOnCriticalEvent((event) => {
+        if (this._onCriticalEvent) this._onCriticalEvent(event);
+      });
+    }
   }
 
   loadFromConfigs(docs = [], envFallback = null) {

@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const dns = require('dns').promises;
 const { validateMikroTikTarget, validateResolvedIp, auditLog } = require('./security');
 
@@ -8,9 +9,13 @@ const DEFAULT_EVENTS = new Set(['WAN-IP-CHANGE', 'MGMT-DENIED', 'NETWATCH-DOWN']
 function createWebhookNotifier({
   webhookUrl = process.env.WEBHOOK_URL || '',
   webhookEvents = process.env.WEBHOOK_EVENTS || '',
+  webhookSecret = process.env.WEBHOOK_SECRET || '',
   cooldownMs = 60000,
+  fetchImpl = fetch,
+  lookupImpl = dns.lookup,
 } = {}) {
   const rawUrl = String(webhookUrl || '').trim();
+  const secret = String(webhookSecret || '').trim();
   const parsedEvents = String(webhookEvents || '')
     .split(',')
     .map((s) => s.trim().toUpperCase())
@@ -35,7 +40,7 @@ function createWebhookNotifier({
       return { valid: false, reason: targetCheck.error };
     }
     try {
-      const records = await dns.lookup(parsed.hostname, { all: true });
+      const records = await lookupImpl(parsed.hostname, { all: true });
       for (const rec of records) {
         const ipCheck = validateResolvedIp(rec.address, '');
         if (!ipCheck.valid) {
@@ -46,6 +51,51 @@ function createWebhookNotifier({
       return { valid: false, reason: `DNS lookup fallido: ${err.message}` };
     }
     return { valid: true, url: parsed.toString() };
+  }
+
+  function buildHeaders(bodyStr) {
+    const headers = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'MikroVigia-Webhook/2.3',
+    };
+    if (secret) {
+      const sig = crypto.createHmac('sha256', secret).update(bodyStr).digest('hex');
+      headers['X-MikroVigia-Signature'] = `sha256=${sig}`;
+    }
+    return headers;
+  }
+
+  async function deliverPayload(eventType, event) {
+    const check = await validateWebhookTarget(rawUrl);
+    if (!check.valid) {
+      auditLog('webhook_blocked_ssrf', { type: eventType, reason: check.reason });
+      return { ok: false, status: 400, error: check.reason };
+    }
+
+    const bodyStr = JSON.stringify({
+      source: 'mikrovigia',
+      timestamp: event.timestamp || new Date().toISOString(),
+      ...event,
+      type: eventType,
+    });
+
+    try {
+      const res = await fetchImpl(check.url, {
+        method: 'POST',
+        headers: buildHeaders(bodyStr),
+        body: bodyStr,
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) {
+        auditLog('webhook_delivery_failed', { type: eventType, status: res.status });
+        return { ok: false, status: res.status, error: `El destino respondio HTTP ${res.status}` };
+      }
+      return { ok: true, status: res.status };
+    } catch (err) {
+      auditLog('webhook_delivery_error', { type: eventType, error: err.message });
+      return { ok: false, status: 502, error: err.message };
+    }
   }
 
   async function notify(event) {
@@ -60,39 +110,27 @@ function createWebhookNotifier({
     if (lastSentMap.size > 500) lastSentMap.clear();
     lastSentMap.set(dedupKey, now);
 
-    const check = await validateWebhookTarget(rawUrl);
-    if (!check.valid) {
-      auditLog('webhook_blocked_ssrf', { type: eventType, reason: check.reason });
-      return false;
-    }
+    const result = await deliverPayload(eventType, event);
+    return result.ok;
+  }
 
-    try {
-      const res = await fetch(check.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'User-Agent': 'MikroVigia-Webhook/2.2' },
-        body: JSON.stringify({
-          source: 'mikrovigia',
-          timestamp: event.timestamp || new Date().toISOString(),
-          ...event,
-          type: eventType,
-        }),
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!res.ok) {
-        auditLog('webhook_delivery_failed', { type: eventType, status: res.status });
-        return false;
-      }
-      return true;
-    } catch (err) {
-      auditLog('webhook_delivery_error', { type: eventType, error: err.message });
-      return false;
+  async function sendTest() {
+    if (!rawUrl) {
+      return { ok: false, status: 400, error: 'WEBHOOK_URL no configurada.' };
     }
+    return deliverPayload('WEBHOOK-TEST', {
+      type: 'WEBHOOK-TEST',
+      routerId: 'system',
+      message: 'Prueba de entrega de webhook desde MikroVigia',
+    });
   }
 
   return {
     isEnabled: () => Boolean(rawUrl),
+    hasSecret: () => Boolean(secret),
     validateWebhookTarget,
     notify,
+    sendTest,
   };
 }
 

@@ -1,8 +1,9 @@
 'use strict';
 
 const express = require('express');
-const { asQueryString } = require('../security');
+const { asQueryString, auditLog } = require('../security');
 const { getVmMetrics } = require('../vm-metrics');
+const { createRateLimiter } = require('../middleware/auth');
 
 const ALLOWED_DEVICE_ICONS = new Set([
   'pc', 'phone', 'tv', 'camera', 'iot', 'router', 'server', 'console', 'printer', 'generic',
@@ -27,6 +28,11 @@ function createSystemRouter({
 }) {
   const router = express.Router();
   const { requireAdminAuth } = authCtx;
+  const webhookTestLimiter = createRateLimiter({
+    windowMs: 60000,
+    max: 5,
+    message: 'Demasiadas pruebas de webhook. Espera un minuto.',
+  });
 
   router.get('/tls-ask', (req, res) => {
     const domain = asQueryString(req.query.domain, 253).toLowerCase();
@@ -84,8 +90,22 @@ function createSystemRouter({
       },
       webhooks: {
         enabled: webhookNotifier ? webhookNotifier.isEnabled() : false,
+        secretConfigured: webhookNotifier && typeof webhookNotifier.hasSecret === 'function' ? webhookNotifier.hasSecret() : false,
       },
     });
+  });
+
+  router.post('/webhooks/test', requireAdminAuth, webhookTestLimiter, async (req, res) => {
+    if (!webhookNotifier || !webhookNotifier.isEnabled()) {
+      return res.status(400).json({ success: false, ok: false, error: 'WEBHOOK_URL no esta configurada en el entorno.' });
+    }
+    const result = await webhookNotifier.sendTest();
+    auditLog('webhook_test', { ok: result.ok, status: result.status || null });
+    if (!result.ok) {
+      const statusCode = result.status && result.status >= 400 && result.status < 500 ? 400 : 502;
+      return res.status(statusCode).json({ success: false, ...result });
+    }
+    return res.json({ success: true, ...result });
   });
 
   router.get('/settings', (req, res) => {
@@ -96,15 +116,6 @@ function createSystemRouter({
     try {
       const appSettings = getAppSettings();
       const body = req.body || {};
-      if (typeof body.enableRotation === 'boolean') {
-        appSettings.enableRotation = body.enableRotation;
-      }
-      if (body.rotationTime !== undefined) {
-        if (typeof body.rotationTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.rotationTime)) {
-          return res.status(400).json({ success: false, error: 'Formato de hora invalido (esperado HH:MM de 00:00 a 23:59).' });
-        }
-        appSettings.rotationTime = body.rotationTime;
-      }
       if (body.homeCoords !== undefined) {
         if (!body.homeCoords || typeof body.homeCoords !== 'object') {
           return res.status(400).json({ success: false, error: 'Coordenadas invalidas.' });

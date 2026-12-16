@@ -98,6 +98,8 @@ function createApp(options = {}) {
     apiTokens: options.apiTokensCollection || null,
     deviceTraffic: options.deviceTrafficCollection || null,
     metricsHistory: options.metricsHistoryCollection || null,
+    authSessions: options.authSessionsCollection || null,
+    loginLockouts: options.loginLockoutsCollection || null,
   };
 
   try {
@@ -111,8 +113,6 @@ function createApp(options = {}) {
   const DEFAULT_HOME_LABEL = (env.HOME_LABEL || 'Mi Router').trim().slice(0, 40) || 'Mi Router';
 
   let appSettings = {
-    enableRotation: true,
-    rotationTime: '23:59',
     homeCoords: {
       lat: DEFAULT_HOME_LAT,
       lng: DEFAULT_HOME_LNG,
@@ -178,6 +178,8 @@ function createApp(options = {}) {
     allowedOrigins,
     getWss: () => wss,
     getApiTokensCollection: () => collections.apiTokens,
+    getSessionsCollection: () => collections.authSessions,
+    getLoginAttemptsCollection: () => collections.loginLockouts,
   });
 
   const isAllowedTlsHost = createTlsAskValidator({
@@ -188,6 +190,7 @@ function createApp(options = {}) {
   const webhookNotifier = options.webhookNotifier || createWebhookNotifier({
     webhookUrl: env.WEBHOOK_URL || '',
     webhookEvents: env.WEBHOOK_EVENTS || '',
+    webhookSecret: env.WEBHOOK_SECRET || '',
   });
 
   // Security headers & scanner blocking
@@ -554,7 +557,7 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  const { server, wss, collections, mikrotikManager, stopTimers } = ctx;
+  const { server, wss, authCtx, collections, mikrotikManager, stopTimers } = ctx;
   const ENV_USE_TLS = String(process.env.MIKROTIK_TLS || 'true').toLowerCase() === 'true';
   const ENV_FALLBACK_ROUTER = process.env.MIKROTIK_HOST
     ? {
@@ -576,61 +579,93 @@ if (require.main === module) {
     : null;
 
   let mongoClient = null;
-  MongoClient.connect(MONGO_URL)
-    .then(async (client) => {
-      mongoClient = client;
-      const dbName = MONGO_URL.split('/').pop().split('?')[0] || 'mikrovigia';
-      const db = client.db(dbName);
-      collections.db = db;
-      collections.logs = db.collection('logs');
-      collections.geoip = db.collection('geoip_cache');
-      collections.mikrotikConfig = db.collection('mikrotik_config');
-      collections.apiTokens = db.collection('api_tokens');
-      collections.deviceTraffic = db.collection('device_traffic_stats');
-      collections.metricsHistory = db.collection('metrics_history');
-      console.log('Conectado a MongoDB correctamente.');
+  let mongoRetryTimer = null;
+  let isShuttingDown = false;
+  let fallbackLoaded = false;
+  let retryAttempt = 0;
 
-      collections.logs.createIndex({ createdAt: 1 }, { expireAfterSeconds: 7776000 }).catch(() => {});
-      collections.logs.createIndex({ routerLogKey: 1 }, { unique: true, sparse: true }).catch(() => {});
-      collections.apiTokens.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
-      collections.metricsHistory.createIndex({ createdAt: 1 }, { expireAfterSeconds: 172800 }).catch(() => {});
-      collections.metricsHistory.createIndex({ routerId: 1, createdAt: -1 }).catch(() => {});
+  async function initMongoCollections(client) {
+    mongoClient = client;
+    const dbName = MONGO_URL.split('/').pop().split('?')[0] || 'mikrovigia';
+    const db = client.db(dbName);
+    collections.db = db;
+    collections.logs = db.collection('logs');
+    collections.geoip = db.collection('geoip_cache');
+    collections.mikrotikConfig = db.collection('mikrotik_config');
+    collections.apiTokens = db.collection('api_tokens');
+    collections.deviceTraffic = db.collection('device_traffic_stats');
+    collections.metricsHistory = db.collection('metrics_history');
+    collections.authSessions = db.collection('auth_sessions');
+    collections.loginLockouts = db.collection('login_lockouts');
+    console.log('Conectado a MongoDB correctamente.');
 
-      try {
-        const docs = await collections.mikrotikConfig.find({}).toArray();
-        const hydratedDocs = [];
-        for (const doc of docs) {
-          const id = String(doc._id || doc.id || 'default');
-          let plainPassword = '';
-          if (isEncryptedSecret(doc.password)) {
-            plainPassword = decryptSecret(doc.password, id);
-          } else if (typeof doc.password === 'string' && doc.password) {
-            plainPassword = doc.password;
-            collections.mikrotikConfig.updateOne(
-              { _id: doc._id },
-              { $set: { password: encryptSecret(plainPassword, id), updatedAt: new Date() } }
-            ).catch(() => {});
-          }
-          hydratedDocs.push({ ...doc, password: plainPassword });
+    collections.logs.createIndex({ createdAt: 1 }, { expireAfterSeconds: 7776000 }).catch(() => {});
+    collections.logs.createIndex({ sourceRouterId: 1, createdAt: -1 }).catch(() => {});
+    collections.logs.createIndex({ routerLogKey: 1 }, { unique: true, sparse: true }).catch(() => {});
+    collections.apiTokens.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
+    collections.metricsHistory.createIndex({ createdAt: 1 }, { expireAfterSeconds: 172800 }).catch(() => {});
+    collections.metricsHistory.createIndex({ routerId: 1, createdAt: -1 }).catch(() => {});
+    collections.deviceTraffic.createIndex({ routerId: 1, bytes24h: -1 }).catch(() => {});
+    collections.deviceTraffic.createIndex({ routerId: 1, bytesTotal: -1 }).catch(() => {});
+    collections.authSessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
+    collections.authSessions.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
+    collections.loginLockouts.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
+    collections.geoip.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 604800 }).catch(() => {});
+    collections.geoip.createIndex({ ip: 1 }, { unique: true }).catch(() => {});
+
+    await authCtx.hydrateFromDb();
+
+    try {
+      const docs = await collections.mikrotikConfig.find({}).toArray();
+      const hydratedDocs = [];
+      for (const doc of docs) {
+        const id = String(doc._id || doc.id || 'default');
+        let plainPassword = '';
+        if (isEncryptedSecret(doc.password)) {
+          plainPassword = decryptSecret(doc.password, id);
+        } else if (typeof doc.password === 'string' && doc.password) {
+          plainPassword = doc.password;
+          collections.mikrotikConfig.updateOne(
+            { _id: doc._id },
+            { $set: { password: encryptSecret(plainPassword, id), updatedAt: new Date() } }
+          ).catch(() => {});
         }
-        mikrotikManager.loadFromConfigs(hydratedDocs, ENV_FALLBACK_ROUTER);
-        console.log(`[MikroTik] Flota cargada: ${mikrotikManager.services.size} router(s) configurados.`);
-      } catch (cfgErr) {
-        console.warn('No se pudo leer mikrotik_config desde MongoDB:', cfgErr.message);
-        if (ENV_FALLBACK_ROUTER) {
-          mikrotikManager.loadFromConfigs([], ENV_FALLBACK_ROUTER);
-        }
+        hydratedDocs.push({ ...doc, password: plainPassword });
       }
-
-      collections.geoip.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 604800 }).catch(() => {});
-      collections.geoip.createIndex({ ip: 1 }, { unique: true }).catch(() => {});
-    })
-    .catch((err) => {
-      console.error('Error conectando a MongoDB:', err.message);
-      if (ENV_FALLBACK_ROUTER) {
+      mikrotikManager.loadFromConfigs(hydratedDocs, ENV_FALLBACK_ROUTER);
+      fallbackLoaded = true;
+      console.log(`[MikroTik] Flota cargada: ${mikrotikManager.services.size} router(s) configurados.`);
+    } catch (cfgErr) {
+      console.warn('No se pudo leer mikrotik_config desde MongoDB:', cfgErr.message);
+      if (!fallbackLoaded && ENV_FALLBACK_ROUTER) {
         mikrotikManager.loadFromConfigs([], ENV_FALLBACK_ROUTER);
+        fallbackLoaded = true;
       }
-    });
+    }
+  }
+
+  async function connectMongoWithRetry() {
+    if (isShuttingDown) return;
+    try {
+      const client = await MongoClient.connect(MONGO_URL);
+      retryAttempt = 0;
+      await initMongoCollections(client);
+    } catch (err) {
+      console.error('Error conectando a MongoDB:', err.message);
+      if (!fallbackLoaded && ENV_FALLBACK_ROUTER) {
+        mikrotikManager.loadFromConfigs([], ENV_FALLBACK_ROUTER);
+        fallbackLoaded = true;
+      }
+      if (isShuttingDown) return;
+      const delayMs = Math.min(2000 * Math.pow(2, retryAttempt), 30000);
+      retryAttempt += 1;
+      console.warn(`[MongoDB] Reintentando conexion en ${Math.round(delayMs / 1000)}s...`);
+      mongoRetryTimer = setTimeout(connectMongoWithRetry, delayMs);
+      mongoRetryTimer.unref();
+    }
+  }
+
+  connectMongoWithRetry();
 
   server.listen(PORT, () => {
     console.log('=======================================================');
@@ -640,6 +675,11 @@ if (require.main === module) {
 
   function gracefulShutdown(signal) {
     console.log(`\nRecibida senal ${signal}, cerrando MikroVigia...`);
+    isShuttingDown = true;
+    if (mongoRetryTimer) {
+      clearTimeout(mongoRetryTimer);
+      mongoRetryTimer = null;
+    }
     mikrotikManager.stopAll();
     stopTimers();
     wss.clients.forEach((client) => {

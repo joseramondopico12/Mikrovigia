@@ -130,7 +130,13 @@ function createRateLimiter({ windowMs = 60000, max = 30, message = 'Demasiadas p
   };
 }
 
-function createAuthContext({ allowedOrigins = [], getWss = () => null, getApiTokensCollection = () => null } = {}) {
+function createAuthContext({
+  allowedOrigins = [],
+  getWss = () => null,
+  getApiTokensCollection = () => null,
+  getSessionsCollection = () => null,
+  getLoginAttemptsCollection = () => null,
+} = {}) {
   const activeTokens = new Map();
   const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
   const MAX_ACTIVE_SESSIONS = 50;
@@ -162,10 +168,13 @@ function createAuthContext({ allowedOrigins = [], getWss = () => null, getApiTok
 
   function isValidToken(token) {
     if (!token || typeof token !== 'string') return false;
-    const expiresAt = activeTokens.get(token);
+    const tokenHash = hashApiKey(token);
+    const expiresAt = activeTokens.get(tokenHash);
     if (!expiresAt) return false;
     if (Date.now() > expiresAt) {
-      activeTokens.delete(token);
+      activeTokens.delete(tokenHash);
+      const sessionsCol = getSessionsCollection();
+      if (sessionsCol) sessionsCol.deleteOne({ _id: tokenHash }).catch(() => {});
       return false;
     }
     return true;
@@ -217,6 +226,7 @@ function createAuthContext({ allowedOrigins = [], getWss = () => null, getApiTok
 
   function recordFailedLogin(ip) {
     const now = Date.now();
+    const loginAttemptsCol = getLoginAttemptsCollection();
     if (!loginAttemptsMap.has(ip) && loginAttemptsMap.size >= MAX_LOGIN_ATTEMPTS_MAP_SIZE) {
       const oldestKey = loginAttemptsMap.keys().next().value;
       if (oldestKey) loginAttemptsMap.delete(oldestKey);
@@ -231,26 +241,57 @@ function createAuthContext({ allowedOrigins = [], getWss = () => null, getApiTok
       record.count = 0;
     }
     loginAttemptsMap.set(ip, record);
+    if (loginAttemptsCol) {
+      loginAttemptsCol.updateOne(
+        { _id: ip },
+        { $set: { ...record, updatedAt: new Date(now) } },
+        { upsert: true }
+      ).catch(() => {});
+    }
+  }
+
+  function clearFailedLogins(ip) {
+    loginAttemptsMap.delete(ip);
+    const loginAttemptsCol = getLoginAttemptsCollection();
+    if (loginAttemptsCol) {
+      loginAttemptsCol.deleteOne({ _id: ip }).catch(() => {});
+    }
   }
 
   function issueSessionToken() {
     const now = Date.now();
+    const sessionsCol = getSessionsCollection();
     for (const [t, exp] of activeTokens.entries()) {
       if (now > exp) activeTokens.delete(t);
     }
     while (activeTokens.size >= MAX_ACTIVE_SESSIONS) {
-      const oldestToken = activeTokens.keys().next().value;
-      if (!oldestToken) break;
-      activeTokens.delete(oldestToken);
+      const oldestHash = activeTokens.keys().next().value;
+      if (!oldestHash) break;
+      activeTokens.delete(oldestHash);
+      if (sessionsCol) sessionsCol.deleteOne({ _id: oldestHash }).catch(() => {});
     }
     const sessionToken = crypto.randomBytes(32).toString('hex');
-    activeTokens.set(sessionToken, now + TOKEN_TTL_MS);
+    const tokenHash = hashApiKey(sessionToken);
+    const expiresAt = now + TOKEN_TTL_MS;
+    activeTokens.set(tokenHash, expiresAt);
+    if (sessionsCol) {
+      sessionsCol.updateOne(
+        { _id: tokenHash },
+        { $set: { tokenHash, createdAt: new Date(now), expiresAt: new Date(expiresAt) } },
+        { upsert: true }
+      ).catch(() => {});
+    }
     return sessionToken;
   }
 
   function revokeSession(token) {
     if (!token) return;
-    activeTokens.delete(token);
+    const tokenHash = hashApiKey(token);
+    activeTokens.delete(tokenHash);
+    const sessionsCol = getSessionsCollection();
+    if (sessionsCol) {
+      sessionsCol.deleteOne({ _id: tokenHash }).catch(() => {});
+    }
     const wss = getWss();
     if (wss && wss.clients) {
       wss.clients.forEach((client) => {
@@ -268,6 +309,10 @@ function createAuthContext({ allowedOrigins = [], getWss = () => null, getApiTok
 
   function revokeAllSessions() {
     activeTokens.clear();
+    const sessionsCol = getSessionsCollection();
+    if (sessionsCol) {
+      sessionsCol.deleteMany({}).catch(() => {});
+    }
     const wss = getWss();
     if (wss && wss.clients) {
       wss.clients.forEach((client) => {
@@ -278,6 +323,47 @@ function createAuthContext({ allowedOrigins = [], getWss = () => null, getApiTok
           client.close(4001, 'All sessions revoked');
         } catch (_) {}
       });
+    }
+  }
+
+  async function hydrateFromDb() {
+    const now = Date.now();
+    const sessionsCol = getSessionsCollection();
+    if (sessionsCol) {
+      try {
+        const docs = await sessionsCol
+          .find({ expiresAt: { $gt: new Date(now) } })
+          .sort({ expiresAt: 1 })
+          .limit(MAX_ACTIVE_SESSIONS)
+          .toArray();
+        for (const doc of docs) {
+          const hash = doc.tokenHash || doc._id;
+          const exp = new Date(doc.expiresAt).getTime();
+          if (hash && Number.isFinite(exp) && exp > now) {
+            activeTokens.set(hash, exp);
+          }
+        }
+      } catch (_) {}
+    }
+
+    const loginAttemptsCol = getLoginAttemptsCollection();
+    if (loginAttemptsCol) {
+      try {
+        const docs = await loginAttemptsCol.find({}).limit(MAX_LOGIN_ATTEMPTS_MAP_SIZE).toArray();
+        for (const doc of docs) {
+          const ip = doc._id;
+          const lastAttempt = doc.lastAttempt || doc.firstAttempt || now;
+          if (ip && now - lastAttempt <= LOCKOUT_RECORD_TTL_MS && !loginAttemptsMap.has(ip)) {
+            loginAttemptsMap.set(ip, {
+              count: doc.count || 0,
+              firstAttempt: doc.firstAttempt || now,
+              lastAttempt,
+              lockedUntil: doc.lockedUntil || null,
+              lockouts: doc.lockouts || 0,
+            });
+          }
+        }
+      } catch (_) {}
     }
   }
 
@@ -389,9 +475,11 @@ function createAuthContext({ allowedOrigins = [], getWss = () => null, getApiTok
     extractAuthToken,
     checkLoginRateLimit,
     recordFailedLogin,
+    clearFailedLogins,
     issueSessionToken,
     revokeSession,
     revokeAllSessions,
+    hydrateFromDb,
     requireAdminAuth,
     csrfMiddleware,
     apiAuthMiddleware,
