@@ -64,9 +64,12 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
-  // 1. Public healthcheck
+  // 1. Public healthcheck & strict CSP header
   const healthRes = await fetch(`${baseUrl}/api/health`);
   assert.equal(healthRes.status, 200);
+  const cspHeader = healthRes.headers.get('content-security-policy') || '';
+  assert.ok(cspHeader.includes("style-src 'self'"));
+  assert.ok(!cspHeader.includes("'unsafe-inline'"));
   const healthJson = await healthRes.json();
   assert.equal(healthJson.status, 'ok');
 
@@ -102,7 +105,7 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
       Cookie: cookiePair,
       Origin: 'https://evil.example',
     },
-    body: JSON.stringify({ enableRotation: false }),
+    body: JSON.stringify({ homeCoords: { lat: 40.4, lng: -3.7, label: 'Test' } }),
   });
   assert.equal(csrfRes.status, 403);
 
@@ -139,6 +142,16 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   assert.equal(clearRes.status, 200);
   const clearJson = await clearRes.json();
   assert.equal(clearJson.routerId, 'router-1');
+
+  // 8b. POST /api/webhooks/test requires auth and returns 400 when WEBHOOK_URL is unset
+  const unauthWebhookRes = await fetch(`${baseUrl}/api/webhooks/test`, { method: 'POST' });
+  assert.equal(unauthWebhookRes.status, 401);
+
+  const authWebhookRes = await fetch(`${baseUrl}/api/webhooks/test`, {
+    method: 'POST',
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(authWebhookRes.status, 400);
 
   // 9. WebSocket rejects unauthenticated and accepts valid cookie
   await new Promise((resolve) => {

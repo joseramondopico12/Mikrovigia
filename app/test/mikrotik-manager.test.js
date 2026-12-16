@@ -95,3 +95,20 @@ test('MikroTikService _processLogs preserva routerId (.id de RouterOS) y añade 
   assert.ok(captured[0].id.startsWith('sede2:'));
   mgr.stopAll();
 });
+
+test('MikroTikManager propaga setOnCriticalEvent desde MikroTikService hijos', () => {
+  const mgr = new MikroTikManager();
+  const events = [];
+  mgr.setOnCriticalEvent((ev) => events.push(ev));
+
+  const svc = mgr.upsertRouter('r1', { name: 'Casa', host: '' });
+  assert.equal(typeof svc._onCriticalEvent, 'function');
+
+  svc._onCriticalEvent({ type: 'WAN-IP-CHANGE', routerId: 'r1', oldIp: '198.51.100.1', newIp: '198.51.100.2' });
+  svc._onCriticalEvent({ type: 'NETWATCH-DOWN', routerId: 'r1', host: '1.1.1.1' });
+
+  assert.equal(events.length, 2);
+  assert.equal(events[0].type, 'WAN-IP-CHANGE');
+  assert.equal(events[1].type, 'NETWATCH-DOWN');
+  mgr.stopAll();
+});

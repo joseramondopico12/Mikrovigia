@@ -574,4 +574,6 @@ class MikroTikAPI {
   }
 }
 
+MikroTikAPI.checkCertMetadataWarnings = checkCertMetadataWarnings;
+
 module.exports = MikroTikAPI;
