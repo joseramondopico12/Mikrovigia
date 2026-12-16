@@ -182,10 +182,33 @@ test('aiReportService encrypts API key, redacts telemetry before AI call, restor
     deliverWebhook: true,
   });
 
+  assert.equal(updated.connectionMode, 'local');
+  assert.equal(updated.timeoutMs, 180000);
   assert.equal(updated.apiKeyConfigured, true);
   assert.equal(updated.apiKeyMask, '••••1234');
   assert.equal(updated.apiKey, undefined);
   assert.ok(deps.appSettings.ai.apiKeyEncrypted && typeof deps.appSettings.ai.apiKeyEncrypted === 'object');
+
+  // Switching to API provider adjusts connectionMode and default timeoutMs
+  const switchedToApi = await svc.updateConfig({
+    provider: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: 'gemini-2.5-flash',
+  });
+  assert.equal(switchedToApi.connectionMode, 'api');
+  assert.equal(switchedToApi.allowLocal, false);
+  assert.equal(switchedToApi.timeoutMs, 90000);
+
+  // Switch back to local Ollama with lightweight 3b model
+  const backToLocal = await svc.updateConfig({
+    connectionMode: 'local',
+    provider: 'ollama',
+    baseUrl: 'http://ollama:11434/v1',
+    model: 'qwen2.5:3b',
+  });
+  assert.equal(backToLocal.connectionMode, 'local');
+  assert.equal(backToLocal.allowLocal, true);
+  assert.equal(backToLocal.timeoutMs, 180000);
 
   const report = await svc.generateReport({ period: 'daily', trigger: 'manual' });
   assert.equal(capturedPrompts.length, 1);

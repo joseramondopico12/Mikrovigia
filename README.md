@@ -80,7 +80,8 @@ flowchart LR
 - **Estado del host:** Métricas de la VM o contenedor donde se ejecuta MikroVigia.
 
 ### 5. Informes IA (Fase 1 · Solo Lectura)
-- **Motores intercambiables:** Configura desde la UI o `.env` **Google Gemini**, **OpenAI**, **Ollama local** (en la red aislada `mikrovigia_backend`) o cualquier endpoint OpenAI-compatible.
+- **Selector dual API vs Local:** Cambia desde la propia pestaña *Informes IA* entre **Modo API** (**Google Gemini**, **OpenAI** o API OpenAI-compatible — 0 RAM extra en tu VM) y **Modo Local** (**Ollama**, **LM Studio**, **llama.cpp** en la VM o en otro equipo de tu LAN).
+- **Optimizado para VM sin GPU (16 GB RAM compartida):** El perfil opcional de Docker `local-ai` (`docker compose --profile local-ai up -d`) levanta `ollama` acotado a `4 GB` RAM / `2 CPUs` con `OLLAMA_KEEP_ALIVE=2m` para descargar el modelo ligero (`qwen2.5:3b`) de memoria en cuanto termina cada informe, y amplía el timeout a `180s`.
 - **Privacidad y seguridad:** Mantiene intacto el usuario `read,api` en MikroTik (sin ejecución de comandos), valida endpoints contra SSRF, cifra la API Key en disco con AES-256-GCM y permite anonimizar IPs, MACs y alias antes de enviar la telemetría.
 - **Informes diarios y semanales:** Programa generación automática diaria (24h) o semanal (7d) con deduplicación al reiniciar, consulta el visor estructurado (puntuación de salud, hallazgos, recomendaciones y descarga `.md`) y activa la entrega automática a `WEBHOOK_URL` (base extensible a Email/Telegram).
 

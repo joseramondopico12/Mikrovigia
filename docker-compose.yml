@@ -101,12 +101,14 @@ services:
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       - AI_ENABLED=${AI_ENABLED:-false}
+      - AI_CONNECTION_MODE=${AI_CONNECTION_MODE:-api}
       - AI_PROVIDER=${AI_PROVIDER:-gemini}
       - AI_BASE_URL=${AI_BASE_URL:-}
       - AI_API_KEY=${AI_API_KEY:-}
       - AI_MODEL=${AI_MODEL:-}
       - AI_REDACT_SENSITIVE=${AI_REDACT_SENSITIVE:-true}
       - AI_ALLOW_LOCAL_ENDPOINT=${AI_ALLOW_LOCAL_ENDPOINT:-false}
+      - AI_TIMEOUT_MS=${AI_TIMEOUT_MS:-}
       - AI_REPORT_SCHEDULE=${AI_REPORT_SCHEDULE:-off}
       - AI_REPORT_HOUR=${AI_REPORT_HOUR:-8}
       - AI_REPORT_DAY_OF_WEEK=${AI_REPORT_DAY_OF_WEEK:-1}
@@ -167,18 +169,27 @@ services:
           - db
 
   # ---------------------------------------------------------------------------
-  # 4. OPCIONAL: OLLAMA LOCAL (descomentar para ejecutar IA 100% on-premise)
+  # 4. OPCIONAL: OLLAMA LOCAL (Perfil "local-ai" - optimizado para VM CPU 16GB)
+  # Arranque bajo demanda: docker compose --profile local-ai up -d
   # ---------------------------------------------------------------------------
-  # ollama:
-  #   image: ollama/ollama:latest
-  #   container_name: mikrovigia-ollama
-  #   restart: unless-stopped
-  #   volumes:
-  #     - mikrovigia_ollama_data:/root/.ollama
-  #   networks:
-  #     mikrovigia_backend:
-  #       aliases:
-  #         - ollama
+  ollama:
+    image: ollama/ollama:latest
+    container_name: mikrovigia-ollama
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    mem_limit: 4g
+    cpus: 2.0
+    environment:
+      - TZ=${TZ:-Europe/Madrid}
+      - OLLAMA_KEEP_ALIVE=2m
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+    volumes:
+      - mikrovigia_ollama_data:/root/.ollama
+    networks:
+      mikrovigia_backend:
+        aliases:
+          - ollama
 
 volumes:
   mikrovigia_caddy_data:
@@ -189,8 +200,8 @@ volumes:
     driver: local
   mikrovigia_mongo_data:
     driver: local
-  # mikrovigia_ollama_data:
-  #   driver: local
+  mikrovigia_ollama_data:
+    driver: local
 
 networks:
   mikrovigia_frontend:

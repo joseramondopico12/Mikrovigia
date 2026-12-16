@@ -54,6 +54,13 @@ test('validateAiEndpoint blocks metadata/private IPs on cloud providers and allo
   });
   assert.equal(ollamaOk.valid, true);
   assert.equal(ollamaOk.baseUrl, 'http://ollama:11434/v1');
+
+  const localCustomOk = await validateAiEndpoint('http://192.168.88.50:1234/v1', {
+    provider: 'local_custom',
+    lookupImpl: privateLookup,
+  });
+  assert.equal(localCustomOk.valid, true);
+  assert.equal(localCustomOk.baseUrl, 'http://192.168.88.50:1234/v1');
 });
 
 test('createPrivacyRedactor redacts and restores IPs, MACs, and sensitive names without token collisions', () => {

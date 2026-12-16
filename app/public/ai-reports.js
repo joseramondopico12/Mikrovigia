@@ -42,13 +42,18 @@ export function initAiReports() {
   const aiActionFeedback = document.getElementById('aiActionFeedback');
 
   const aiConfigPanel = document.getElementById('aiConfigPanel');
+  const aiModeSwitcher = document.getElementById('aiModeSwitcher');
+  const aiModeHint = document.getElementById('aiModeHint');
+  const aiLocalDockerHelp = document.getElementById('aiLocalDockerHelp');
   const aiConfigForm = document.getElementById('aiConfigForm');
   const aiCfgEnabled = document.getElementById('aiCfgEnabled');
   const aiCfgProvider = document.getElementById('aiCfgProvider');
   const aiCfgModel = document.getElementById('aiCfgModel');
+  const aiModelChips = document.getElementById('aiModelChips');
   const aiCfgBaseUrl = document.getElementById('aiCfgBaseUrl');
   const aiCfgApiKey = document.getElementById('aiCfgApiKey');
   const aiCfgKeyStatus = document.getElementById('aiCfgKeyStatus');
+  const aiCfgTimeoutSec = document.getElementById('aiCfgTimeoutSec');
   const aiCfgSchedule = document.getElementById('aiCfgSchedule');
   const aiCfgHour = document.getElementById('aiCfgHour');
   const aiCfgDayOfWeek = document.getElementById('aiCfgDayOfWeek');
@@ -71,6 +76,7 @@ export function initAiReports() {
   let reportsCache = [];
   let selectedReportId = null;
   let activePeriodFilter = 'all';
+  let activeMode = 'api';
   let loadedOnce = false;
 
   function showFeedback(el, message, isError = false) {
@@ -107,13 +113,84 @@ export function initAiReports() {
     }
   }
 
+  function renderModelChips(providerKey) {
+    if (!aiModelChips) return;
+    const preset = currentConfig?.presets?.[providerKey];
+    const models = Array.isArray(preset?.recommendedModels) ? preset.recommendedModels : [];
+    if (models.length === 0) {
+      aiModelChips.innerHTML = '';
+      return;
+    }
+    aiModelChips.innerHTML = models.map((m) => `
+      <button type="button" class="ai-model-chip" data-model-name="${escapeHtml(m)}">${escapeHtml(m)}</button>
+    `).join('');
+  }
+
+  function applyProviderPreset(providerKey) {
+    const preset = currentConfig?.presets?.[providerKey];
+    if (!preset) return;
+    if (aiCfgBaseUrl) aiCfgBaseUrl.value = preset.baseUrl || '';
+    if (aiCfgModel) aiCfgModel.value = preset.defaultModel || '';
+    if (aiCfgRedact) aiCfgRedact.checked = Boolean(preset.defaultRedact);
+    if (aiCfgAllowLocal) aiCfgAllowLocal.checked = Boolean(preset.allowLocal);
+    if (aiCfgTimeoutSec) {
+      aiCfgTimeoutSec.value = String(Math.round((preset.defaultTimeoutMs || 90000) / 1000));
+    }
+    if (aiCfgKeyStatus && !currentConfig?.apiKeyConfigured) {
+      aiCfgKeyStatus.textContent = preset.requiresApiKey ? '(requerida)' : '(opcional en local)';
+    }
+    renderModelChips(providerKey);
+  }
+
+  function applyConnectionMode(mode, { applyPresetDefaults = false } = {}) {
+    activeMode = mode === 'local' ? 'local' : 'api';
+
+    if (aiModeSwitcher) {
+      aiModeSwitcher.querySelectorAll('.ai-mode-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-ai-mode') === activeMode);
+      });
+    }
+
+    if (aiModeHint) {
+      aiModeHint.textContent = activeMode === 'local'
+        ? 'Modo Local (VM sin GPU / 16 GB RAM): usa modelos ligeros 3B-4B (ej. qwen2.5:3b, ~2.5 GB RAM) y timeout ampliado a 180s. Ollama descarga el modelo de RAM a los 2 min de inactividad.'
+        : 'Modo API en la nube: consumo de RAM/CPU casi nulo en tu VM compartida. Se recomienda mantener activado el anonimizado de IPs/MACs/nombres.';
+    }
+
+    if (aiLocalDockerHelp) {
+      aiLocalDockerHelp.classList.toggle('hidden', activeMode !== 'local');
+    }
+
+    if (aiCfgProvider) {
+      let currentValidForMode = false;
+      let firstForMode = activeMode === 'local' ? 'ollama' : 'gemini';
+      Array.from(aiCfgProvider.options).forEach((opt) => {
+        const optMode = opt.getAttribute('data-provider-mode') || 'api';
+        const visible = optMode === activeMode;
+        opt.hidden = !visible;
+        opt.disabled = !visible;
+        if (visible && opt.value === aiCfgProvider.value) {
+          currentValidForMode = true;
+        }
+      });
+      if (!currentValidForMode) {
+        aiCfgProvider.value = firstForMode;
+      }
+      renderModelChips(aiCfgProvider.value);
+      if (applyPresetDefaults) {
+        applyProviderPreset(aiCfgProvider.value);
+      }
+    }
+  }
+
   function renderStatusHeader(cfg) {
     if (!cfg) return;
     const presetLabel = cfg.presets?.[cfg.provider]?.label || cfg.provider || 'Sin configurar';
+    const modeTag = cfg.connectionMode === 'local' ? '🏠 Local' : '☁️ API';
     if (aiMetaProvider) {
       aiMetaProvider.textContent = cfg.enabled
-        ? `Motor: ${presetLabel} (${cfg.model || '--'})`
-        : `Motor: Inactivo (${presetLabel})`;
+        ? `${modeTag}: ${presetLabel} (${cfg.model || '--'})`
+        : `${modeTag}: Inactivo (${presetLabel})`;
     }
     if (aiMetaSchedule) {
       let schedText = SCHEDULE_LABELS[cfg.schedule] || 'Desactivada';
@@ -139,12 +216,18 @@ export function initAiReports() {
     populateRouterSelects();
     renderStatusHeader(cfg);
 
+    const detectedMode = cfg.connectionMode || cfg.presets?.[cfg.provider]?.mode || 'api';
     if (aiCfgEnabled) aiCfgEnabled.checked = Boolean(cfg.enabled);
     if (aiCfgProvider) aiCfgProvider.value = cfg.provider || 'gemini';
+    applyConnectionMode(detectedMode, { applyPresetDefaults: false });
     if (aiCfgModel) aiCfgModel.value = cfg.model || '';
     if (aiCfgBaseUrl) aiCfgBaseUrl.value = cfg.baseUrl || '';
     if (aiCfgApiKey) aiCfgApiKey.value = '';
     if (aiCfgClearKey) aiCfgClearKey.checked = false;
+    if (aiCfgTimeoutSec) {
+      const sec = Math.round((Number(cfg.timeoutMs) || 90000) / 1000);
+      aiCfgTimeoutSec.value = String(Math.min(300, Math.max(15, sec)));
+    }
     if (aiCfgKeyStatus) {
       const preset = cfg.presets?.[cfg.provider];
       if (cfg.apiKeyConfigured) {
@@ -381,15 +464,19 @@ export function initAiReports() {
   }
 
   function readFormPayload() {
+    const rawSec = Number.parseInt(aiCfgTimeoutSec?.value || '90', 10);
+    const timeoutSec = Number.isInteger(rawSec) ? Math.min(300, Math.max(15, rawSec)) : 90;
     return {
       enabled: Boolean(aiCfgEnabled?.checked),
-      provider: aiCfgProvider?.value || 'gemini',
+      connectionMode: activeMode,
+      provider: aiCfgProvider?.value || (activeMode === 'local' ? 'ollama' : 'gemini'),
       model: aiCfgModel?.value.trim() || '',
       baseUrl: aiCfgBaseUrl?.value.trim() || '',
       apiKey: aiCfgApiKey?.value.trim() || '',
       clearApiKey: Boolean(aiCfgClearKey?.checked),
       redactSensitive: Boolean(aiCfgRedact?.checked),
-      allowLocal: Boolean(aiCfgAllowLocal?.checked),
+      allowLocal: activeMode === 'local' ? true : Boolean(aiCfgAllowLocal?.checked),
+      timeoutMs: timeoutSec * 1000,
       schedule: aiCfgSchedule?.value || 'off',
       scheduleHour: Number.parseInt(aiCfgHour?.value || '8', 10),
       scheduleDayOfWeek: Number.parseInt(aiCfgDayOfWeek?.value || '1', 10),
@@ -404,17 +491,29 @@ export function initAiReports() {
     });
   }
 
+  if (aiModeSwitcher) {
+    aiModeSwitcher.addEventListener('click', (e) => {
+      const btn = e.target.closest('.ai-mode-btn');
+      if (!btn) return;
+      const mode = btn.getAttribute('data-ai-mode');
+      if (mode && mode !== activeMode) {
+        applyConnectionMode(mode, { applyPresetDefaults: true });
+      }
+    });
+  }
+
   if (aiCfgProvider) {
     aiCfgProvider.addEventListener('change', () => {
-      const preset = currentConfig?.presets?.[aiCfgProvider.value];
-      if (!preset) return;
-      if (aiCfgBaseUrl) aiCfgBaseUrl.value = preset.baseUrl || '';
-      if (aiCfgModel) aiCfgModel.value = preset.defaultModel || '';
-      if (aiCfgRedact) aiCfgRedact.checked = Boolean(preset.defaultRedact);
-      if (aiCfgAllowLocal) aiCfgAllowLocal.checked = Boolean(preset.allowLocal);
-      if (aiCfgKeyStatus && !currentConfig?.apiKeyConfigured) {
-        aiCfgKeyStatus.textContent = preset.requiresApiKey ? '(requerida)' : '(opcional en local)';
-      }
+      applyProviderPreset(aiCfgProvider.value);
+    });
+  }
+
+  if (aiModelChips) {
+    aiModelChips.addEventListener('click', (e) => {
+      const chip = e.target.closest('.ai-model-chip');
+      if (!chip || !aiCfgModel) return;
+      const modelName = chip.getAttribute('data-model-name') || '';
+      if (modelName) aiCfgModel.value = modelName;
     });
   }
 

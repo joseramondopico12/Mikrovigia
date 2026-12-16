@@ -10,36 +10,59 @@ const {
 
 const AI_PROVIDER_PRESETS = Object.freeze({
   gemini: Object.freeze({
-    label: 'Google Gemini',
+    mode: 'api',
+    label: 'Google Gemini (API)',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     defaultModel: 'gemini-2.5-flash',
+    recommendedModels: ['gemini-2.5-flash', 'gemini-2.5-pro'],
     requiresApiKey: true,
     defaultRedact: true,
     allowLocal: false,
+    defaultTimeoutMs: 90000,
   }),
   openai: Object.freeze({
-    label: 'OpenAI',
+    mode: 'api',
+    label: 'OpenAI (API)',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
+    recommendedModels: ['gpt-4o-mini', 'gpt-4.1-mini'],
     requiresApiKey: true,
     defaultRedact: true,
     allowLocal: false,
+    defaultTimeoutMs: 90000,
+  }),
+  custom: Object.freeze({
+    mode: 'api',
+    label: 'API Externa OpenAI-Compatible (Groq / OpenRouter)',
+    baseUrl: '',
+    defaultModel: '',
+    recommendedModels: [],
+    requiresApiKey: false,
+    defaultRedact: true,
+    allowLocal: false,
+    defaultTimeoutMs: 90000,
   }),
   ollama: Object.freeze({
-    label: 'Ollama (Local)',
+    mode: 'local',
+    label: 'Ollama (Local en VM / LAN)',
     baseUrl: 'http://ollama:11434/v1',
-    defaultModel: 'qwen2.5:7b',
+    defaultModel: 'qwen2.5:3b',
+    recommendedModels: ['qwen2.5:3b', 'llama3.2:3b', 'gemma3:4b', 'qwen2.5:7b'],
     requiresApiKey: false,
     defaultRedact: false,
     allowLocal: true,
+    defaultTimeoutMs: 180000,
   }),
-  custom: Object.freeze({
-    label: 'OpenAI-Compatible',
-    baseUrl: '',
+  local_custom: Object.freeze({
+    mode: 'local',
+    label: 'Servidor Local OpenAI-Compatible (LM Studio / llama.cpp / vLLM)',
+    baseUrl: 'http://host.docker.internal:1234/v1',
     defaultModel: '',
+    recommendedModels: ['qwen2.5:3b', 'llama3.2:3b'],
     requiresApiKey: false,
-    defaultRedact: true,
+    defaultRedact: false,
     allowLocal: true,
+    defaultTimeoutMs: 180000,
   }),
 });
 
@@ -94,7 +117,11 @@ async function validateAiEndpoint(baseUrl, {
 
   const normalizedProvider = AI_PROVIDER_PRESETS[provider] ? provider : 'custom';
   const isCloudStrict = normalizedProvider === 'gemini' || normalizedProvider === 'openai';
-  const localPermitted = !isCloudStrict && (normalizedProvider === 'ollama' || Boolean(allowLocal));
+  const localPermitted = !isCloudStrict && (
+    normalizedProvider === 'ollama' ||
+    normalizedProvider === 'local_custom' ||
+    Boolean(allowLocal)
+  );
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return { valid: false, reason: 'El endpoint IA solo permite protocolos http o https.' };
@@ -406,6 +433,14 @@ function createAiClient({ fetchImpl = fetch, lookupImpl = dns.lookup } = {}) {
   }
 
   async function testConnection(config = {}) {
+    const normalizedProvider = AI_PROVIDER_PRESETS[config.provider] ? config.provider : 'custom';
+    const preset = AI_PROVIDER_PRESETS[normalizedProvider];
+    const isLocal = normalizedProvider === 'ollama' || normalizedProvider === 'local_custom' || Boolean(config.allowLocal);
+    const requestedTimeout = Number(config.timeoutMs);
+    const testTimeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+      ? Math.min(requestedTimeout, isLocal ? 60000 : 25000)
+      : (isLocal || preset?.allowLocal ? 60000 : 20000);
+
     const result = await chatCompletion({
       ...config,
       messages: [
@@ -414,7 +449,7 @@ function createAiClient({ fetchImpl = fetch, lookupImpl = dns.lookup } = {}) {
       ],
       temperature: 0,
       maxTokens: 32,
-      timeoutMs: 20000,
+      timeoutMs: testTimeoutMs,
       responseFormatJson: false,
     });
 

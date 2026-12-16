@@ -1098,7 +1098,7 @@
         <div class="mv-flex-between mv-gap-10 mv-flex-wrap mv-mb-12">
           <div>
             <h4 class="mv-m-0">⚙️ Configuración del Motor IA y Programación</h4>
-            <span class="muted mv-text-sm">Compatible con Gemini, OpenAI, Ollama (local) o cualquier endpoint OpenAI-compatible.</span>
+            <span class="muted mv-text-sm">Elige entre conexión por API en la nube (0 RAM extra en tu VM) o motor local en tu VM/LAN.</span>
           </div>
           <label class="iface-toggle-label">
             <input type="checkbox" id="aiCfgEnabled" />
@@ -1106,20 +1106,34 @@
           </label>
         </div>
 
+        <div class="ai-mode-switcher" id="aiModeSwitcher" role="group" aria-label="Modo de conexión IA">
+          <button type="button" class="ai-mode-btn active" data-ai-mode="api">
+            <span class="ai-mode-title">☁️ Conexión por API (Nube)</span>
+            <span class="ai-mode-desc">0 RAM extra en tu VM · Gemini, OpenAI o compatible</span>
+          </button>
+          <button type="button" class="ai-mode-btn" data-ai-mode="local">
+            <span class="ai-mode-title">🏠 Conexión Local (VM / LAN)</span>
+            <span class="ai-mode-desc">100% privada · Ollama, LM Studio o llama.cpp en CPU</span>
+          </button>
+        </div>
+        <div class="ai-mode-hint" id="aiModeHint"></div>
+
         <form id="aiConfigForm" class="ai-config-grid">
           <div class="ai-field">
             <label for="aiCfgProvider">Proveedor IA</label>
             <select id="aiCfgProvider" class="form-input">
-              <option value="gemini">Google Gemini (API)</option>
-              <option value="openai">OpenAI (API)</option>
-              <option value="ollama">Ollama (100% Local)</option>
-              <option value="custom">OpenAI-Compatible (Personalizado)</option>
+              <option value="gemini" data-provider-mode="api">Google Gemini (API)</option>
+              <option value="openai" data-provider-mode="api">OpenAI (API)</option>
+              <option value="custom" data-provider-mode="api">API Externa OpenAI-Compatible (Groq / OpenRouter)</option>
+              <option value="ollama" data-provider-mode="local">Ollama (Local en VM / LAN)</option>
+              <option value="local_custom" data-provider-mode="local">Servidor Local OpenAI-Compatible (LM Studio / llama.cpp)</option>
             </select>
           </div>
 
           <div class="ai-field">
             <label for="aiCfgModel">Modelo</label>
-            <input type="text" id="aiCfgModel" class="form-input" placeholder="gemini-2.5-flash / qwen2.5:7b" />
+            <input type="text" id="aiCfgModel" class="form-input" placeholder="gemini-2.5-flash / qwen2.5:3b" />
+            <div class="ai-model-chips" id="aiModelChips"></div>
           </div>
 
           <div class="ai-field ai-field-wide">
@@ -1130,6 +1144,11 @@
           <div class="ai-field">
             <label for="aiCfgApiKey">API Key <span class="muted" id="aiCfgKeyStatus">(no requerida en local)</span></label>
             <input type="password" id="aiCfgApiKey" class="form-input" placeholder="Introduce nueva clave o deja vacío para conservar" autocomplete="off" />
+          </div>
+
+          <div class="ai-field">
+            <label for="aiCfgTimeoutSec">Timeout IA (seg)</label>
+            <input type="number" id="aiCfgTimeoutSec" class="form-input" min="15" max="300" value="90" />
           </div>
 
           <div class="ai-field">
@@ -1191,6 +1210,15 @@
             <button type="submit" class="btn btn-primary" id="btnAiSaveConfig">💾 Guardar Configuración</button>
           </div>
         </form>
+
+        <details class="cfg-help-details hidden" id="aiLocalDockerHelp">
+          <summary class="cfg-help-summary">🖥️ Guía rápida: ejecutar Ollama en tu VM sin GPU (16 GB RAM compartida)</summary>
+          <div class="cfg-help-box">
+            <p class="cfg-help-intro">Levanta el perfil opcional <code>local-ai</code> (limitado a 4 GB RAM / 2 CPUs y con <code>OLLAMA_KEEP_ALIVE=2m</code> para descargar el modelo de RAM tras 2 min inactivo):</p>
+            <pre class="cfg-help-pre">docker compose --profile local-ai up -d
+docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
+          </div>
+        </details>
         <div id="aiConfigFeedback" class="ai-feedback hidden" role="status"></div>
       </div>
 

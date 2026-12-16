@@ -10,9 +10,12 @@ const {
 } = require('./ai-client');
 
 const VALID_PROVIDERS = new Set(Object.keys(AI_PROVIDER_PRESETS));
+const VALID_CONNECTION_MODES = new Set(['api', 'local']);
 const VALID_SCHEDULES = new Set(['off', 'daily', 'weekly', 'both']);
 const MAX_IN_MEMORY_REPORTS = 30;
 const AI_KEY_AAD = 'ai_provider_key';
+const MIN_TIMEOUT_MS = 15000;
+const MAX_TIMEOUT_MS = 300000;
 
 function sanitizeUntrustedLogText(text, maxLen = 120) {
   return String(text || '')
@@ -147,18 +150,23 @@ function createAiReportService({
     const rawProvider = String(env.AI_PROVIDER || 'gemini').trim().toLowerCase();
     const envProvider = VALID_PROVIDERS.has(rawProvider) ? rawProvider : 'gemini';
     const preset = AI_PROVIDER_PRESETS[envProvider];
+    const rawMode = String(env.AI_CONNECTION_MODE || '').trim().toLowerCase();
+    const envMode = VALID_CONNECTION_MODES.has(rawMode) ? rawMode : (preset.mode || 'api');
+    const envTimeoutMs = parseIntRange(env.AI_TIMEOUT_MS, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, preset.defaultTimeoutMs || 90000);
     const rawSchedule = String(env.AI_REPORT_SCHEDULE || 'off').trim().toLowerCase();
     const envSchedule = VALID_SCHEDULES.has(rawSchedule) ? rawSchedule : 'off';
 
     if (!settings.ai || typeof settings.ai !== 'object') {
       settings.ai = {
         enabled: parseEnvBool(env.AI_ENABLED, false),
+        connectionMode: envMode,
         provider: envProvider,
         baseUrl: String(env.AI_BASE_URL || preset.baseUrl || '').trim(),
         model: String(env.AI_MODEL || preset.defaultModel || '').trim(),
         apiKeyEncrypted: '',
         redactSensitive: parseEnvBool(env.AI_REDACT_SENSITIVE, preset.defaultRedact),
-        allowLocal: parseEnvBool(env.AI_ALLOW_LOCAL_ENDPOINT, preset.allowLocal),
+        allowLocal: envMode === 'local' ? true : parseEnvBool(env.AI_ALLOW_LOCAL_ENDPOINT, preset.allowLocal),
+        timeoutMs: envTimeoutMs,
         schedule: envSchedule,
         scheduleHour: parseIntRange(env.AI_REPORT_HOUR, 0, 23, 8),
         scheduleDayOfWeek: parseIntRange(env.AI_REPORT_DAY_OF_WEEK, 0, 6, 1),
@@ -169,16 +177,26 @@ function createAiReportService({
     } else {
       const p = VALID_PROVIDERS.has(settings.ai.provider) ? settings.ai.provider : envProvider;
       const pPreset = AI_PROVIDER_PRESETS[p];
+      const storedMode = VALID_CONNECTION_MODES.has(settings.ai.connectionMode)
+        ? settings.ai.connectionMode
+        : (pPreset.mode || 'api');
       settings.ai.provider = p;
+      settings.ai.connectionMode = (p === 'gemini' || p === 'openai') ? 'api' : storedMode;
       settings.ai.enabled = Boolean(settings.ai.enabled);
       settings.ai.baseUrl = String(settings.ai.baseUrl ?? pPreset.baseUrl ?? '').trim();
       settings.ai.model = String(settings.ai.model ?? pPreset.defaultModel ?? '').trim();
       settings.ai.redactSensitive = settings.ai.redactSensitive !== undefined
         ? Boolean(settings.ai.redactSensitive)
         : pPreset.defaultRedact;
-      settings.ai.allowLocal = settings.ai.allowLocal !== undefined
-        ? Boolean(settings.ai.allowLocal)
-        : pPreset.allowLocal;
+      settings.ai.allowLocal = settings.ai.connectionMode === 'local'
+        ? true
+        : (settings.ai.allowLocal !== undefined ? Boolean(settings.ai.allowLocal) : pPreset.allowLocal);
+      settings.ai.timeoutMs = parseIntRange(
+        settings.ai.timeoutMs,
+        MIN_TIMEOUT_MS,
+        MAX_TIMEOUT_MS,
+        pPreset.defaultTimeoutMs || 90000
+      );
       settings.ai.schedule = VALID_SCHEDULES.has(settings.ai.schedule) ? settings.ai.schedule : 'off';
       settings.ai.scheduleHour = parseIntRange(settings.ai.scheduleHour, 0, 23, 8);
       settings.ai.scheduleDayOfWeek = parseIntRange(settings.ai.scheduleDayOfWeek, 0, 6, 1);
@@ -214,6 +232,7 @@ function createAiReportService({
     const plainKey = resolveApiKey(cfg);
     return {
       enabled: cfg.enabled,
+      connectionMode: cfg.connectionMode,
       provider: cfg.provider,
       baseUrl: cfg.baseUrl,
       model: cfg.model,
@@ -221,6 +240,7 @@ function createAiReportService({
       apiKeyMask: plainKey ? maskSecret(plainKey) : '',
       redactSensitive: cfg.redactSensitive,
       allowLocal: cfg.allowLocal,
+      timeoutMs: cfg.timeoutMs,
       schedule: cfg.schedule,
       scheduleHour: cfg.scheduleHour,
       scheduleDayOfWeek: cfg.scheduleDayOfWeek,
@@ -238,8 +258,10 @@ function createAiReportService({
     const cfg = ensureConfigState();
     return {
       enabled: cfg.enabled,
+      connectionMode: cfg.connectionMode,
       provider: cfg.provider,
       model: cfg.model,
+      timeoutMs: cfg.timeoutMs,
       schedule: cfg.schedule,
       schedulerActive: Boolean(schedulerTimer),
       nextScheduledRun: computeNextScheduledRun(cfg),
@@ -260,6 +282,26 @@ function createAiReportService({
     }
     const preset = AI_PROVIDER_PRESETS[nextProvider];
 
+    let nextMode;
+    if (patch.connectionMode !== undefined) {
+      const requestedMode = String(patch.connectionMode).trim().toLowerCase();
+      if (!VALID_CONNECTION_MODES.has(requestedMode)) {
+        throw new Error('Modo de conexion IA invalido (api o local).');
+      }
+      nextMode = requestedMode;
+    } else if (patch.provider !== undefined && patch.provider !== cfg.provider) {
+      nextMode = preset.mode || 'api';
+    } else {
+      nextMode = cfg.connectionMode || preset.mode || 'api';
+    }
+
+    if (nextProvider === 'gemini' || nextProvider === 'openai') {
+      nextMode = 'api';
+    } else if (nextProvider === 'ollama' || nextProvider === 'local_custom') {
+      nextMode = 'local';
+    }
+
+    const modeChanged = nextMode !== cfg.connectionMode;
     const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : cfg.enabled;
     const nextBaseUrl = patch.baseUrl !== undefined
       ? String(patch.baseUrl).trim().slice(0, 300)
@@ -268,9 +310,19 @@ function createAiReportService({
       ? String(patch.model).trim().slice(0, 120)
       : (cfg.model || preset.defaultModel);
     const nextRedact = patch.redactSensitive !== undefined ? Boolean(patch.redactSensitive) : cfg.redactSensitive;
-    const nextAllowLocal = patch.allowLocal !== undefined
-      ? Boolean(patch.allowLocal)
-      : (nextProvider === 'ollama' ? true : cfg.allowLocal);
+    const nextAllowLocal = nextMode === 'local'
+      ? true
+      : (nextProvider === 'gemini' || nextProvider === 'openai'
+        ? false
+        : (patch.allowLocal !== undefined ? Boolean(patch.allowLocal) : cfg.allowLocal));
+
+    const rawTimeoutMs = patch.timeoutMs !== undefined
+      ? Number(patch.timeoutMs)
+      : (modeChanged ? (preset.defaultTimeoutMs || (nextMode === 'local' ? 180000 : 90000)) : cfg.timeoutMs);
+    if (!Number.isFinite(rawTimeoutMs) || rawTimeoutMs < MIN_TIMEOUT_MS || rawTimeoutMs > MAX_TIMEOUT_MS) {
+      throw new Error(`El timeout IA debe estar entre ${MIN_TIMEOUT_MS / 1000}s y ${MAX_TIMEOUT_MS / 1000}s.`);
+    }
+    const nextTimeoutMs = Math.round(rawTimeoutMs);
 
     const nextSchedule = patch.schedule !== undefined
       ? String(patch.schedule).trim().toLowerCase()
@@ -325,11 +377,13 @@ function createAiReportService({
     }
 
     cfg.enabled = nextEnabled;
+    cfg.connectionMode = nextMode;
     cfg.provider = nextProvider;
     cfg.baseUrl = nextBaseUrl;
     cfg.model = nextModel;
     cfg.redactSensitive = nextRedact;
     cfg.allowLocal = nextAllowLocal;
+    cfg.timeoutMs = nextTimeoutMs;
     cfg.schedule = nextSchedule;
     cfg.scheduleHour = rawHour;
     cfg.scheduleDayOfWeek = rawDow;
@@ -339,6 +393,7 @@ function createAiReportService({
     saveSettingsToDisk();
     auditLog('ai_config_updated', {
       enabled: cfg.enabled,
+      connectionMode: cfg.connectionMode,
       provider: cfg.provider,
       model: cfg.model,
       schedule: cfg.schedule,
@@ -354,9 +409,18 @@ function createAiReportService({
       ? String(overrideConfig.provider).toLowerCase()
       : cfg.provider;
     const preset = AI_PROVIDER_PRESETS[provider];
+    const mode = overrideConfig.connectionMode && VALID_CONNECTION_MODES.has(String(overrideConfig.connectionMode).toLowerCase())
+      ? String(overrideConfig.connectionMode).toLowerCase()
+      : (preset.mode || cfg.connectionMode || 'api');
     const baseUrl = overrideConfig.baseUrl !== undefined ? String(overrideConfig.baseUrl).trim() : (cfg.baseUrl || preset.baseUrl);
     const model = overrideConfig.model !== undefined ? String(overrideConfig.model).trim() : (cfg.model || preset.defaultModel);
-    const allowLocal = overrideConfig.allowLocal !== undefined ? Boolean(overrideConfig.allowLocal) : (cfg.allowLocal || preset.allowLocal);
+    const allowLocal = mode === 'local'
+      ? true
+      : (overrideConfig.allowLocal !== undefined ? Boolean(overrideConfig.allowLocal) : (cfg.allowLocal || preset.allowLocal));
+    const requestedTimeout = Number(overrideConfig.timeoutMs ?? cfg.timeoutMs ?? preset.defaultTimeoutMs);
+    const timeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+      ? Math.min(requestedTimeout, mode === 'local' ? 60000 : 25000)
+      : (mode === 'local' ? 60000 : 25000);
     const apiKey = typeof overrideConfig.apiKey === 'string' && overrideConfig.apiKey.trim()
       ? overrideConfig.apiKey.trim()
       : resolveApiKey(cfg);
@@ -367,6 +431,7 @@ function createAiReportService({
       apiKey,
       model,
       allowLocal,
+      timeoutMs,
     });
   }
 
@@ -709,7 +774,7 @@ function createAiReportService({
       messages,
       temperature: 0.2,
       maxTokens: 2400,
-      timeoutMs: 90000,
+      timeoutMs: cfg.timeoutMs || preset.defaultTimeoutMs || 90000,
       responseFormatJson: true,
       allowLocal: cfg.allowLocal || preset.allowLocal,
     });
