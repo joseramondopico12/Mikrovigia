@@ -125,12 +125,37 @@ function createWebhookNotifier({
     });
   }
 
+  async function sendAiReport(report) {
+    if (!rawUrl) {
+      return { ok: false, status: 400, error: 'WEBHOOK_URL no configurada.' };
+    }
+    if (!report || typeof report !== 'object') {
+      return { ok: false, status: 400, error: 'Informe IA invalido para entrega webhook.' };
+    }
+    return deliverPayload('AI-REPORT', {
+      type: 'AI-REPORT',
+      reportId: report.id || report._id || null,
+      period: report.period || 'daily',
+      trigger: report.trigger || 'manual',
+      routerId: report.routerId || 'all',
+      severity: report.severity || 'ok',
+      healthScore: report.healthScore ?? null,
+      headline: report.headline || '',
+      executiveSummary: report.executiveSummary || '',
+      findingsCount: Array.isArray(report.findings) ? report.findings.length : 0,
+      recommendationsCount: Array.isArray(report.recommendations) ? report.recommendations.length : 0,
+      markdownReport: report.markdownReport || '',
+      createdAt: report.createdAt ? new Date(report.createdAt).toISOString() : new Date().toISOString(),
+    });
+  }
+
   return {
     isEnabled: () => Boolean(rawUrl),
     hasSecret: () => Boolean(secret),
     validateWebhookTarget,
     notify,
     sendTest,
+    sendAiReport,
   };
 }
 

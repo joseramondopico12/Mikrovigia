@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v2.2 — Centro de Monitorización MikroTik API</title>
+  <title>MikroVigia v3.0 — Centro de Monitorización MikroTik API + IA</title>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css"/>
   <script src="vendor/leaflet/leaflet.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -39,7 +39,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v2.1</span></h1>
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">v3.0</span></h1>
           <p class="subtitle">Equipos, Tráfico, Radar y Logs vía API MikroTik</p>
         </div>
       </div>
@@ -102,7 +102,7 @@
       </div>
     </header>
 
-    <!-- Barra de Navegacion Principal (4 Pestanas Unificadas) -->
+    <!-- Barra de Navegacion Principal (5 Pestanas Unificadas) -->
     <nav class="main-tabs-bar" id="mainTabsBar" role="tablist">
       <button type="button" class="main-tab active" data-tab="overview" role="tab" aria-selected="true">
         <span class="tab-icon">🌐</span>
@@ -122,6 +122,11 @@
         <span class="tab-icon">📜</span>
         <span>Logs &amp; Sistema</span>
         <span class="tab-badge" id="tabBadgeLogs">0</span>
+      </button>
+      <button type="button" class="main-tab" data-tab="ai" role="tab" aria-selected="false">
+        <span class="tab-icon">🤖</span>
+        <span>Informes IA</span>
+        <span class="tab-badge" id="tabBadgeAi">0</span>
       </button>
     </nav>
 
@@ -1052,8 +1057,167 @@
       </main>
     </section>
 
+    <!-- =================================================================== -->
+    <!-- PESTANA 5: INFORMES IA (FASE 1 - SOLO LECTURA)                      -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-ai" data-tab-panel="ai">
+      <div class="panel-card ai-header-card">
+        <div class="ai-header-top">
+          <div>
+            <div class="ai-title-row">
+              <h3 class="mv-m-0">🤖 Informes Inteligentes (IA)</h3>
+              <span class="ai-phase-pill">Fase 1 · Solo Lectura</span>
+            </div>
+            <p class="muted mv-text-sm mv-mt-4" id="aiStatusSubtitle">
+              Analiza logs, flota y métricas en modo solo lectura para generar informes diarios o semanales sin tocar tu MikroTik.
+            </p>
+            <div class="ai-status-meta mv-mt-6" id="aiStatusMeta">
+              <span class="ai-meta-chip" id="aiMetaProvider">Proveedor: Sin configurar</span>
+              <span class="ai-meta-chip" id="aiMetaSchedule">Programación: Desactivada</span>
+              <span class="ai-meta-chip" id="aiMetaNextRun">Próximo informe: --</span>
+            </div>
+          </div>
+
+          <div class="ai-header-controls">
+            <select id="aiGeneratePeriod" class="time-select" aria-label="Periodo del informe IA">
+              <option value="daily">📅 Informe Diario (24h)</option>
+              <option value="weekly">🗓️ Informe Semanal (7d)</option>
+            </select>
+            <select id="aiGenerateRouter" class="time-select" aria-label="Ámbito del router para el informe IA">
+              <option value="all">🛰️ Toda la Flota</option>
+            </select>
+            <button type="button" class="btn btn-primary" id="btnAiGenerateNow">✨ Generar Informe Ahora</button>
+            <button type="button" class="btn btn-secondary" id="btnAiToggleConfig">⚙️ Configurar IA</button>
+          </div>
+        </div>
+        <div id="aiActionFeedback" class="ai-feedback hidden" role="status"></div>
+      </div>
+
+      <!-- Panel de Configuracion IA (plegable) -->
+      <div class="panel-card ai-config-panel hidden" id="aiConfigPanel">
+        <div class="mv-flex-between mv-gap-10 mv-flex-wrap mv-mb-12">
+          <div>
+            <h4 class="mv-m-0">⚙️ Configuración del Motor IA y Programación</h4>
+            <span class="muted mv-text-sm">Compatible con Gemini, OpenAI, Ollama (local) o cualquier endpoint OpenAI-compatible.</span>
+          </div>
+          <label class="iface-toggle-label">
+            <input type="checkbox" id="aiCfgEnabled" />
+            <span>Activar motor IA</span>
+          </label>
+        </div>
+
+        <form id="aiConfigForm" class="ai-config-grid">
+          <div class="ai-field">
+            <label for="aiCfgProvider">Proveedor IA</label>
+            <select id="aiCfgProvider" class="form-input">
+              <option value="gemini">Google Gemini (API)</option>
+              <option value="openai">OpenAI (API)</option>
+              <option value="ollama">Ollama (100% Local)</option>
+              <option value="custom">OpenAI-Compatible (Personalizado)</option>
+            </select>
+          </div>
+
+          <div class="ai-field">
+            <label for="aiCfgModel">Modelo</label>
+            <input type="text" id="aiCfgModel" class="form-input" placeholder="gemini-2.5-flash / qwen2.5:7b" />
+          </div>
+
+          <div class="ai-field ai-field-wide">
+            <label for="aiCfgBaseUrl">URL Base (OpenAI-compatible)</label>
+            <input type="url" id="aiCfgBaseUrl" class="form-input" placeholder="https://generativelanguage.googleapis.com/v1beta/openai" />
+          </div>
+
+          <div class="ai-field">
+            <label for="aiCfgApiKey">API Key <span class="muted" id="aiCfgKeyStatus">(no requerida en local)</span></label>
+            <input type="password" id="aiCfgApiKey" class="form-input" placeholder="Introduce nueva clave o deja vacío para conservar" autocomplete="off" />
+          </div>
+
+          <div class="ai-field">
+            <label for="aiCfgSchedule">Programación automática</label>
+            <select id="aiCfgSchedule" class="form-input">
+              <option value="off">Desactivada (solo manual)</option>
+              <option value="daily">Diaria (cada 24h)</option>
+              <option value="weekly">Semanal (cada 7 días)</option>
+              <option value="both">Diaria + Semanal</option>
+            </select>
+          </div>
+
+          <div class="ai-field">
+            <label for="aiCfgHour">Hora de envío (0-23h)</label>
+            <input type="number" id="aiCfgHour" class="form-input" min="0" max="23" value="8" />
+          </div>
+
+          <div class="ai-field">
+            <label for="aiCfgDayOfWeek">Día informe semanal</label>
+            <select id="aiCfgDayOfWeek" class="form-input">
+              <option value="1">Lunes</option>
+              <option value="2">Martes</option>
+              <option value="3">Miércoles</option>
+              <option value="4">Jueves</option>
+              <option value="5">Viernes</option>
+              <option value="6">Sábado</option>
+              <option value="0">Domingo</option>
+            </select>
+          </div>
+
+          <div class="ai-field">
+            <label for="aiCfgTargetRouter">Ámbito programado</label>
+            <select id="aiCfgTargetRouter" class="form-input">
+              <option value="all">Toda la Flota</option>
+            </select>
+          </div>
+
+          <div class="ai-field ai-field-checks">
+            <label class="iface-toggle-label">
+              <input type="checkbox" id="aiCfgRedact" checked />
+              <span>Anonimizar IPs, MACs y nombres de equipos antes de enviar a la IA</span>
+            </label>
+            <label class="iface-toggle-label">
+              <input type="checkbox" id="aiCfgAllowLocal" />
+              <span>Permitir endpoint en red local / Docker (Ollama / vLLM)</span>
+            </label>
+            <label class="iface-toggle-label">
+              <input type="checkbox" id="aiCfgDeliverWebhook" />
+              <span>Entregar informe por Webhook (<code>WEBHOOK_URL</code>) al generarse <span class="muted">(Email/Telegram próximamente)</span></span>
+            </label>
+            <label class="iface-toggle-label">
+              <input type="checkbox" id="aiCfgClearKey" />
+              <span>Borrar API Key guardada</span>
+            </label>
+          </div>
+
+          <div class="ai-config-actions">
+            <button type="button" class="btn btn-secondary" id="btnAiTestConn">🔌 Probar Conexión</button>
+            <button type="submit" class="btn btn-primary" id="btnAiSaveConfig">💾 Guardar Configuración</button>
+          </div>
+        </form>
+        <div id="aiConfigFeedback" class="ai-feedback hidden" role="status"></div>
+      </div>
+
+      <!-- Grid principal: Lista de informes + Detalle -->
+      <div class="ai-reports-grid">
+        <div class="panel-card ai-list-card">
+          <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
+            <h4 class="mv-m-0">📚 Historial de Informes</h4>
+            <div class="ai-period-tabs" id="aiPeriodFilter">
+              <button type="button" class="chip active" data-period="all">Todos</button>
+              <button type="button" class="chip" data-period="daily">Diarios</button>
+              <button type="button" class="chip" data-period="weekly">Semanales</button>
+            </div>
+          </div>
+          <div id="aiReportsList" class="ai-reports-list">
+            <div class="empty-placeholder">Todavía no hay informes generados. Pulsa "Generar Informe Ahora" o activa la programación diaria/semanal.</div>
+          </div>
+        </div>
+
+        <div class="panel-card ai-detail-card" id="aiReportDetail">
+          <div class="empty-placeholder">Selecciona un informe de la lista para ver el diagnóstico completo, hallazgos y recomendaciones de solo lectura.</div>
+        </div>
+      </div>
+    </section>
+
     <footer class="footer">
-      <span>MikroVigia v2.3 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
+      <span>MikroVigia v3.0 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
     </footer>
   </div>
 

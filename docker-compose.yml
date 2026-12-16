@@ -12,7 +12,7 @@ services:
     build:
       context: ./proxy
       dockerfile: Dockerfile
-    image: mikrovigia_proxy:2.3.0
+    image: mikrovigia_proxy:3.0.0
     container_name: mikrovigia-proxy
     user: "1000:1000"
     restart: unless-stopped
@@ -51,13 +51,13 @@ services:
           - proxy
 
   # ---------------------------------------------------------------------------
-  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v2.3.0 - API MikroTik Hardened)
+  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v3.0.0 - API MikroTik + IA)
   # ---------------------------------------------------------------------------
   mikrovigia-ui:
     build:
       context: ./app
       dockerfile: Dockerfile
-    image: mikrovigia_ui:2.3.0
+    image: mikrovigia_ui:3.0.0
     container_name: mikrovigia-ui
     restart: unless-stopped
     read_only: true
@@ -100,6 +100,18 @@ services:
       - WEBHOOK_EVENTS=${WEBHOOK_EVENTS:-}
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      - AI_ENABLED=${AI_ENABLED:-false}
+      - AI_PROVIDER=${AI_PROVIDER:-gemini}
+      - AI_BASE_URL=${AI_BASE_URL:-}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-}
+      - AI_REDACT_SENSITIVE=${AI_REDACT_SENSITIVE:-true}
+      - AI_ALLOW_LOCAL_ENDPOINT=${AI_ALLOW_LOCAL_ENDPOINT:-false}
+      - AI_REPORT_SCHEDULE=${AI_REPORT_SCHEDULE:-off}
+      - AI_REPORT_HOUR=${AI_REPORT_HOUR:-8}
+      - AI_REPORT_DAY_OF_WEEK=${AI_REPORT_DAY_OF_WEEK:-1}
+      - AI_REPORT_ROUTER_ID=${AI_REPORT_ROUTER_ID:-all}
+      - AI_REPORT_DELIVER_WEBHOOK=${AI_REPORT_DELIVER_WEBHOOK:-false}
       - TZ=${TZ:-Europe/Madrid}
     volumes:
       - mikrovigia_data:/app/data
@@ -154,6 +166,20 @@ services:
         aliases:
           - db
 
+  # ---------------------------------------------------------------------------
+  # 4. OPCIONAL: OLLAMA LOCAL (descomentar para ejecutar IA 100% on-premise)
+  # ---------------------------------------------------------------------------
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   container_name: mikrovigia-ollama
+  #   restart: unless-stopped
+  #   volumes:
+  #     - mikrovigia_ollama_data:/root/.ollama
+  #   networks:
+  #     mikrovigia_backend:
+  #       aliases:
+  #         - ollama
+
 volumes:
   mikrovigia_caddy_data:
     driver: local
@@ -163,6 +189,8 @@ volumes:
     driver: local
   mikrovigia_mongo_data:
     driver: local
+  # mikrovigia_ollama_data:
+  #   driver: local
 
 networks:
   mikrovigia_frontend:

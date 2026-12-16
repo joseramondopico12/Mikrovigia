@@ -64,6 +64,8 @@ function getRequiredScopeForRequest(req) {
     reqPath === '/mikrotik/traffic' ||
     reqPath === '/mikrotik/device-traffic' ||
     reqPath === '/mikrotik/metrics-history' ||
+    reqPath === '/ai/reports' ||
+    reqPath.startsWith('/ai/reports/') ||
     reqPath === '/health/deep'
   ) {
     return 'read:stats';
@@ -71,7 +73,7 @@ function getRequiredScopeForRequest(req) {
   if (reqPath === '/logs' || reqPath === '/history' || reqPath.startsWith('/geoip/')) {
     return 'read:logs';
   }
-  if (reqPath === '/settings' || reqPath === '/mikrotik/config' || reqPath === '/mikrotik/routers') {
+  if (reqPath === '/settings' || reqPath === '/ai/config' || reqPath === '/mikrotik/config' || reqPath === '/mikrotik/routers') {
     return 'read:settings';
   }
   return 'admin';

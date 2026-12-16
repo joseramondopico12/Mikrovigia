@@ -25,6 +25,7 @@ function createSystemRouter({
   getDb,
   mikrotikManager,
   webhookNotifier,
+  aiReportService = null,
 }) {
   const router = express.Router();
   const { requireAdminAuth } = authCtx;
@@ -92,6 +93,9 @@ function createSystemRouter({
         enabled: webhookNotifier ? webhookNotifier.isEnabled() : false,
         secretConfigured: webhookNotifier && typeof webhookNotifier.hasSecret === 'function' ? webhookNotifier.hasSecret() : false,
       },
+      ai: aiReportService && typeof aiReportService.getHealthSummary === 'function'
+        ? aiReportService.getHealthSummary()
+        : { enabled: false, schedule: 'off' },
     });
   });
 

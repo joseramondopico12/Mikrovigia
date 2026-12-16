@@ -12,6 +12,7 @@ import { lookupMacVendor } from './oui-vendors.js';
 import { initApiV2 } from './api-v2.js';
 import { initVisualizations } from './visualizations.js';
 import { initModals } from './modals.js';
+import { initAiReports } from './ai-reports.js';
 
 document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
@@ -371,7 +372,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   function switchTab(tabName) {
     const mapped = (tabName === 'flows' || tabName === 'api-traffic') ? 'traffic' : tabName;
-    const valid = ['overview', 'devices', 'traffic', 'logs'];
+    const valid = ['overview', 'devices', 'traffic', 'logs', 'ai'];
     activeTab = valid.includes(mapped) ? mapped : 'overview';
     localStorage.setItem('mikrovigia_active_tab', activeTab);
 
@@ -394,6 +395,10 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (activeTab === 'logs') {
       updateLogsCharts();
       renderLogs();
+    } else if (activeTab === 'ai') {
+      if (typeof bridge.onAiTabActivated === 'function') {
+        bridge.onAiTabActivated();
+      }
     }
   }
 
@@ -464,6 +469,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (msg.type === 'mikrotik_update') {
           if (bridge.onMikroTikUpdate) bridge.onMikroTikUpdate(msg.data);
+          return;
+        }
+        if (msg.type === 'ai_report_created') {
+          if (bridge.onAiReportCreated) bridge.onAiReportCreated(msg.report);
           return;
         }
         if (msg.type === 'sys_clear_panel') {
@@ -2164,4 +2173,5 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
 
   initApiV2();
   initVisualizations();
+  initAiReports();
 });

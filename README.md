@@ -2,7 +2,7 @@
 
 ![MikroVigia Banner](docs/img/mikrovigia_banner.svg)
 
-**MikroVigia v2.3** es un centro visual de monitorización, inventario de equipos, análisis de tráfico y visor de logs diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
+**MikroVigia v3.0** es un centro visual de monitorización, inventario de equipos, análisis de tráfico, visor de logs e **informes inteligentes con IA (Fase 1 · solo lectura)** diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
 
 Permite desplegar en minutos un panel completo con Docker Compose en redes domésticas, laboratorios u oficinas, **sin servidores Syslog ni scripts `.rsc` en el router**: basta con habilitar el servicio `api` (o `api-ssl`) con un usuario dedicado de solo lectura (`read,api`).
 
@@ -28,7 +28,8 @@ MikroVigia ofrece dos ediciones públicas del mismo proyecto según cómo prefie
 
 - **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, túneles EoIP, address-lists, colas, rutas, pools y `/log/print`.
 - **Gestión Multi-Router y Vista de Flota:** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales o la vista agregada de flota (`Flota`), e inspecciona el estado de cada equipo en tarjetas unificadas.
-- **Navegación unificada en 4 pestañas:** *Resumen & Radar*, *Equipos de la Red*, *Tráfico & Interfaces* y *Logs & Sistema*.
+- **Navegación unificada en 5 pestañas:** *Resumen & Radar*, *Equipos de la Red*, *Tráfico & Interfaces*, *Logs & Sistema* e *Informes IA*.
+- **Informes IA (Fase 1 — Solo Lectura):** Analiza telemetría de flota, logs, Netwatch, WireGuard, EoIP y métricas históricas usando cualquier proveedor OpenAI-compatible (**Google Gemini**, **OpenAI**, **Ollama 100% local** o endpoints personalizados), con **anonimización reversible** de IPs/MACs/nombres, programación diaria/semanal, histórico en MongoDB (`ai_reports`, TTL 180d) y entrega opcional por Webhook (`AI-REPORT`).
 - **Webhooks salientes con firma HMAC-SHA256:** Notificaciones automáticas ante eventos críticos (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`) con protección anti-SSRF (bloqueo de IPs internas y redirecciones), cooldown y endpoint de prueba `POST /api/webhooks/test`.
 - **API Keys con scopes granulares:** Emisión y revocación de tokens (`read:stats`, `read:logs`, `read:settings`, `read:network`) para integraciones externas y consulta de salud profunda en `GET /api/health/deep`.
 - **Reverse Proxy HTTPS integrado:** Caddy (`mikrovigia-proxy`) con TLS local en el puerto `8443` y redirección automática desde HTTP (`8080`).
@@ -54,7 +55,7 @@ flowchart LR
 
 ---
 
-## Manual de Uso: Las 4 Pestañas
+## Manual de Uso: Las 5 Pestañas
 
 ### 1. Resumen & Radar
 ![Radar GeoIP MikroVigia](docs/img/mikrovigia_radar.svg)
@@ -77,6 +78,11 @@ flowchart LR
 - **Streaming en tiempo real:** Lectura de `/log/print` vía WebSockets con selector de intervalo de refresco.
 - **Gráficas y filtros avanzados:** Actividad por severidad/tópico, puertos bloqueados, buscador histórico en MongoDB (retención 90 días) y **exportación CSV** protegida.
 - **Estado del host:** Métricas de la VM o contenedor donde se ejecuta MikroVigia.
+
+### 5. Informes IA (Fase 1 · Solo Lectura)
+- **Motores intercambiables:** Configura desde la UI o `.env` **Google Gemini**, **OpenAI**, **Ollama local** (en la red aislada `mikrovigia_backend`) o cualquier endpoint OpenAI-compatible.
+- **Privacidad y seguridad:** Mantiene intacto el usuario `read,api` en MikroTik (sin ejecución de comandos), valida endpoints contra SSRF, cifra la API Key en disco con AES-256-GCM y permite anonimizar IPs, MACs y alias antes de enviar la telemetría.
+- **Informes diarios y semanales:** Programa generación automática diaria (24h) o semanal (7d) con deduplicación al reiniciar, consulta el visor estructurado (puntuación de salud, hallazgos, recomendaciones y descarga `.md`) y activa la entrega automática a `WEBHOOK_URL` (base extensible a Email/Telegram).
 
 ---
 

@@ -41,10 +41,30 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
     admin: () => ({ ping: async () => ({ ok: 1 }) }),
   };
 
+  const mockAiClient = {
+    testConnection: async () => ({ ok: true, latencyMs: 15, model: 'qwen2.5:7b', reply: 'OK' }),
+    chatCompletion: async () => ({
+      ok: true,
+      model: 'qwen2.5:7b',
+      latencyMs: 25,
+      content: JSON.stringify({
+        healthScore: 91,
+        severity: 'ok',
+        headline: 'Estado general saludable',
+        executiveSummary: 'Sin incidentes criticos en la ventana analizada.',
+        findings: [],
+        recommendations: [],
+        markdownReport: '# Informe IA\nSin incidentes criticos.',
+      }),
+    }),
+  };
+
   const ctx = createApp({
     dataDir,
     db: mockDb,
     apiTokensCollection: mockApiTokensCollection,
+    aiClient: mockAiClient,
+    disableAiScheduler: true,
     env: {
       ADMIN_PASSWORD: 'SuperSecretTestPassword123!',
       MIKROVIGIA_ENCRYPTION_KEY: 'test-master-encryption-key-2026!',
@@ -96,6 +116,7 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   assert.equal(deepRes.status, 200);
   const deepJson = await deepRes.json();
   assert.equal(deepJson.mongo.connected, true);
+  assert.equal(typeof deepJson.ai.enabled, 'boolean');
 
   // 5. CSRF blocks cross-origin POST with session cookie
   const csrfRes = await fetch(`${baseUrl}/api/settings`, {
@@ -153,6 +174,58 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
     headers: { Cookie: cookiePair },
   });
   assert.equal(authWebhookRes.status, 400);
+
+  // 8c. AI Fase 1 endpoints: config, scope enforcement, generate, list, get, delete
+  const aiApiKeyPostRes = await fetch(`${baseUrl}/api/ai/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-API-Key': rawApiKey },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(aiApiKeyPostRes.status, 403);
+
+  const aiCfgSaveRes = await fetch(`${baseUrl}/api/ai/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
+    body: JSON.stringify({
+      enabled: true,
+      provider: 'ollama',
+      baseUrl: 'http://ollama:11434/v1',
+      model: 'qwen2.5:7b',
+      allowLocal: true,
+      schedule: 'daily',
+      scheduleHour: 8,
+    }),
+  });
+  assert.equal(aiCfgSaveRes.status, 200);
+  const aiCfgSaveJson = await aiCfgSaveRes.json();
+  assert.equal(aiCfgSaveJson.config.enabled, true);
+
+  const aiGenRes = await fetch(`${baseUrl}/api/ai/reports/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
+    body: JSON.stringify({ period: 'daily', routerId: 'all' }),
+  });
+  assert.equal(aiGenRes.status, 200);
+  const aiGenJson = await aiGenRes.json();
+  assert.equal(aiGenJson.report.healthScore, 91);
+
+  const aiListRes = await fetch(`${baseUrl}/api/ai/reports`, {
+    headers: { 'X-API-Key': rawApiKey },
+  });
+  assert.equal(aiListRes.status, 200);
+  const aiListJson = await aiListRes.json();
+  assert.equal(aiListJson.reports.length, 1);
+
+  const aiGetRes = await fetch(`${baseUrl}/api/ai/reports/${encodeURIComponent(aiGenJson.report.id)}`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(aiGetRes.status, 200);
+
+  const aiDelRes = await fetch(`${baseUrl}/api/ai/reports/${encodeURIComponent(aiGenJson.report.id)}`, {
+    method: 'DELETE',
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(aiDelRes.status, 200);
 
   // 9. WebSocket rejects unauthenticated and accepts valid cookie
   await new Promise((resolve) => {

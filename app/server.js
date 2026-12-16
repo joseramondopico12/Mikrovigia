@@ -19,11 +19,13 @@ const {
   auditLog,
 } = require('./lib/security');
 const { createWebhookNotifier } = require('./lib/webhook-notifier');
+const { createAiReportService } = require('./lib/ai-report-service');
 const { createAuthContext } = require('./lib/middleware/auth');
 const { createAuthRouter } = require('./lib/routes/auth-routes');
 const { createSystemRouter } = require('./lib/routes/system-routes');
 const { createLogsRouter } = require('./lib/routes/logs-routes');
 const { createMikroTikRouter } = require('./lib/routes/mikrotik-routes');
+const { createAiRouter } = require('./lib/routes/ai-routes');
 
 const CSP_POLICY = [
   "default-src 'self'",
@@ -100,6 +102,7 @@ function createApp(options = {}) {
     metricsHistory: options.metricsHistoryCollection || null,
     authSessions: options.authSessionsCollection || null,
     loginLockouts: options.loginLockoutsCollection || null,
+    aiReports: options.aiReportsCollection || null,
   };
 
   try {
@@ -480,6 +483,25 @@ function createApp(options = {}) {
     });
   }
 
+  const aiReportService = options.aiReportService || createAiReportService({
+    env,
+    mikrotikManager,
+    getAppSettings: () => appSettings,
+    saveSettingsToDisk,
+    inMemoryLogs,
+    getLogsCollection: () => collections.logs,
+    getMetricsHistoryCollection: () => collections.metricsHistory,
+    getDeviceTrafficCollection: () => collections.deviceTraffic,
+    getAiReportsCollection: () => collections.aiReports,
+    webhookNotifier,
+    broadcastWs,
+    ...(options.aiClient ? { aiClient: options.aiClient } : {}),
+  });
+
+  if (!options.disableAiScheduler) {
+    aiReportService.startScheduler();
+  }
+
   // Mount domain routers
   app.use('/api', createAuthRouter({
     authCtx,
@@ -495,6 +517,7 @@ function createApp(options = {}) {
     getDb: () => collections.db,
     mikrotikManager,
     webhookNotifier,
+    aiReportService,
   }));
 
   app.use('/api', createLogsRouter({
@@ -522,6 +545,11 @@ function createApp(options = {}) {
     ensure24hWindow,
   }));
 
+  app.use('/api', createAiRouter({
+    authCtx,
+    aiReportService,
+  }));
+
   return {
     app,
     server,
@@ -529,9 +557,11 @@ function createApp(options = {}) {
     authCtx,
     collections,
     mikrotikManager,
+    aiReportService,
     ensure24hWindow,
     stopTimers: () => {
       authCtx.stopTimers();
+      aiReportService.stopScheduler();
       clearInterval(wsHeartbeatTimer);
     },
   };
@@ -597,6 +627,7 @@ if (require.main === module) {
     collections.metricsHistory = db.collection('metrics_history');
     collections.authSessions = db.collection('auth_sessions');
     collections.loginLockouts = db.collection('login_lockouts');
+    collections.aiReports = db.collection('ai_reports');
     console.log('Conectado a MongoDB correctamente.');
 
     collections.logs.createIndex({ createdAt: 1 }, { expireAfterSeconds: 7776000 }).catch(() => {});
@@ -612,6 +643,8 @@ if (require.main === module) {
     collections.loginLockouts.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
     collections.geoip.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 604800 }).catch(() => {});
     collections.geoip.createIndex({ ip: 1 }, { unique: true }).catch(() => {});
+    collections.aiReports.createIndex({ createdAt: 1 }, { expireAfterSeconds: 15552000 }).catch(() => {});
+    collections.aiReports.createIndex({ period: 1, createdAt: -1 }).catch(() => {});
 
     await authCtx.hydrateFromDb();
 
