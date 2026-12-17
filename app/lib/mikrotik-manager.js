@@ -24,6 +24,7 @@ function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar'
     interfaces: [],
     interfaceEvents: [],
     monitoredInterfaces: [],
+    overviewInterfaces: [],
     summary: {
       internetBytes: 0,
       internalBytes: 0,
@@ -188,11 +189,13 @@ class MikroTikManager {
 
     const totalMem = Number(sys?.['total-memory']) || 0;
     const freeMem = Number(sys?.['free-memory']) || 0;
-    const memUsedPct = totalMem > 0 ? Math.round(((totalMem - freeMem) / totalMem) * 100) : null;
+    const memUsedBytes = totalMem > 0 ? Math.max(0, totalMem - freeMem) : 0;
+    const memUsedPct = totalMem > 0 ? Math.round((memUsedBytes / totalMem) * 100) : null;
 
     const totalDisk = Number(sys?.['total-hdd-space']) || 0;
     const freeDisk = Number(sys?.['free-hdd-space']) || 0;
-    const diskUsedPct = totalDisk > 0 ? Math.round(((totalDisk - freeDisk) / totalDisk) * 100) : null;
+    const diskUsedBytes = totalDisk > 0 ? Math.max(0, totalDisk - freeDisk) : 0;
+    const diskUsedPct = totalDisk > 0 ? Math.round((diskUsedBytes / totalDisk) * 100) : null;
 
     const ifaces = Array.isArray(state.interfaces) ? state.interfaces : [];
     const monitoredIfaces = ifaces.filter((i) => i.monitored !== false && !i.disabled);
@@ -208,14 +211,36 @@ class MikroTikManager {
       lastUpdated: state.lastUpdated || null,
       routerIdentity: state.routerIdentity || 'MikroTik',
       boardName: sys?.['board-name'] || null,
+      architectureName: sys?.['architecture-name'] || null,
       version: sys?.version || null,
       uptime: sys?.uptime || null,
       cpuLoad: sys && sys['cpu-load'] !== undefined ? Number(sys['cpu-load']) || 0 : null,
+      cpuCount: sys?.['cpu-count'] ? Number(sys['cpu-count']) || null : null,
+      cpuFrequency: sys?.['cpu-frequency'] ? Number(sys['cpu-frequency']) || null : null,
       memUsedPct,
+      memUsedBytes,
+      memTotalBytes: totalMem,
       diskUsedPct,
+      diskUsedBytes,
+      diskTotalBytes: totalDisk,
       wanIp: state.wanIp || null,
+      wanChangesCount: Array.isArray(state.wanIpHistory) ? state.wanIpHistory.length : 0,
       wanRxBps,
       wanTxBps,
+      health: Array.isArray(state.health) ? state.health.slice(0, 12) : [],
+      overviewInterfaces: Array.isArray(cfg.overviewInterfaces) ? cfg.overviewInterfaces : [],
+      interfaces: ifaces.map((i) => ({
+        name: i.name,
+        type: i.type || '',
+        running: Boolean(i.running),
+        disabled: Boolean(i.disabled),
+        isWan: Boolean(i.isWan),
+        monitored: i.monitored !== false,
+        rxBps: i.rxBps || 0,
+        txBps: i.txBps || 0,
+        rxBytes: i.rxBytes || 0,
+        txBytes: i.txBytes || 0,
+      })),
       devicesCount: Array.isArray(state.devices) ? state.devices.length : 0,
       activeConns: state.summary?.totalConnections || 0,
       blacklistCount: state.blacklist?.total || 0,

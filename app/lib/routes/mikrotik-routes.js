@@ -110,6 +110,9 @@ function createMikroTikRouter({
         return res.status(400).json({ success: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
       }
       const body = req.body || {};
+      if (body.overviewInterfaces !== undefined && !Array.isArray(body.overviewInterfaces) && typeof body.overviewInterfaces !== 'string') {
+        return res.status(400).json({ success: false, error: 'El campo "overviewInterfaces" debe ser una lista o cadena separada por comas.' });
+      }
       const fieldError = validateRouterPayloadFields(body);
       if (fieldError) {
         return res.status(400).json({ success: false, error: fieldError });
@@ -156,6 +159,9 @@ function createMikroTikRouter({
         return res.status(404).json({ success: false, error: 'Router no encontrado.' });
       }
       const body = req.body || {};
+      if (body.overviewInterfaces !== undefined && !Array.isArray(body.overviewInterfaces) && typeof body.overviewInterfaces !== 'string') {
+        return res.status(400).json({ success: false, error: 'El campo "overviewInterfaces" debe ser una lista o cadena separada por comas.' });
+      }
       const fieldError = validateRouterPayloadFields(body);
       if (fieldError) {
         return res.status(400).json({ success: false, error: fieldError });
@@ -261,6 +267,7 @@ function createMikroTikRouter({
       hasCaCert: false,
       wanInterfaces: ['ether1', 'pppoe-out1'],
       monitoredInterfaces: [],
+      overviewInterfaces: [],
       pollIntervalMs: 5000,
       enabled: true,
     });
@@ -269,6 +276,9 @@ function createMikroTikRouter({
   router.post('/mikrotik/config', requireAdminAuth, async (req, res) => {
     try {
       const body = req.body || {};
+      if (body.overviewInterfaces !== undefined && !Array.isArray(body.overviewInterfaces) && typeof body.overviewInterfaces !== 'string') {
+        return res.status(400).json({ success: false, error: 'El campo "overviewInterfaces" debe ser una lista o cadena separada por comas.' });
+      }
       const fieldError = validateRouterPayloadFields(body);
       if (fieldError) {
         return res.status(400).json({ success: false, error: fieldError });
@@ -313,6 +323,9 @@ function createMikroTikRouter({
   router.post('/mikrotik/test', requireAdminAuth, testRateLimiter, async (req, res) => {
     try {
       const body = req.body || {};
+      if (body.overviewInterfaces !== undefined && !Array.isArray(body.overviewInterfaces) && typeof body.overviewInterfaces !== 'string') {
+        return res.status(400).json({ success: false, error: 'El campo "overviewInterfaces" debe ser una lista o cadena separada por comas.' });
+      }
       const fieldError = validateRouterPayloadFields(body);
       if (fieldError) {
         return res.status(400).json({ success: false, error: fieldError });

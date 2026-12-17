@@ -37,6 +37,9 @@ class MikroTikService {
         monitoredInterfaces: initialConfig.monitoredInterfaces !== undefined
           ? normalizeInterfaceList(initialConfig.monitoredInterfaces)
           : [],
+        overviewInterfaces: initialConfig.overviewInterfaces !== undefined
+          ? normalizeInterfaceList(initialConfig.overviewInterfaces).slice(0, 20)
+          : [],
         pollIntervalMs: Math.max(2000, Number(initialConfig.pollIntervalMs) || 5000),
         enabled: initialConfig.enabled !== false,
       };
@@ -56,6 +59,7 @@ class MikroTikService {
         tlsCaCert: String(process.env.MIKROTIK_TLS_CA_CERT || '').trim().slice(0, 16384),
         wanInterfaces: normalizeInterfaceList(process.env.MIKROTIK_WAN_INTERFACES || 'ether1,pppoe-out1'),
         monitoredInterfaces: normalizeInterfaceList(process.env.MIKROTIK_MONITORED_INTERFACES || ''),
+        overviewInterfaces: [],
         pollIntervalMs: Math.max(2000, Number(process.env.MIKROTIK_POLL_MS) || 5000),
         enabled: true,
       };
@@ -202,6 +206,7 @@ class MikroTikService {
       hasCaCert: Boolean(this.config.tlsCaCert),
       wanInterfaces: this.config.wanInterfaces,
       monitoredInterfaces: this.config.monitoredInterfaces,
+      overviewInterfaces: this.config.overviewInterfaces,
       pollIntervalMs: this.config.pollIntervalMs,
       enabled: this.config.enabled,
     };
@@ -337,6 +342,9 @@ class MikroTikService {
         this.state.interfaceEvents = this.state.interfaceEvents.filter((ev) => monitoredSet.has(ev.iface));
       }
     }
+    if (newCfg.overviewInterfaces !== undefined) {
+      this.config.overviewInterfaces = normalizeInterfaceList(newCfg.overviewInterfaces).slice(0, 20);
+    }
     if (newCfg.pollIntervalMs !== undefined) {
       this.config.pollIntervalMs = Math.max(2000, Number(newCfg.pollIntervalMs) || 5000);
     }
@@ -360,6 +368,8 @@ class MikroTikService {
     } else if (!this.config.host) {
       this.state.status = 'unconfigured';
       this.stopPolling();
+      if (this._onUpdate) this._onUpdate(this.getSnapshot());
+    } else if (newCfg.overviewInterfaces !== undefined && !connChanged && this._timer) {
       if (this._onUpdate) this._onUpdate(this.getSnapshot());
     } else {
       this.startPolling();
@@ -958,10 +968,11 @@ class MikroTikService {
 
       const hasMonitoredFilter = this.config.monitoredInterfaces.length > 0;
       const monitoredSet = new Set(this.config.monitoredInterfaces);
+      const overviewSet = new Set(this.config.overviewInterfaces || []);
 
-      // Monitor real-time bps for up to 12 running monitored interfaces
+      // Monitor real-time bps for up to 12 running monitored/overview interfaces
       const runningIfaces = rawInterfaces
-        .filter((i) => i.running === 'true' && i.disabled !== 'true' && (!hasMonitoredFilter || monitoredSet.has(i.name)))
+        .filter((i) => i.running === 'true' && i.disabled !== 'true' && (!hasMonitoredFilter || monitoredSet.has(i.name) || overviewSet.has(i.name)))
         .slice(0, 12);
       const trafficMap = new Map();
       for (const iface of runningIfaces) {
@@ -1288,6 +1299,7 @@ class MikroTikService {
       interfaces: this.state.interfaces,
       interfaceEvents: this.state.interfaceEvents,
       monitoredInterfaces: this.config.monitoredInterfaces,
+      overviewInterfaces: this.config.overviewInterfaces,
       summary: this.state.summary,
       connections: this.state.connections.slice(0, 150),
       firewallNat: this.state.firewallNat,
