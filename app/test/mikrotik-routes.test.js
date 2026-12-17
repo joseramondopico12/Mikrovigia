@@ -248,3 +248,36 @@ test('mikrotik-routes controla modo tiempo real 1s y acepta pollIntervalMs=1000 
   const created = await valid1sPoll.json();
   assert.equal(created.router.pollIntervalMs, 1000);
 });
+
+test('mikrotik-routes POST /api/mikrotik/refresh fuerza actualizacion manual y valida routerId', async (t) => {
+  const { ctx, baseUrl, cookiePair } = await setupServer(t);
+
+  const r1 = ctx.mikrotikManager.upsertRouter('r_manual', { name: 'Manual', host: '192.168.88.10', enabled: false });
+  r1.config.enabled = true;
+  let polledCount = 0;
+  r1.pollOnce = async () => { polledCount += 1; };
+
+  const notFoundRes = await fetch(`${baseUrl}/api/mikrotik/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ routerId: 'no-existe' }),
+  });
+  assert.equal(notFoundRes.status, 404);
+
+  const singleRes = await fetch(`${baseUrl}/api/mikrotik/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ routerId: 'r_manual' }),
+  });
+  assert.equal(singleRes.status, 200);
+  assert.deepEqual(await singleRes.json(), { success: true, routerId: 'r_manual', polled: 1 });
+
+  const allRes = await fetch(`${baseUrl}/api/mikrotik/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({}),
+  });
+  assert.equal(allRes.status, 200);
+  assert.deepEqual(await allRes.json(), { success: true, routerId: 'all', polled: 1 });
+  assert.equal(polledCount, 2);
+});

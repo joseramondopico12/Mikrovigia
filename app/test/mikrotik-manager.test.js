@@ -204,3 +204,24 @@ test('MikroTikManager propaga setRealtimeMode a routers existentes y nuevos', ()
 
   mgr.stopAll();
 });
+
+test('MikroTikManager pollNow ejecuta pollOnce sobre router concreto o flota', async () => {
+  const mgr = new MikroTikManager();
+  const r1 = mgr.upsertRouter('r1', { name: 'R1', host: '192.168.88.1', enabled: false });
+  r1.config.enabled = true;
+  const r2 = mgr.upsertRouter('r2', { name: 'R2', host: '192.168.88.2', enabled: false });
+
+  let r1Calls = 0;
+  let r2Calls = 0;
+  r1.pollOnce = async () => { r1Calls += 1; };
+  r2.pollOnce = async () => { r2Calls += 1; };
+
+  assert.deepEqual(await mgr.pollNow('no-existe'), { found: false, polled: 0 });
+  assert.deepEqual(await mgr.pollNow('r2'), { found: true, polled: 0 });
+  assert.deepEqual(await mgr.pollNow('r1'), { found: true, polled: 1 });
+  assert.deepEqual(await mgr.pollNow('all'), { found: true, polled: 1 });
+  assert.equal(r1Calls, 2);
+  assert.equal(r2Calls, 0);
+
+  mgr.stopAll();
+});

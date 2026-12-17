@@ -645,6 +645,28 @@ class MikroTikManager {
     return svc ? svc.getMetricsHistory(rangeMs) : [];
   }
 
+  async pollNow(routerId = 'all') {
+    const cleanId = typeof routerId === 'string' ? routerId.trim() : '';
+    if (cleanId && cleanId !== 'all') {
+      const svc = this.services.get(cleanId) || (cleanId === 'default' ? this.getService('default') : null);
+      if (!svc) {
+        return { found: false, polled: 0 };
+      }
+      if (!svc.config.host || svc.config.enabled === false) {
+        return { found: true, polled: 0 };
+      }
+      await svc.pollOnce();
+      return { found: true, polled: 1 };
+    }
+
+    const targets = Array.from(this.services.values()).filter((svc) => svc.config.host && svc.config.enabled !== false);
+    if (targets.length === 0) {
+      return { found: true, polled: 0 };
+    }
+    await Promise.allSettled(targets.map((svc) => svc.pollOnce()));
+    return { found: true, polled: targets.length };
+  }
+
   stopAll() {
     for (const svc of this.services.values()) {
       svc.stopPolling();

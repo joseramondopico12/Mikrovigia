@@ -59,7 +59,6 @@
         </div>
 
         <div class="refresh-rate-control" title="Intervalo de refresco de la interfaz">
-          <span class="refresh-rate-label">↻</span>
           <select id="refreshIntervalSelect" class="refresh-rate-select" aria-label="Tiempo de refresco">
             <option value="0">⚡ Tiempo real (1s)</option>
             <option value="5000" selected>5 seg</option>
@@ -67,6 +66,7 @@
             <option value="600000">10 min</option>
             <option value="1800000">30 min</option>
           </select>
+          <button type="button" class="refresh-now-btn" id="btnManualRefresh" title="Actualizar datos ahora" aria-label="Actualizar datos ahora">↻</button>
         </div>
 
         <button type="button" class="btn btn-secondary" id="btnQuickGuide" title="Guia rapida para conectar tu MikroTik por API">

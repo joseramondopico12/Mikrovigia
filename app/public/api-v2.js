@@ -1513,8 +1513,19 @@ export function initApiV2() {
     let apiV2Started = false;
     let apiV2Timer = null;
 
-    bridge.refreshApiSnapshot = () => {
-      loadRouters().then(refreshSnapshot);
+    bridge.refreshApiSnapshot = async () => {
+      lastUiSnapshotRenderAt = 0;
+      lastFleetRefreshAt = 0;
+      lastRouterMergeAt.clear();
+      pendingSnapshot = null;
+      await loadRouters();
+      await refreshSnapshot();
+      if (typeof bridge.loadDeviceTraffic === 'function') {
+        await bridge.loadDeviceTraffic();
+      }
+      if (typeof bridge.refreshMetricsHistory === 'function') {
+        await bridge.refreshMetricsHistory(true);
+      }
     };
 
     bridge.startApiV2 = () => {

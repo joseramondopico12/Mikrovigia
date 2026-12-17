@@ -225,17 +225,50 @@ body {
   align-items: center;
   gap: 6px;
   background: rgba(0, 0, 0, 0.32);
-  padding: 4px 10px;
+  padding: 4px 6px 4px 10px;
   border-radius: 20px;
   font-size: 0.8rem;
   border: 1px solid var(--border-card);
 }
 
-.refresh-rate-label {
+.refresh-now-btn {
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.22);
   color: var(--accent, #00f2fe);
-  font-weight: 600;
-  font-size: 0.9rem;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.92rem;
+  font-weight: 700;
   line-height: 1;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.refresh-now-btn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.refresh-now-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.refresh-now-btn.is-spinning {
+  animation: mv-spin 0.7s linear infinite;
+}
+
+@keyframes mv-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .refresh-rate-select {

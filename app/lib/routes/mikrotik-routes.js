@@ -90,6 +90,11 @@ function createMikroTikRouter({
     max: 15,
     message: 'Demasiadas pruebas de conexion. Espera un minuto.',
   });
+  const refreshRateLimiter = createRateLimiter({
+    windowMs: 60000,
+    max: 30,
+    message: 'Demasiadas actualizaciones manuales. Espera un momento.',
+  });
 
   router.get('/mikrotik/routers', (req, res) => {
     res.json({
@@ -550,6 +555,23 @@ function createMikroTikRouter({
       realtime: active,
       intervalMs: active ? 1000 : null,
     });
+  });
+
+  router.post('/mikrotik/refresh', requireAdminAuth, refreshRateLimiter, async (req, res) => {
+    try {
+      const routerId = asQueryString(req.body?.routerId, 64) || 'all';
+      const result = await mikrotikManager.pollNow(routerId);
+      if (routerId !== 'all' && !result.found) {
+        return res.status(404).json({ success: false, error: 'Router no encontrado.' });
+      }
+      res.json({
+        success: true,
+        routerId,
+        polled: result.polled,
+      });
+    } catch (_) {
+      res.status(500).json({ success: false, error: 'Error al actualizar datos desde RouterOS.' });
+    }
   });
 
   return router;

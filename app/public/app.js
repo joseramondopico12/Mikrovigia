@@ -120,6 +120,41 @@ document.addEventListener('DOMContentLoaded', () => {
       refreshAllViews(true);
     });
   }
+  const btnManualRefresh = document.getElementById('btnManualRefresh');
+  let manualRefreshInFlight = false;
+  if (btnManualRefresh) {
+    btnManualRefresh.addEventListener('click', async () => {
+      if (!isAuthenticated || manualRefreshInFlight) return;
+      manualRefreshInFlight = true;
+      btnManualRefresh.disabled = true;
+      btnManualRefresh.classList.add('is-spinning');
+      const startedAt = Date.now();
+      try {
+        const targetRouterId = activeTab === 'fleet'
+          ? 'all'
+          : (bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all');
+        try {
+          await apiFetch('/api/mikrotik/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ routerId: targetRouterId || 'all' }),
+          });
+        } catch (_) {}
+        if (typeof bridge.refreshApiSnapshot === 'function') {
+          await bridge.refreshApiSnapshot();
+        }
+        refreshAllViews(true);
+      } finally {
+        const remainingMs = Math.max(0, 350 - (Date.now() - startedAt));
+        if (remainingMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, remainingMs));
+        }
+        btnManualRefresh.classList.remove('is-spinning');
+        btnManualRefresh.disabled = false;
+        manualRefreshInFlight = false;
+      }
+    });
+  }
   let radarArcTtlMinutes = parseInt(localStorage.getItem('mikrovigia_radar_arc_ttl') || '10', 10) || 10;
   let welcomeDismissed = localStorage.getItem('mikrovigia_welcome_dismissed') === '1';
 
