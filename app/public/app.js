@@ -486,8 +486,9 @@ document.addEventListener('DOMContentLoaded', () => {
           doLogout();
           return;
         }
+        if (msg.type !== 'log' || !msg.data) return;
         if (isStreamPaused) return;
-        const log = normalizeLog(msg);
+        const log = normalizeLog(msg.data);
         if (!log) return;
         if (seenLogIds.has(log.id)) return;
         seenLogIds.add(log.id);

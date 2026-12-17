@@ -231,6 +231,12 @@ class MikroTikManager {
 
   upsertRouter(id, cfg = {}) {
     const cleanId = String(id || '').trim() || MikroTikManager.generateId();
+    if (cleanId.toLowerCase() === 'all' || cleanId === '__new__') {
+      throw new Error('El identificador de router "all" esta reservado.');
+    }
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(cleanId)) {
+      throw new Error('Identificador de router invalido.');
+    }
     if (this.services.has(cleanId)) {
       const svc = this.services.get(cleanId);
       svc.updateConfig(cfg);

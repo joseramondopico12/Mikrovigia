@@ -330,7 +330,7 @@ function createApp(options = {}) {
   }
 
   function broadcastLog(logObj) {
-    broadcastWs(logObj);
+    broadcastWs({ type: 'log', data: logObj });
   }
 
   async function ensure24hWindow() {

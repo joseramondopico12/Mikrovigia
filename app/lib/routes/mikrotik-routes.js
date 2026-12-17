@@ -11,6 +11,24 @@ const {
 } = require('../middleware/auth');
 
 const MAX_ROUTERS = 50;
+const VALID_TLS_MODES = new Set(['tofu', 'strict', 'pin', 'insecure']);
+
+function validateRouterPayloadFields(body) {
+  if (!body || typeof body !== 'object') return null;
+  if (body.pollIntervalMs !== undefined && body.pollIntervalMs !== null && body.pollIntervalMs !== '') {
+    const interval = Number(body.pollIntervalMs);
+    if (!Number.isFinite(interval) || interval < 2000 || interval > 3600000) {
+      return 'El intervalo de polling (pollIntervalMs) debe estar entre 2000 y 3600000 ms.';
+    }
+  }
+  if (body.tlsVerifyMode !== undefined && body.tlsVerifyMode !== null && body.tlsVerifyMode !== '') {
+    const mode = String(body.tlsVerifyMode).trim().toLowerCase();
+    if (!VALID_TLS_MODES.has(mode)) {
+      return 'Modo de verificacion TLS invalido (usa tofu, strict, pin o insecure).';
+    }
+  }
+  return null;
+}
 
 function aggregateMetricsBuckets(dbDocs) {
   const buckets = new Map();
@@ -76,7 +94,6 @@ function createMikroTikRouter({
   router.get('/mikrotik/routers', (req, res) => {
     res.json({
       success: true,
-      ok: true,
       defaultRouterId: mikrotikManager.getDefaultRouterId(),
       routers: mikrotikManager.listRouters(),
     });
@@ -84,21 +101,25 @@ function createMikroTikRouter({
 
   router.get('/mikrotik/fleet', (req, res) => {
     const fleet = redactSnapshotForStatsScope(mikrotikManager.getFleetSnapshot(), req.auth);
-    res.json({ success: true, ok: true, ...fleet });
+    res.json({ success: true, ...fleet });
   });
 
   router.post('/mikrotik/routers', requireAdminAuth, async (req, res) => {
     try {
       if (mikrotikManager.services.size >= MAX_ROUTERS) {
-        return res.status(400).json({ success: false, ok: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
+        return res.status(400).json({ success: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
       }
       const body = req.body || {};
+      const fieldError = validateRouterPayloadFields(body);
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
       const useTls = body.useTls !== undefined ? Boolean(body.useTls) : true;
       const host = typeof body.host === 'string' ? body.host.trim().slice(0, 120) : '';
       const port = Number(body.port) || (useTls ? 8729 : 8728);
       const targetCheck = validateMikroTikTarget(host, port);
       if (!targetCheck.valid) {
-        return res.status(400).json({ success: false, ok: false, error: targetCheck.error });
+        return res.status(400).json({ success: false, error: targetCheck.error });
       }
       const id = mikrotikManager.services.size === 0 ? 'default' : MikroTikManager.generateId();
       const svc = mikrotikManager.upsertRouter(id, { ...body, host: targetCheck.host, port: targetCheck.port, useTls, enabled: body.enabled !== false });
@@ -118,14 +139,13 @@ function createMikroTikRouter({
       });
       res.status(201).json({
         success: true,
-        ok: true,
         router: mikrotikManager.getRouterSummary(svc),
         defaultRouterId: mikrotikManager.getDefaultRouterId(),
         routers: mikrotikManager.listRouters(),
       });
     } catch (err) {
       console.error('[MikroTik] Error creando router:', err.message);
-      res.status(500).json({ success: false, ok: false, error: 'Error interno al guardar el router.' });
+      res.status(500).json({ success: false, error: 'Error interno al guardar el router.' });
     }
   });
 
@@ -133,14 +153,18 @@ function createMikroTikRouter({
     try {
       const id = asQueryString(req.params.id, 64);
       if (!id || !mikrotikManager.services.has(id)) {
-        return res.status(404).json({ success: false, ok: false, error: 'Router no encontrado.' });
+        return res.status(404).json({ success: false, error: 'Router no encontrado.' });
       }
       const body = req.body || {};
+      const fieldError = validateRouterPayloadFields(body);
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
       let svc;
       try {
         svc = mikrotikManager.upsertRouter(id, body);
       } catch (valErr) {
-        return res.status(400).json({ success: false, ok: false, error: valErr.message });
+        return res.status(400).json({ success: false, error: valErr.message });
       }
       const mikrotikConfigCollection = getMikrotikConfigCollection();
       if (mikrotikConfigCollection) {
@@ -158,14 +182,13 @@ function createMikroTikRouter({
       });
       res.json({
         success: true,
-        ok: true,
         router: mikrotikManager.getRouterSummary(svc),
         defaultRouterId: mikrotikManager.getDefaultRouterId(),
         routers: mikrotikManager.listRouters(),
       });
     } catch (err) {
       console.error('[MikroTik] Error actualizando router:', err.message);
-      res.status(500).json({ success: false, ok: false, error: 'Error interno al actualizar el router.' });
+      res.status(500).json({ success: false, error: 'Error interno al actualizar el router.' });
     }
   });
 
@@ -173,7 +196,7 @@ function createMikroTikRouter({
     try {
       const id = asQueryString(req.params.id, 64);
       if (!id || !mikrotikManager.services.has(id)) {
-        return res.status(404).json({ success: false, ok: false, error: 'Router no encontrado.' });
+        return res.status(404).json({ success: false, error: 'Router no encontrado.' });
       }
       mikrotikManager.deleteRouter(id);
       const mikrotikConfigCollection = getMikrotikConfigCollection();
@@ -188,23 +211,33 @@ function createMikroTikRouter({
       });
       res.json({
         success: true,
-        ok: true,
         defaultRouterId: mikrotikManager.getDefaultRouterId(),
         routers: mikrotikManager.listRouters(),
       });
     } catch (err) {
       console.error('[MikroTik] Error eliminando router:', err.message);
-      res.status(500).json({ success: false, ok: false, error: 'Error interno al eliminar el router.' });
+      res.status(500).json({ success: false, error: 'Error interno al eliminar el router.' });
     }
   });
 
   router.post('/mikrotik/routers/:id/test', requireAdminAuth, testRateLimiter, async (req, res) => {
     try {
       const id = asQueryString(req.params.id, 64);
-      const result = await mikrotikManager.testConnection(req.body || {}, id || null);
-      res.json({ success: Boolean(result?.ok ?? true), ...result });
+      if (!id || !mikrotikManager.services.has(id)) {
+        return res.status(404).json({ success: false, error: 'Router no encontrado.' });
+      }
+      const fieldError = validateRouterPayloadFields(req.body || {});
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
+      const result = await mikrotikManager.testConnection(req.body || {}, id);
+      res.json({
+        success: Boolean(result?.ok ?? true),
+        system: result?.system || null,
+        tlsFingerprint: result?.tlsFingerprint || null,
+      });
     } catch (err) {
-      res.status(400).json({ success: false, ok: false, error: sanitizeNetworkError(err) });
+      res.status(400).json({ success: false, error: sanitizeNetworkError(err) });
     }
   });
 
@@ -236,20 +269,30 @@ function createMikroTikRouter({
   router.post('/mikrotik/config', requireAdminAuth, async (req, res) => {
     try {
       const body = req.body || {};
+      const fieldError = validateRouterPayloadFields(body);
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
       const targetId = asQueryString(body.routerId || body.id, 64) || mikrotikManager.getDefaultRouterId() || 'default';
+      if (targetId.toLowerCase() === 'all' || targetId === '__new__') {
+        return res.status(400).json({ success: false, error: 'El identificador de router "all" esta reservado.' });
+      }
+      if (!mikrotikManager.services.has(targetId) && mikrotikManager.services.size >= MAX_ROUTERS) {
+        return res.status(400).json({ success: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
+      }
       if (body.host !== undefined && String(body.host).trim()) {
         const useTls = body.useTls !== undefined ? Boolean(body.useTls) : true;
         const port = Number(body.port) || (useTls ? 8729 : 8728);
         const targetCheck = validateMikroTikTarget(String(body.host).trim(), port);
         if (!targetCheck.valid) {
-          return res.status(400).json({ success: false, ok: false, error: targetCheck.error });
+          return res.status(400).json({ success: false, error: targetCheck.error });
         }
       }
       let svc;
       try {
         svc = mikrotikManager.upsertRouter(targetId, body);
       } catch (valErr) {
-        return res.status(400).json({ success: false, ok: false, error: valErr.message });
+        return res.status(400).json({ success: false, error: valErr.message });
       }
       const mikrotikConfigCollection = getMikrotikConfigCollection();
       if (mikrotikConfigCollection) {
@@ -260,21 +303,29 @@ function createMikroTikRouter({
         );
       }
       auditLog('router_updated', { routerId: svc.config.id, via: 'config' });
-      res.json({ success: true, ok: true, config: svc.getPublicConfig() });
+      res.json({ success: true, config: svc.getPublicConfig() });
     } catch (err) {
       console.error('[MikroTik] Error en /api/mikrotik/config:', err.message);
-      res.status(500).json({ success: false, ok: false, error: 'Error interno al guardar la configuracion.' });
+      res.status(500).json({ success: false, error: 'Error interno al guardar la configuracion.' });
     }
   });
 
   router.post('/mikrotik/test', requireAdminAuth, testRateLimiter, async (req, res) => {
     try {
       const body = req.body || {};
+      const fieldError = validateRouterPayloadFields(body);
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
       const targetId = asQueryString(body.routerId, 64) || null;
       const result = await mikrotikManager.testConnection(body, targetId);
-      res.json({ success: Boolean(result?.ok ?? true), ...result });
+      res.json({
+        success: Boolean(result?.ok ?? true),
+        system: result?.system || null,
+        tlsFingerprint: result?.tlsFingerprint || null,
+      });
     } catch (err) {
-      res.status(400).json({ success: false, ok: false, error: sanitizeNetworkError(err) });
+      res.status(400).json({ success: false, error: sanitizeNetworkError(err) });
     }
   });
 
@@ -293,6 +344,9 @@ function createMikroTikRouter({
         '24h': 24 * 60 * 60 * 1000,
       };
       const rangeKey = asQueryString(req.query.range, 16);
+      if (req.query.range !== undefined && rangeKey !== '' && !rangeMap[rangeKey]) {
+        return res.status(400).json({ success: false, error: 'Parametro "range" invalido (usa 15m, 1h, 6h o 24h).' });
+      }
       const range = rangeMap[rangeKey] ? rangeKey : '15m';
       const rangeMs = rangeMap[range];
       const iface = asQueryString(req.query.iface, 64) || 'all';
@@ -386,7 +440,11 @@ function createMikroTikRouter({
     }
     try {
       const windowStart = await ensure24hWindow();
-      const range = asQueryString(req.query.range, 16) === 'total' ? 'total' : '24h';
+      const rawRange = asQueryString(req.query.range, 16);
+      if (req.query.range !== undefined && rawRange !== '' && rawRange !== '24h' && rawRange !== 'total') {
+        return res.status(400).json({ success: false, error: 'Parametro "range" invalido (usa 24h o total).' });
+      }
+      const range = rawRange === 'total' ? 'total' : '24h';
       const rawRouterId = asQueryString(req.query.routerId, 64);
       const routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
       const sortField = range === 'total' ? 'bytesTotal' : 'bytes24h';
@@ -429,7 +487,11 @@ function createMikroTikRouter({
       return res.status(503).json({ success: false, error: 'Base de datos no disponible.' });
     }
     try {
-      const scope = req.body?.scope === 'all' ? 'all' : '24h';
+      const rawScope = req.body?.scope;
+      if (rawScope !== undefined && rawScope !== '24h' && rawScope !== 'all') {
+        return res.status(400).json({ success: false, error: 'Parametro "scope" invalido (usa 24h o all).' });
+      }
+      const scope = rawScope === 'all' ? 'all' : '24h';
       const routerId = typeof req.body?.routerId === 'string' ? req.body.routerId.trim() : '';
       const filter = buildDeviceTrafficFilter(routerId);
       const now = new Date();

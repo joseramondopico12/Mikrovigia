@@ -6,6 +6,21 @@ const { asQueryString, auditLog } = require('../security');
 const { isPrivateOrReservedIpv4, parseSyslogLine } = require('../parser');
 const { createRateLimiter, evictExpiredOrOldest } = require('../middleware/auth');
 
+function parseBoundedPositiveInt(raw, { defaultValue, min, max, name }) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { valid: true, value: defaultValue };
+  }
+  const clean = String(raw).trim();
+  if (!/^\d+$/.test(clean)) {
+    return { valid: false, error: `Parametro "${name}" debe ser un entero entre ${min} y ${max}.` };
+  }
+  const num = Number(clean);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    return { valid: false, error: `Parametro "${name}" fuera de rango (${min}..${max}).` };
+  }
+  return { valid: true, value: num };
+}
+
 function createLogsRouter({
   authCtx,
   appVersion,
@@ -213,8 +228,16 @@ function createLogsRouter({
 
   router.get('/logs', (req, res) => {
     try {
-      const rawLimit = asQueryString(req.query.limit, 10);
-      const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 1000, 1), 10000);
+      const limitCheck = parseBoundedPositiveInt(req.query.limit, {
+        defaultValue: 1000,
+        min: 1,
+        max: 10000,
+        name: 'limit',
+      });
+      if (!limitCheck.valid) {
+        return res.status(400).json({ success: false, error: limitCheck.error });
+      }
+      const limit = limitCheck.value;
       const routerId = asQueryString(req.query.routerId, 64);
       const logs = filterMemoryLogsByRouter(inMemoryLogs, routerId).slice(0, limit);
       res.json({ success: true, count: logs.length, logs });
@@ -277,8 +300,26 @@ function createLogsRouter({
       const q = asQueryString(req.query.q, 100);
       const includeDemo = asQueryString(req.query.includeDemo, 10);
       const rid = asQueryString(req.query.routerId, 64);
-      const page = Math.max(parseInt(asQueryString(req.query.page, 10), 10) || 1, 1);
-      const limit = Math.min(Math.max(parseInt(asQueryString(req.query.limit, 10), 10) || 200, 1), 1000);
+      const pageCheck = parseBoundedPositiveInt(req.query.page, {
+        defaultValue: 1,
+        min: 1,
+        max: 100000,
+        name: 'page',
+      });
+      if (!pageCheck.valid) {
+        return res.status(400).json({ success: false, error: pageCheck.error });
+      }
+      const limitCheck = parseBoundedPositiveInt(req.query.limit, {
+        defaultValue: 200,
+        min: 1,
+        max: 1000,
+        name: 'limit',
+      });
+      if (!limitCheck.valid) {
+        return res.status(400).json({ success: false, error: limitCheck.error });
+      }
+      const page = pageCheck.value;
+      const limit = limitCheck.value;
       const skip = (page - 1) * limit;
       const filter = {};
       if (includeDemo !== 'true') {
