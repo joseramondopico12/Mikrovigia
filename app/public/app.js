@@ -61,14 +61,24 @@ document.addEventListener('DOMContentLoaded', () => {
   const activeAttackArcs = {};
   const geoIpCache = {};
   const geoIpInFlight = new Map();
-  const ALLOWED_REFRESH_INTERVALS = [5000, 300000, 600000, 1800000];
-  let refreshIntervalMs = parseInt(localStorage.getItem('mikrovigia_refresh_interval_ms') || '5000', 10);
+  const ALLOWED_REFRESH_INTERVALS = [0, 5000, 300000, 600000, 1800000];
+  let refreshIntervalMs = parseInt(localStorage.getItem('mikrovigia_refresh_interval_ms') ?? '5000', 10);
   if (!ALLOWED_REFRESH_INTERVALS.includes(refreshIntervalMs)) {
     refreshIntervalMs = 5000;
   }
   let refreshTimer = null;
+  let refreshRafId = null;
   let geoRefreshTimer = null;
   function scheduleRefresh() {
+    if (refreshIntervalMs === 0) {
+      if (refreshRafId === null) {
+        refreshRafId = requestAnimationFrame(() => {
+          refreshRafId = null;
+          refreshAllViews(true);
+        });
+      }
+      return;
+    }
     if (!refreshTimer) {
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
@@ -86,6 +96,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (refreshTimer) {
         clearTimeout(refreshTimer);
         refreshTimer = null;
+      }
+      if (refreshRafId !== null) {
+        cancelAnimationFrame(refreshRafId);
+        refreshRafId = null;
       }
       refreshAllViews(true);
     });
@@ -277,6 +291,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (refreshTimer) {
       clearTimeout(refreshTimer);
       refreshTimer = null;
+    }
+    if (refreshRafId !== null) {
+      cancelAnimationFrame(refreshRafId);
+      refreshRafId = null;
     }
     if (geoRefreshTimer) {
       clearTimeout(geoRefreshTimer);

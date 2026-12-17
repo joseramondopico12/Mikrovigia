@@ -8,6 +8,7 @@ const browserGlobals = {
   URL: 'readonly',
   URLSearchParams: 'readonly',
   WebSocket: 'readonly',
+  cancelAnimationFrame: 'readonly',
   clearInterval: 'readonly',
   clearTimeout: 'readonly',
   console: 'readonly',
