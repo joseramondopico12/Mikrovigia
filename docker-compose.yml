@@ -83,6 +83,7 @@ services:
       - MIKROTIK_PORT=${MIKROTIK_PORT:-8729}
       - MIKROTIK_TLS=${MIKROTIK_TLS:-true}
       - MIKROTIK_TLS_VERIFY=${MIKROTIK_TLS_VERIFY:-tofu}
+      - MIKROTIK_TLS_TOFU_ALLOW_WARNINGS=${MIKROTIK_TLS_TOFU_ALLOW_WARNINGS:-false}
       - MIKROTIK_TLS_FINGERPRINT=${MIKROTIK_TLS_FINGERPRINT:-}
       - MIKROTIK_TLS_CA_CERT=${MIKROTIK_TLS_CA_CERT:-}
       - MIKROTIK_ALLOW_LEGACY_MD5=${MIKROTIK_ALLOW_LEGACY_MD5:-false}
@@ -100,9 +101,13 @@ services:
       - WEBHOOK_EVENTS=${WEBHOOK_EVENTS:-}
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      - ALLOW_NO_ORIGIN_WS=${ALLOW_NO_ORIGIN_WS:-false}
+      - TRUST_PROXY=${TRUST_PROXY:-loopback, linklocal, uniquelocal}
       - TZ=${TZ:-Europe/Madrid}
     volumes:
       - mikrovigia_data:/app/data
+      # Descomenta la siguiente linea (y define HOST_PROC=/host/proc en .env) para leer CPU/RAM reales del host Linux:
+      # - /proc:/host/proc:ro
     depends_on:
       mikrovigia-db:
         condition: service_healthy

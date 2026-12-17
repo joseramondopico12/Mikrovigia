@@ -114,9 +114,12 @@ function createApp(options = {}) {
     console.warn('No se pudo crear DATA_DIR:', e.message);
   }
 
-  const DEFAULT_HOME_LAT = Number.isFinite(parseFloat(env.HOME_LAT)) ? parseFloat(env.HOME_LAT) : 40.4168;
-  const DEFAULT_HOME_LNG = Number.isFinite(parseFloat(env.HOME_LNG)) ? parseFloat(env.HOME_LNG) : -3.7038;
-  const DEFAULT_HOME_LABEL = (env.HOME_LABEL || 'Mi Router').trim().slice(0, 40) || 'Mi Router';
+  const rawHomeLat = env.HOME_LAT !== undefined && env.HOME_LAT !== '' ? env.HOME_LAT : env.MIKROVIGIA_HOME_LAT;
+  const rawHomeLng = env.HOME_LNG !== undefined && env.HOME_LNG !== '' ? env.HOME_LNG : env.MIKROVIGIA_HOME_LNG;
+  const rawHomeLabel = env.HOME_LABEL || env.MIKROVIGIA_HOME_LABEL || 'Mi Router';
+  const DEFAULT_HOME_LAT = Number.isFinite(parseFloat(rawHomeLat)) ? parseFloat(rawHomeLat) : 40.4168;
+  const DEFAULT_HOME_LNG = Number.isFinite(parseFloat(rawHomeLng)) ? parseFloat(rawHomeLng) : -3.7038;
+  const DEFAULT_HOME_LABEL = String(rawHomeLabel).trim().slice(0, 40) || 'Mi Router';
 
   let appSettings = {
     homeCoords: {
@@ -546,7 +549,7 @@ function createApp(options = {}) {
 
 if (require.main === module) {
   const PORT = process.env.PORT || 8080;
-  const MONGO_URL = process.env.MONGO_URL || 'mongodb://mikrovigia-db:27017/mikrovigia';
+  const MONGO_URL = process.env.MONGO_URL || process.env.MONGO_MIKROVIGIA_URL || 'mongodb://mikrovigia-db:27017/mikrovigia';
 
   if (
     process.env.ALLOW_UNAUTHENTICATED_MONGO !== 'true' &&
