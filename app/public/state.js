@@ -25,6 +25,8 @@ export const bridge = {
   onVisualizationsUpdate: null,
   onMikroTikFleet: null,
   onMikroTikUpdate: null,
+  renderFleetOverviewTab: null,
+  switchTab: null,
   getActiveRouterId: () => sharedState.activeRouterId,
   setActiveRouterId: null,
   getRoutersList: () => sharedState.routersList,

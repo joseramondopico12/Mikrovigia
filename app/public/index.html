@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v2.4 — Centro de Monitorización MikroTik API</title>
+  <title>MikroVigia v2.5 — Centro de Monitorización MikroTik API</title>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css"/>
   <script src="vendor/leaflet/leaflet.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -39,7 +39,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v2.4</span></h1>
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">v2.5</span></h1>
           <p class="subtitle">Equipos, Tráfico, Radar y Logs vía API MikroTik</p>
         </div>
       </div>
@@ -103,11 +103,16 @@
       </div>
     </header>
 
-    <!-- Barra de Navegacion Principal (4 Pestanas Unificadas) -->
+    <!-- Barra de Navegacion Principal (5 Pestanas Unificadas) -->
     <nav class="main-tabs-bar" id="mainTabsBar" role="tablist">
       <button type="button" class="main-tab active" data-tab="overview" role="tab" aria-selected="true">
         <span class="tab-icon">🌐</span>
         <span>Resumen &amp; Radar</span>
+      </button>
+      <button type="button" class="main-tab" data-tab="fleet" role="tab" aria-selected="false">
+        <span class="tab-icon">🛰️</span>
+        <span>Vista General</span>
+        <span class="tab-badge" id="tabBadgeFleet">0/0</span>
       </button>
       <button type="button" class="main-tab" data-tab="devices" role="tab" aria-selected="false">
         <span class="tab-icon">💻</span>
@@ -134,7 +139,7 @@
       <div class="welcome-card" id="welcomeCard">
         <div class="welcome-top">
           <div>
-            <h3>👋 Bienvenido a MikroVigia v2.4 — Conecta tu MikroTik por API</h3>
+            <h3>👋 Bienvenido a MikroVigia v2.5 — Conecta tu MikroTik por API</h3>
             <p>Observa equipos conectados, tráfico por interfaz en tiempo real, conexiones activas, bloqueos del firewall y salud del router sin necesidad de Syslog ni scripts externos.</p>
           </div>
           <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida" aria-label="Ocultar guía de bienvenida">&times;</button>
@@ -390,7 +395,60 @@
     </section>
 
     <!-- =================================================================== -->
-    <!-- PESTANA 2: EQUIPOS DE LA RED                                        -->
+    <!-- PESTANA 2: VISTA GENERAL MULTI-ROUTER (NOC / FLOTA)                 -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-fleet" data-tab-panel="fleet">
+      <div class="section-intro-bar">
+        <div>
+          <h2>🛰️ Vista General de Equipos (Panel NOC)</h2>
+          <p>Supervisa simultáneamente en tiempo real los recursos, IP WAN, sensores de salud y consumo de las interfaces seleccionadas de todos tus routers MikroTik.</p>
+        </div>
+        <div class="fleet-toolbar-actions">
+          <input type="text" id="fleetSearchInput" class="form-input" placeholder="Buscar router, IP o modelo..." aria-label="Buscar router por nombre, IP o modelo">
+          <button type="button" class="btn btn-secondary" id="btnFleetTabRefresh">🔄 Actualizar</button>
+          <button type="button" class="btn btn-primary" id="btnFleetTabAddRouter">+ Añadir Router</button>
+        </div>
+      </div>
+
+      <div class="devices-summary-strip">
+        <div class="summary-pill cyan">
+          <span>Total routers</span>
+          <strong id="fleetStatTotal">0</strong>
+        </div>
+        <div class="summary-pill green">
+          <span>🟢 Online</span>
+          <strong id="fleetStatOnline">0</strong>
+        </div>
+        <div class="summary-pill red">
+          <span>🔴 Con error</span>
+          <strong id="fleetStatError">0</strong>
+        </div>
+        <div class="summary-pill blue">
+          <span>📡 Tráfico WAN agregado</span>
+          <strong id="fleetStatWanBps">0 bps</strong>
+        </div>
+      </div>
+
+      <div class="devices-controls-bar">
+        <div class="device-filter-chips" id="fleetFilterChips" role="tablist" aria-label="Filtrar routers por estado">
+          <button type="button" class="chip active" data-fleet-filter="all">Todos</button>
+          <button type="button" class="chip" data-fleet-filter="online">🟢 Online</button>
+          <button type="button" class="chip" data-fleet-filter="error">🔴 Error</button>
+          <button type="button" class="chip" data-fleet-filter="paused">⏸️ Pausados</button>
+          <button type="button" class="chip" data-fleet-filter="pinned">⭐ Fijados</button>
+        </div>
+      </div>
+
+      <div class="fleet-dashboard-grid" id="fleetDashboardGrid">
+        <div class="empty-card">
+          <h4>No hay routers configurados</h4>
+          <p>Pulsa en <strong>+ Añadir Router</strong> para empezar a supervisar tu flota MikroTik en tiempo real.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PESTANA 3: EQUIPOS DE LA RED                                        -->
     <!-- =================================================================== -->
     <section class="tab-panel" id="panel-devices" data-tab-panel="devices">
       <div class="section-intro-bar">
@@ -1054,7 +1112,7 @@
     </section>
 
     <footer class="footer">
-      <span>MikroVigia v2.4 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
+      <span>MikroVigia v2.5 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
     </footer>
   </div>
 
@@ -1382,6 +1440,30 @@
               <tr class="empty-row"><td colspan="5">Cargando tokens...</td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Selector de Interfaces para Vista General -->
+  <div class="modal-overlay" id="fleetInterfacesModal" role="dialog" aria-modal="true" aria-label="Seleccionar interfaces para Vista General">
+    <div class="modal-card modal-card-md">
+      <div class="modal-header">
+        <h3 id="fleetIfacesModalTitle">🔌 Interfaces en Vista General</h3>
+        <button type="button" class="close-btn" id="btnCloseFleetIfacesModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted mv-text-base">Elige qué interfaces quieres mostrar en la tarjeta de este router. Si no marcas ninguna, se mostrarán automáticamente las interfaces WAN o activas con mayor tráfico.</p>
+        <div class="mv-flex mv-gap-6 mv-flex-wrap">
+          <button type="button" class="btn btn-sm" id="btnFleetIfacesWan">🌐 Solo WAN</button>
+          <button type="button" class="btn btn-sm" id="btnFleetIfacesRunning">🟢 Solo activas</button>
+          <button type="button" class="btn btn-sm" id="btnFleetIfacesAuto">✨ Automático (limpiar)</button>
+        </div>
+        <div id="fleetIfacesChecklist" class="iface-selector-grid"></div>
+        <div id="fleetIfacesFeedback" class="muted mv-text-base"></div>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelFleetIfaces">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="btnSaveFleetIfaces">💾 Guardar</button>
         </div>
       </div>
     </div>

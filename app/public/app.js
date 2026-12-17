@@ -417,11 +417,11 @@ document.addEventListener('DOMContentLoaded', () => {
   verifyStoredSession();
 
   // =========================================================================
-  // NAVEGACION POR 4 PESTANAS UNIFICADAS
+  // NAVEGACION POR 5 PESTANAS UNIFICADAS
   // =========================================================================
   function switchTab(tabName) {
     const mapped = (tabName === 'flows' || tabName === 'api-traffic') ? 'traffic' : tabName;
-    const valid = ['overview', 'devices', 'traffic', 'logs'];
+    const valid = ['overview', 'fleet', 'devices', 'traffic', 'logs'];
     activeTab = valid.includes(mapped) ? mapped : 'overview';
     localStorage.setItem('mikrovigia_active_tab', activeTab);
 
@@ -437,6 +437,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (activeTab === 'overview' && worldMap) {
       setTimeout(() => worldMap.invalidateSize(), 120);
+    } else if (activeTab === 'fleet') {
+      if (typeof bridge.renderFleetOverviewTab === 'function') {
+        bridge.renderFleetOverviewTab();
+      }
     } else if (activeTab === 'devices') {
       renderDevicesTab();
     } else if (activeTab === 'traffic') {
@@ -446,6 +450,8 @@ document.addEventListener('DOMContentLoaded', () => {
       renderLogs();
     }
   }
+
+  bridge.switchTab = switchTab;
 
   mainTabsBar.addEventListener('click', (e) => {
     const btn = e.target.closest('.main-tab');
