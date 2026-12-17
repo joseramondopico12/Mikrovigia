@@ -15,6 +15,7 @@ import { lookupMacVendor } from './oui-vendors.js';
 import { initApiV2 } from './api-v2.js';
 import { initVisualizations } from './visualizations.js';
 import { initModals } from './modals.js';
+import { initHistoryExplorer } from './history-explorer.js';
 
 document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
@@ -2282,6 +2283,8 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     getScopedLogs,
     formatTimestamp,
   });
+
+  initHistoryExplorer({ formatTimestamp });
 
   initApiV2();
   initVisualizations();

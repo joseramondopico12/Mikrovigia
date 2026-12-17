@@ -5,10 +5,18 @@ const MikroTikManager = require('../mikrotik-manager');
 const { validateMikroTikTarget, asQueryString, auditLog } = require('../security');
 const {
   createRateLimiter,
+  hasNetworkScope,
   redactSnapshotForStatsScope,
   redactDeviceTrafficForStatsScope,
   sanitizeNetworkError,
 } = require('../middleware/auth');
+const {
+  ARCHIVE_RANGES,
+  mergeDbAndLiveBuckets,
+  aggregateFleetBuckets,
+  downsampleArchiveBuckets,
+  computeArchiveSummary,
+} = require('../metrics-archive');
 
 const MAX_ROUTERS = 50;
 const VALID_TLS_MODES = new Set(['tofu', 'strict', 'pin', 'insecure']);
@@ -80,6 +88,8 @@ function createMikroTikRouter({
   broadcastWs,
   getMikrotikConfigCollection,
   getMetricsHistoryCollection,
+  getMetricsArchiveCollection = () => null,
+  metricsArchive = null,
   getDeviceTrafficCollection,
   ensure24hWindow,
 }) {
@@ -530,6 +540,88 @@ function createMikroTikRouter({
       res.json({ success: true, scope, windowStart: now });
     } catch (_) {
       res.status(500).json({ success: false, error: 'Error al reiniciar contadores.' });
+    }
+  });
+
+  router.get('/mikrotik/archive', async (req, res) => {
+    try {
+      const rawRouterId = asQueryString(req.query.routerId, 64);
+      const routerId = rawRouterId || 'all';
+      const rangeKey = asQueryString(req.query.range, 16);
+      const fromRaw = asQueryString(req.query.from, 40);
+      const toRaw = asQueryString(req.query.to, 40);
+
+      if (rangeKey && !ARCHIVE_RANGES[rangeKey]) {
+        return res.status(400).json({
+          success: false,
+          error: 'Parametro "range" invalido (usa 6h, 12h, 24h, 48h, 3d, 7d, 15d, 30d, 60d, 90d o 6m).',
+        });
+      }
+
+      const now = Date.now();
+      let fromMs;
+      let toMs;
+
+      if (fromRaw || toRaw) {
+        toMs = toRaw ? Date.parse(toRaw) : now;
+        fromMs = fromRaw ? Date.parse(fromRaw) : (toMs - (ARCHIVE_RANGES[rangeKey || '24h']));
+        if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) {
+          return res.status(400).json({ success: false, error: 'Parametros "from" / "to" con fecha invalida.' });
+        }
+        if (fromMs > toMs) {
+          return res.status(400).json({ success: false, error: 'La fecha "from" no puede ser posterior a "to".' });
+        }
+        if (toMs - fromMs > 186 * 86400000) {
+          return res.status(400).json({ success: false, error: 'El rango maximo de consulta es de 6 meses (186 dias).' });
+        }
+      } else {
+        const rangeMs = ARCHIVE_RANGES[rangeKey || '24h'];
+        toMs = now;
+        fromMs = now - rangeMs;
+      }
+
+      let dbDocs = [];
+      const col = typeof getMetricsArchiveCollection === 'function' ? getMetricsArchiveCollection() : null;
+      if (col) {
+        const dbFilter = { bucketTs: { $gte: fromMs, $lte: toMs } };
+        if (routerId !== 'all') {
+          dbFilter.routerId = routerId;
+        }
+        dbDocs = await col
+          .find(dbFilter)
+          .sort({ bucketTs: 1 })
+          .limit(200000)
+          .toArray();
+      }
+
+      const liveDocs = metricsArchive ? metricsArchive.getLiveBuckets(routerId, fromMs, toMs) : [];
+      const merged = mergeDbAndLiveBuckets(dbDocs, liveDocs);
+      const prepared = routerId === 'all' ? aggregateFleetBuckets(merged) : merged;
+
+      const summary = computeArchiveSummary(prepared);
+      const points = downsampleArchiveBuckets(prepared, 320);
+
+      const allowNetworkDetails = hasNetworkScope(req.auth);
+      const safePoints = allowNetworkDetails
+        ? points
+        : points.map((p) => ({ ...p, wanIp: null, wanIps: [] }));
+      const safeSummary = allowNetworkDetails
+        ? summary
+        : { ...summary, wanIps: [] };
+
+      res.json({
+        success: true,
+        routerId,
+        from: new Date(fromMs).toISOString(),
+        to: new Date(toMs).toISOString(),
+        bucketMinutes: 15,
+        retentionDays: metricsArchive ? metricsArchive.retentionDays : 180,
+        totalBuckets: prepared.length,
+        summary: safeSummary,
+        points: safePoints,
+      });
+    } catch (_) {
+      res.status(500).json({ success: false, error: 'Error al consultar el historico de metricas.' });
     }
   });
 

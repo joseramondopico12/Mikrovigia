@@ -24,6 +24,7 @@ const { createAuthRouter } = require('./lib/routes/auth-routes');
 const { createSystemRouter } = require('./lib/routes/system-routes');
 const { createLogsRouter } = require('./lib/routes/logs-routes');
 const { createMikroTikRouter } = require('./lib/routes/mikrotik-routes');
+const { MetricsArchiveAggregator } = require('./lib/metrics-archive');
 
 const CSP_POLICY = [
   "default-src 'self'",
@@ -103,6 +104,7 @@ function createApp(options = {}) {
     apiTokens: options.apiTokensCollection || null,
     deviceTraffic: options.deviceTrafficCollection || null,
     metricsHistory: options.metricsHistoryCollection || null,
+    metricsArchive: options.metricsArchiveCollection || null,
     authSessions: options.authSessionsCollection || null,
     loginLockouts: options.loginLockoutsCollection || null,
     apiKeyFailures: options.apiKeyFailuresCollection || null,
@@ -451,11 +453,23 @@ function createApp(options = {}) {
     }
   });
 
+  const rawArchiveDays = Number(env.METRICS_ARCHIVE_DAYS);
+  const archiveRetentionDays = Number.isFinite(rawArchiveDays)
+    ? Math.max(1, Math.min(365, Math.round(rawArchiveDays)))
+    : 180;
+  const metricsArchive = new MetricsArchiveAggregator({
+    getCollection: () => collections.metricsArchive,
+    retentionDays: archiveRetentionDays,
+  });
+
   mikrotikManager.setOnMetricsSample(async (sample) => {
-    if (!collections.metricsHistory || !sample) return;
+    if (!sample) return;
+    metricsArchive.ingest(sample).catch(() => {});
+    if (!collections.metricsHistory) return;
     try {
+      const { archiveInterfaces: _ai, health: _h, wanIp: _w, devicesCount: _dc, routerName: _rn, ...lightSample } = sample;
       await collections.metricsHistory.insertOne({
-        ...sample,
+        ...lightSample,
         routerId: sample.routerId || 'default',
         createdAt: new Date(sample.ts || Date.now()),
       });
@@ -539,6 +553,8 @@ function createApp(options = {}) {
     broadcastWs,
     getMikrotikConfigCollection: () => collections.mikrotikConfig,
     getMetricsHistoryCollection: () => collections.metricsHistory,
+    getMetricsArchiveCollection: () => collections.metricsArchive,
+    metricsArchive,
     getDeviceTrafficCollection: () => collections.deviceTraffic,
     ensure24hWindow,
   }));
@@ -550,6 +566,7 @@ function createApp(options = {}) {
     authCtx,
     collections,
     mikrotikManager,
+    metricsArchive,
     ensure24hWindow,
     stopTimers: () => {
       authCtx.stopTimers();
@@ -616,6 +633,7 @@ if (require.main === module) {
     collections.apiTokens = db.collection('api_tokens');
     collections.deviceTraffic = db.collection('device_traffic_stats');
     collections.metricsHistory = db.collection('metrics_history');
+    collections.metricsArchive = db.collection('metrics_archive');
     collections.authSessions = db.collection('auth_sessions');
     collections.loginLockouts = db.collection('login_lockouts');
     collections.apiKeyFailures = db.collection('api_key_failures');
@@ -627,6 +645,8 @@ if (require.main === module) {
     collections.apiTokens.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
     collections.metricsHistory.createIndex({ createdAt: 1 }, { expireAfterSeconds: 172800 }).catch(() => {});
     collections.metricsHistory.createIndex({ routerId: 1, createdAt: -1 }).catch(() => {});
+    collections.metricsArchive.createIndex({ createdAt: 1 }, { expireAfterSeconds: archiveRetentionDays * 86400 }).catch(() => {});
+    collections.metricsArchive.createIndex({ routerId: 1, bucketTs: 1 }).catch(() => {});
     collections.deviceTraffic.createIndex({ routerId: 1, bytes24h: -1 }).catch(() => {});
     collections.deviceTraffic.createIndex({ routerId: 1, bytesTotal: -1 }).catch(() => {});
     collections.authSessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch(() => {});

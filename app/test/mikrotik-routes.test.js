@@ -281,3 +281,101 @@ test('mikrotik-routes POST /api/mikrotik/refresh fuerza actualizacion manual y v
   assert.deepEqual(await allRes.json(), { success: true, routerId: 'all', polled: 1 });
   assert.equal(polledCount, 2);
 });
+
+test('mikrotik-routes GET /api/mikrotik/archive valida rangos, fusiona bloques y redacta WAN sin read:network', async (t) => {
+  const { floorBucketTs, BUCKET_MS } = require('../lib/metrics-archive');
+  const now = Date.now();
+  const dbBucketTs = floorBucketTs(now - 3600_000);
+  const fakeArchiveCol = {
+    find() {
+      const docs = [
+        {
+          _id: `r_arch:${dbBucketTs}`,
+          routerId: 'r_arch',
+          routerName: 'Sede Norte',
+          bucketTs: dbBucketTs,
+          samples: 5,
+          cpuAvg: 22,
+          cpuMax: 45,
+          memAvg: 48,
+          memMax: 52,
+          diskAvg: 30,
+          connsAvg: 40,
+          connsMax: 70,
+          devicesAvg: 15,
+          wanRxAvg: 200000,
+          wanRxMax: 400000,
+          wanTxAvg: 50000,
+          wanTxMax: 90000,
+          wanIp: '198.51.100.77',
+          wanIps: ['198.51.100.77'],
+          sensors: [{ name: 'cpu-temp', unit: 'C', avg: 47, max: 50, last: 48 }],
+          interfaces: [{ name: 'ether1', isWan: true, running: true, rxAvg: 200000, rxMax: 400000, txAvg: 50000, txMax: 90000, rxBytes: 120000, txBytes: 30000 }],
+        },
+      ];
+      return {
+        sort: () => ({ limit: () => ({ toArray: async () => docs }) }),
+      };
+    },
+    updateOne: async () => ({ acknowledged: true }),
+  };
+
+  const { ctx, baseUrl, cookiePair } = await setupServer(t, { metricsArchiveCollection: fakeArchiveCol });
+
+  // Muestra viva en memoria dentro del bloque actual
+  await ctx.metricsArchive.ingest({
+    routerId: 'r_arch',
+    routerName: 'Sede Norte',
+    ts: now,
+    cpuLoad: 34,
+    memUsedPct: 50,
+    diskUsedPct: 30,
+    wanRxBps: 300000,
+    wanTxBps: 80000,
+    activeConns: 55,
+    devicesCount: 16,
+    wanIp: '198.51.100.78',
+    health: [{ name: 'cpu-temp', value: '49', type: 'C' }],
+    archiveInterfaces: [{ name: 'ether1', isWan: true, running: true, rxBps: 300000, txBps: 80000, rxBytes: 5000, txBytes: 1000 }],
+  });
+
+  const badRange = await fetch(`${baseUrl}/api/mikrotik/archive?range=99y`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(badRange.status, 400);
+
+  const invertedDates = await fetch(`${baseUrl}/api/mikrotik/archive?from=2026-06-10T00:00:00Z&to=2026-06-01T00:00:00Z`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(invertedDates.status, 400);
+
+  const okRes = await fetch(`${baseUrl}/api/mikrotik/archive?routerId=r_arch&range=6m`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(okRes.status, 200);
+  const okJson = await okRes.json();
+  assert.equal(okJson.success, true);
+  assert.equal(okJson.bucketMinutes, 15);
+  assert.equal(okJson.retentionDays, 180);
+  assert.ok(okJson.totalBuckets >= 1);
+  assert.ok(okJson.points.some((p) => p.bucketTs === dbBucketTs));
+  assert.ok(okJson.summary.wanIps.includes('198.51.100.77'));
+
+  // API Key con solo read:stats no debe ver wanIp/wanIps
+  const tokRes = await fetch(`${baseUrl}/api/tokens`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ name: 'stats-only', scopes: ['read:stats'], expiresInDays: 7 }),
+  });
+  assert.equal(tokRes.status, 201);
+  const tokJson = await tokRes.json();
+
+  const statsRes = await fetch(`${baseUrl}/api/mikrotik/archive?routerId=r_arch&range=24h`, {
+    headers: { Authorization: `Bearer ${tokJson.token}` },
+  });
+  assert.equal(statsRes.status, 200);
+  const statsJson = await statsRes.json();
+  assert.deepEqual(statsJson.summary.wanIps, []);
+  assert.equal(statsJson.points.every((p) => p.wanIp === null && p.wanIps.length === 0), true);
+  assert.ok(BUCKET_MS === 900000);
+});

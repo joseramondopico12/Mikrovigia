@@ -25,7 +25,6 @@ export function initModals({
 }) {
   const btnSettings = document.getElementById('btnSettings');
   const btnAlias = document.getElementById('btnAlias');
-  const btnHistory = document.getElementById('btnHistory');
   const btnExportCsv = document.getElementById('btnExportCsv');
   const btnTokensOpen = document.getElementById('btnTokensOpen');
   const tokensModal = document.getElementById('tokensModal');
@@ -154,70 +153,6 @@ export function initModals({
       showToast(`No se pudieron guardar los alias: ${err.message}`, 'error');
     }
   });
-
-  // Historico MongoDB
-  const historyModal = document.getElementById('historyModal');
-  const histLogsTbody = document.getElementById('histLogsTbody');
-  const btnHistPrev = document.getElementById('btnHistPrev');
-  const btnHistNext = document.getElementById('btnHistNext');
-  const histPageInfo = document.getElementById('histPageInfo');
-  const chkHistDemo = document.getElementById('chkHistDemo');
-  let histPage = 1;
-  const HIST_LIMIT = 50;
-
-  async function loadHistoryPage(page = 1) {
-    histPage = Math.max(1, page);
-    const from = document.getElementById('histDateFrom').value;
-    const to = document.getElementById('histDateTo').value;
-    const q = document.getElementById('histSearch').value.trim();
-    const includeDemo = chkHistDemo ? chkHistDemo.checked : false;
-    histLogsTbody.innerHTML = '<tr><td colspan="5" class="empty-placeholder">Consultando MongoDB...</td></tr>';
-    try {
-      const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : '';
-      let url = `/api/history?page=${histPage}&limit=${HIST_LIMIT}&`;
-      if (rid && rid !== 'all') url += `routerId=${encodeURIComponent(rid)}&`;
-      if (from) url += `from=${encodeURIComponent(from)}&`;
-      if (to) url += `to=${encodeURIComponent(to)}&`;
-      if (q) url += `q=${encodeURIComponent(q)}&`;
-      if (includeDemo) url += 'includeDemo=true&';
-      const res = await apiFetch(url);
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error);
-      const total = data.total ?? data.logs.length;
-      const totalPages = Math.max(1, Math.ceil(total / HIST_LIMIT));
-      if (histPageInfo) histPageInfo.textContent = `Página ${histPage} de ${totalPages} (${total} registros)`;
-      if (btnHistPrev) btnHistPrev.disabled = histPage <= 1;
-      if (btnHistNext) btnHistNext.disabled = histPage >= totalPages;
-      if (!data.logs.length) {
-        histLogsTbody.innerHTML = '<tr class="empty-row"><td colspan="5">No se encontraron registros.</td></tr>';
-        return;
-      }
-      histLogsTbody.innerHTML = data.logs.map((log) => `
-        <tr>
-          <td class="mono log-ts">${formatTimestamp(log.timestamp)}</td>
-          <td><strong class="log-host">${escapeHtmlSafe(log.host || 'MikroTik')}</strong></td>
-          <td class="log-topics">${escapeHtmlSafe(log.topics || 'info')}</td>
-          <td><span class="badge badge-${escapeHtmlSafe(log.severity || 'info')}">${escapeHtmlSafe(log.severity || 'info')}</span></td>
-          <td>${escapeHtmlSafe(log.message || log.raw)}</td>
-        </tr>
-      `).join('');
-    } catch (err) {
-      histLogsTbody.innerHTML = `<tr class="empty-row"><td colspan="5" class="mv-text-err">Error: ${escapeHtmlSafe(err.message)}</td></tr>`;
-    }
-  }
-
-  btnHistory?.addEventListener('click', () => {
-    historyModal.classList.add('active');
-    loadHistoryPage(1);
-  });
-  document.getElementById('btnCloseHistory')?.addEventListener('click', () => historyModal.classList.remove('active'));
-  historyModal?.addEventListener('click', (e) => {
-    if (e.target === historyModal) historyModal.classList.remove('active');
-  });
-  document.getElementById('btnHistSearch')?.addEventListener('click', () => loadHistoryPage(1));
-  if (btnHistPrev) btnHistPrev.addEventListener('click', () => loadHistoryPage(histPage - 1));
-  if (btnHistNext) btnHistNext.addEventListener('click', () => loadHistoryPage(histPage + 1));
-  if (chkHistDemo) chkHistDemo.addEventListener('change', () => loadHistoryPage(1));
 
   // Exportar CSV (protegido contra CSV Formula Injection)
   btnExportCsv?.addEventListener('click', () => {

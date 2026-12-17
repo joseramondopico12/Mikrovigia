@@ -64,6 +64,7 @@ function getRequiredScopeForRequest(req) {
     reqPath === '/mikrotik/traffic' ||
     reqPath === '/mikrotik/device-traffic' ||
     reqPath === '/mikrotik/metrics-history' ||
+    reqPath === '/mikrotik/archive' ||
     reqPath === '/health/deep'
   ) {
     return 'read:stats';
@@ -585,6 +586,7 @@ module.exports = {
   VALID_API_SCOPES,
   hashApiKey,
   extractApiKey,
+  hasNetworkScope,
   redactSnapshotForStatsScope,
   redactDeviceTrafficForStatsScope,
   sanitizeNetworkError,

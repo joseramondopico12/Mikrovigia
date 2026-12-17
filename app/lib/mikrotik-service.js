@@ -1252,7 +1252,35 @@ class MikroTikService {
       }
       if (this._onMetricsSample && (nowMs - this._lastMetricsPersistAt >= 30000)) {
         this._lastMetricsPersistAt = nowMs;
-        this._onMetricsSample({ ...metricsSample, routerId: this.config.id });
+        const archiveNamesSet = new Set([
+          ...(this.config.overviewInterfaces || []),
+          ...(this.config.wanInterfaces || []),
+          ...(this.config.monitoredInterfaces || []),
+        ]);
+        let archiveCandidates = archiveNamesSet.size > 0
+          ? interfaces.filter((i) => !i.disabled && archiveNamesSet.has(i.name))
+          : [];
+        if (archiveCandidates.length === 0) {
+          archiveCandidates = interfaces.filter((i) => !i.disabled);
+        }
+        const archiveInterfaces = archiveCandidates.slice(0, 16).map((i) => ({
+          name: i.name,
+          isWan: Boolean(i.isWan),
+          running: Boolean(i.running),
+          rxBps: i.rxBps || 0,
+          txBps: i.txBps || 0,
+          rxBytes: i.rxBytes || 0,
+          txBytes: i.txBytes || 0,
+        }));
+        this._onMetricsSample({
+          ...metricsSample,
+          routerId: this.config.id,
+          routerName: logHost,
+          wanIp,
+          health: health.slice(0, 16),
+          devicesCount: devices.length,
+          archiveInterfaces,
+        });
       }
 
       this.state = {

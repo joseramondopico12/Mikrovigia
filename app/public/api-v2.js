@@ -255,6 +255,7 @@ export function initApiV2() {
               </div>
             </div>
             <div class="noc-card-actions">
+              <button type="button" class="btn-ip-action" data-open-history="${escapeHtml(r.id)}" title="Ver histórico completo (6 meses)" aria-label="Ver histórico de ${escapeHtml(r.displayName)}">📈</button>
               <button type="button" class="btn-ip-action noc-pin-btn ${isPinned ? 'is-pinned' : ''}" data-pin-router="${escapeHtml(r.id)}" title="${isPinned ? 'Desfijar router' : 'Fijar router arriba'}" aria-label="Fijar router ${escapeHtml(r.displayName)}">${isPinned ? '⭐' : '☆'}</button>
               <button type="button" class="btn-ip-action" data-fleet-ifaces="${escapeHtml(r.id)}" title="Elegir interfaces a mostrar" aria-label="Elegir interfaces de ${escapeHtml(r.displayName)}">🔌</button>
               <button type="button" class="btn-ip-action" data-edit-router="${escapeHtml(r.id)}" title="Configurar router" aria-label="Configurar ${escapeHtml(r.displayName)}">⚙️</button>
@@ -1253,6 +1254,15 @@ export function initApiV2() {
       const editBtn = e.target.closest('[data-edit-router]');
       if (editBtn) {
         openApiConfigModal(editBtn.getAttribute('data-edit-router'));
+        return;
+      }
+
+      const openHistoryBtn = e.target.closest('[data-open-history]');
+      if (openHistoryBtn) {
+        const rid = openHistoryBtn.getAttribute('data-open-history');
+        if (rid && typeof bridge.openHistoryModal === 'function') {
+          bridge.openHistoryModal(rid);
+        }
         return;
       }
 

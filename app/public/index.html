@@ -90,7 +90,7 @@
             <button type="button" class="dropdown-item" id="btnSettings">⚙️ Ajustes y Radar Mundial</button>
             <button type="button" class="dropdown-item" id="btnAlias">🏷️ Alias de Puertos</button>
             <button type="button" class="dropdown-item" id="btnTokensOpen">🔑 API Keys (Tokens)</button>
-            <button type="button" class="dropdown-item" id="btnHistory">🕰️ Buscador Historico (DB)</button>
+            <button type="button" class="dropdown-item" id="btnHistory">📈 Histórico General (6 meses)</button>
             <button type="button" class="dropdown-item" id="btnExportCsv">📥 Exportar Logs (CSV)</button>
             <button type="button" class="dropdown-item" id="btnSocMode">🖥️ Pantalla Completa</button>
             <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Activar Alertas de Sonido</button>
@@ -405,6 +405,7 @@
         </div>
         <div class="fleet-toolbar-actions">
           <input type="text" id="fleetSearchInput" class="form-input" placeholder="Buscar router, IP o modelo..." aria-label="Buscar router por nombre, IP o modelo">
+          <button type="button" class="btn btn-secondary" id="btnFleetTabHistory" title="Abrir histórico completo de la flota (6 meses)">📈 Histórico</button>
           <button type="button" class="btn btn-secondary" id="btnFleetTabRefresh">🔄 Actualizar</button>
           <button type="button" class="btn btn-primary" id="btnFleetTabAddRouter">+ Añadir Router</button>
         </div>
@@ -1335,57 +1336,163 @@
     </div>
   </div>
 
-  <!-- Modal Buscador Historico -->
-  <div class="modal-overlay" id="historyModal" role="dialog" aria-modal="true" aria-label="Histórico de logs">
+  <!-- Modal Historico General (6 meses) -->
+  <div class="modal-overlay" id="historyModal" role="dialog" aria-modal="true" aria-label="Histórico General (6 meses)">
     <div class="modal-card history-modal-card">
       <div class="modal-header">
-        <h3>🕰️ Buscador Histórico (MongoDB — 90 días)</h3>
+        <h3>📈 Histórico General (bloques 15 min · hasta 6 meses)</h3>
         <button type="button" class="close-btn" id="btnCloseHistory" aria-label="Cerrar histórico">&times;</button>
       </div>
       <div class="modal-body history-modal-body">
-        <div class="history-filters">
-          <label>
-            <span>Desde</span>
-            <input type="datetime-local" id="histDateFrom" class="form-input">
-          </label>
-          <label>
-            <span>Hasta</span>
-            <input type="datetime-local" id="histDateTo" class="form-input">
-          </label>
-          <label class="history-query-label">
-            <span>Búsqueda</span>
-            <div class="history-search-row">
-              <input type="text" id="histSearch" class="form-input" placeholder="IP, MAC, puerto o texto (ej: 8291, dhcp, drop)">
-              <button type="button" class="btn btn-primary" id="btnHistSearch">Buscar</button>
+        <div class="hist-toolbar">
+          <div class="hist-toolbar-row">
+            <label class="hist-field-inline">
+              <span>Router</span>
+              <select id="histRouterSelect" class="form-input hist-router-select" aria-label="Router del histórico">
+                <option value="all">🌐 Toda la flota</option>
+              </select>
+            </label>
+            <div class="hist-range-pills" id="histRangeButtons" role="group" aria-label="Intervalos del histórico">
+              <button type="button" class="chip hist-range-btn" data-hist-range="6h">6h</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="12h">12h</button>
+              <button type="button" class="chip hist-range-btn active" data-hist-range="24h">24h</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="48h">48h</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="3d">3d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="7d">7d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="15d">15d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="30d">30d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="60d">60d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="90d">90d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="6m">6m</button>
             </div>
-          </label>
-          <label class="history-demo-label">
-            <input type="checkbox" id="chkHistDemo"> Incluir datos demo
-          </label>
+          </div>
+          <div class="hist-toolbar-row hist-custom-dates">
+            <label class="hist-field-inline">
+              <span>Desde</span>
+              <input type="datetime-local" id="histDateFrom" class="form-input" aria-label="Fecha inicial del histórico">
+            </label>
+            <label class="hist-field-inline">
+              <span>Hasta</span>
+              <input type="datetime-local" id="histDateTo" class="form-input" aria-label="Fecha final del histórico">
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" id="btnHistApply">Consultar</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnHistExportCsv">📥 CSV</button>
+            <span id="histRangeMeta" class="hist-range-meta mono muted">--</span>
+          </div>
         </div>
-        <div class="table-container history-table-wrap">
-          <table class="logs-table">
-            <thead>
-              <tr>
-                <th width="150">Hora</th>
-                <th width="140">Router</th>
-                <th width="140">Tópico</th>
-                <th width="105">Nivel</th>
-                <th>Mensaje</th>
-              </tr>
-            </thead>
-            <tbody id="histLogsTbody">
-              <tr class="empty-row">
-                <td colspan="5">Usa los filtros superiores para consultar el histórico guardado en base de datos.</td>
-              </tr>
-            </tbody>
-          </table>
+
+        <div id="histKpiStrip" class="hist-kpi-grid"></div>
+
+        <section id="histMomentCard" class="hist-moment-card">
+          <div class="hist-moment-header">
+            <div>
+              <strong>📸 Foto de aquel instante</strong>
+              <span id="histMomentTime" class="mono muted">--</span>
+            </div>
+            <div class="hist-moment-nav">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnHistPointPrev" disabled>← Anterior</button>
+              <span id="histMomentCounter" class="mono mv-text-xs muted">0 / 0</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnHistPointNext" disabled>Siguiente →</button>
+            </div>
+          </div>
+          <div id="histMomentBody" class="hist-moment-body">
+            <div class="muted mv-text-sm">Selecciona un rango o haz clic en un punto de las gráficas para ver los recursos, IP WAN, sensores e interfaces de ese momento.</div>
+          </div>
+        </section>
+
+        <div class="hist-charts-grid">
+          <div class="hist-chart-card">
+            <div class="hist-chart-head">
+              <h4>Recursos (CPU / RAM / Disco %)</h4>
+              <span class="muted mv-text-xs">Clic en un punto para inspeccionar</span>
+            </div>
+            <div class="hist-chart-wrap">
+              <canvas id="histResourcesChart"></canvas>
+            </div>
+          </div>
+          <div class="hist-chart-card">
+            <div class="hist-chart-head">
+              <h4>Tráfico de Interfaces</h4>
+              <select id="histIfaceSelect" class="form-input hist-iface-select" aria-label="Interfaz del histórico">
+                <option value="__wan__">WAN agregada</option>
+              </select>
+            </div>
+            <div class="hist-chart-wrap">
+              <canvas id="histTrafficChart"></canvas>
+            </div>
+          </div>
+          <div class="hist-chart-card hist-chart-card-full">
+            <div class="hist-chart-head">
+              <h4>Sensores de Salud</h4>
+              <span class="muted mv-text-xs">Temperatura, voltaje y telemetría numérica</span>
+            </div>
+            <div id="histSensorsWrap" class="hist-chart-wrap">
+              <canvas id="histSensorsChart"></canvas>
+              <div id="histSensorsEmpty" class="muted hist-empty-overlay hidden">Sin sensores numéricos registrados en este periodo</div>
+            </div>
+          </div>
         </div>
-        <div class="history-pagination">
-          <button type="button" class="btn btn-ghost btn-sm" id="btnHistPrev" disabled>← Anterior</button>
-          <span id="histPageInfo" class="mv-text-sm-alt mv-text-muted">Página 1</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="btnHistNext" disabled>Siguiente →</button>
+
+        <div class="hist-ifaces-section">
+          <h4>Resumen de Interfaces en el Periodo</h4>
+          <div class="table-container hist-ifaces-wrap">
+            <table class="logs-table">
+              <thead>
+                <tr>
+                  <th>Interfaz</th>
+                  <th>Tipo</th>
+                  <th>Rx Media / Pico</th>
+                  <th>Tx Media / Pico</th>
+                  <th>Volumen Total (Rx / Tx)</th>
+                </tr>
+              </thead>
+              <tbody id="histIfacesTbody">
+                <tr class="empty-row"><td colspan="5">Sin datos de interfaces en el rango seleccionado.</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
+
+        <details class="hist-logs-details" id="histLogsDetails">
+          <summary>📜 Eventos y Logs del periodo <span id="histLogsBadge" class="tab-badge">0</span></summary>
+          <div class="hist-logs-body">
+            <div class="history-filters">
+              <label class="history-query-label">
+                <span>Búsqueda en logs del periodo</span>
+                <div class="history-search-row">
+                  <input type="text" id="histSearch" class="form-input" placeholder="IP, MAC, puerto o texto (ej: 8291, dhcp, drop)">
+                  <button type="button" class="btn btn-primary btn-sm" id="btnHistSearch">Buscar</button>
+                </div>
+              </label>
+              <label class="history-demo-label">
+                <input type="checkbox" id="chkHistDemo"> Incluir datos demo
+              </label>
+            </div>
+            <div class="table-container history-table-wrap">
+              <table class="logs-table">
+                <thead>
+                  <tr>
+                    <th width="140">Hora</th>
+                    <th width="140">Router</th>
+                    <th width="140">Tópico</th>
+                    <th width="100">Nivel</th>
+                    <th>Mensaje</th>
+                  </tr>
+                </thead>
+                <tbody id="histLogsTbody">
+                  <tr class="empty-row">
+                    <td colspan="5">Despliega esta sección o pulsa Buscar para consultar los logs del periodo en MongoDB.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="history-pagination">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnHistPrev" disabled>← Anterior</button>
+              <span id="histPageInfo" class="mv-text-sm-alt mv-text-muted">Página 1</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnHistNext" disabled>Siguiente →</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   </div>
