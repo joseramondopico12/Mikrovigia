@@ -12,7 +12,7 @@ services:
     build:
       context: ./proxy
       dockerfile: Dockerfile
-    image: mikrovigia_proxy:2.3.0
+    image: mikrovigia_proxy:2.4.0
     container_name: mikrovigia-proxy
     user: "1000:1000"
     restart: unless-stopped
@@ -51,13 +51,13 @@ services:
           - proxy
 
   # ---------------------------------------------------------------------------
-  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v2.3.0 - API MikroTik Hardened)
+  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v2.4.0 - API MikroTik Hardened)
   # ---------------------------------------------------------------------------
   mikrovigia-ui:
     build:
       context: ./app
       dockerfile: Dockerfile
-    image: mikrovigia_ui:2.3.0
+    image: mikrovigia_ui:2.4.0
     container_name: mikrovigia-ui
     restart: unless-stopped
     read_only: true
@@ -123,7 +123,7 @@ services:
   # 3. BASE DE DATOS HISTORICA (MongoDB 6.0 - Red interna aislada con TTL 90d)
   # ---------------------------------------------------------------------------
   mikrovigia-db:
-    image: mongo:6.0.19
+    image: mongo:6.0.19@sha256:c35c7d7d3701bce52963da0d0c75d555fb88e65fe39f67a28d03dd826dc8417a
     container_name: mikrovigia-db
     user: "999:999"
     restart: unless-stopped
