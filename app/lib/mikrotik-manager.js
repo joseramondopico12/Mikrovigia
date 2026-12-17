@@ -7,8 +7,8 @@ function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar'
     routerName,
     enabled: true,
     host: '',
-    port: 8728,
-    useTls: false,
+    port: 8729,
+    useTls: true,
     status: 'unconfigured',
     lastError: null,
     lastUpdated: null,
@@ -264,7 +264,7 @@ class MikroTikManager {
     if (existing) {
       return existing.testConnection(cfg);
     }
-    const useTls = Boolean(cfg.useTls);
+    const useTls = cfg.useTls !== undefined ? Boolean(cfg.useTls) : true;
     const tempSvc = new MikroTikService({
       host: cfg.host || '',
       port: Number(cfg.port) || (useTls ? 8729 : 8728),
@@ -573,16 +573,7 @@ class MikroTikManager {
           merged.push({ ...c, sourceRouterId: svc.config.id, sourceRouterName: rname });
         }
       }
-      const sorted = merged
-        .filter((c) => {
-          if (direction && direction !== 'all' && c.direction !== direction) return false;
-          if (protocol && protocol !== 'all' && c.protocol !== protocol) return false;
-          if (srcIp && !c.srcIp.includes(srcIp)) return false;
-          if (dstIp && !c.dstIp.includes(dstIp)) return false;
-          if (port && c.srcPort !== port && c.dstPort !== port) return false;
-          return true;
-        })
-        .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0));
+      const sorted = merged.sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0));
       return {
         connections: sorted.slice(0, 200),
         totalMatched: sorted.length,

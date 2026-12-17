@@ -17,7 +17,7 @@ const VALID_TLS_MODES = new Set(['tofu', 'strict', 'pin', 'insecure']);
 class MikroTikService {
   constructor(initialConfig = null) {
     if (initialConfig && typeof initialConfig === 'object') {
-      const useTls = Boolean(initialConfig.useTls);
+      const useTls = initialConfig.useTls !== undefined ? Boolean(initialConfig.useTls) : true;
       const envVerify = VALID_TLS_MODES.has(process.env.MIKROTIK_TLS_VERIFY) ? process.env.MIKROTIK_TLS_VERIFY : 'tofu';
       const tlsVerifyMode = VALID_TLS_MODES.has(initialConfig.tlsVerifyMode) ? initialConfig.tlsVerifyMode : envVerify;
       this.config = {
@@ -207,27 +207,28 @@ class MikroTikService {
     };
   }
 
-  updateConfig(newCfg = {}) {
-    const nextUseTls = newCfg.useTls !== undefined ? Boolean(newCfg.useTls) : this.config.useTls;
-    const nextHost = newCfg.host !== undefined ? String(newCfg.host).trim() : this.config.host;
-    const nextPort = newCfg.port !== undefined ? (Number(newCfg.port) || (nextUseTls ? 8729 : 8728)) : this.config.port;
-    const nextUser = newCfg.user !== undefined ? (String(newCfg.user).trim() || 'admin') : this.config.user;
-    const reqVerify = newCfg.tlsVerifyMode !== undefined
-      ? String(newCfg.tlsVerifyMode || '').trim().toLowerCase()
+  _validateAndResolveConfigPatch(patch = {}, errorMessage) {
+    const nextUseTls = patch.useTls !== undefined ? Boolean(patch.useTls) : this.config.useTls;
+    const nextHost = patch.host !== undefined ? String(patch.host).trim() : this.config.host;
+    const rawPort = patch.port !== undefined ? patch.port : this.config.port;
+    const nextPort = Number(rawPort) || (nextUseTls ? 8729 : 8728);
+    const nextUser = patch.user !== undefined ? (String(patch.user).trim() || 'admin') : this.config.user;
+    const reqVerify = patch.tlsVerifyMode !== undefined
+      ? String(patch.tlsVerifyMode || '').trim().toLowerCase()
       : this.config.tlsVerifyMode;
     const nextVerifyMode = VALID_TLS_MODES.has(reqVerify) ? reqVerify : this.config.tlsVerifyMode;
-    const nextCaCert = newCfg.tlsCaCert !== undefined
-      ? String(newCfg.tlsCaCert || '').trim().slice(0, 16384)
+    const nextCaCert = patch.tlsCaCert !== undefined
+      ? String(patch.tlsCaCert || '').trim().slice(0, 16384)
       : this.config.tlsCaCert;
-    const nextResetFp = newCfg.resetTlsFingerprint === true;
-    const nextClearedFp = newCfg.tlsFingerprint !== undefined && !normalizeFingerprint(String(newCfg.tlsFingerprint || '')) && Boolean(this.config.tlsFingerprint);
+    const nextResetFp = patch.resetTlsFingerprint === true;
+    const nextClearedFp = patch.tlsFingerprint !== undefined && !normalizeFingerprint(String(patch.tlsFingerprint || '')) && Boolean(this.config.tlsFingerprint);
     const tlsDowngraded =
       (this.config.tlsVerifyMode !== 'insecure' && nextVerifyMode === 'insecure') ||
       ((this.config.tlsVerifyMode === 'strict' || this.config.tlsVerifyMode === 'pin') && nextVerifyMode === 'tofu') ||
       nextCaCert !== this.config.tlsCaCert ||
       nextResetFp ||
       nextClearedFp;
-    const hasNewPassword = typeof newCfg.password === 'string' && newCfg.password.length > 0;
+    const hasNewPassword = typeof patch.password === 'string' && patch.password.length > 0;
     const sensitiveChanged =
       nextHost !== this.config.host ||
       nextPort !== this.config.port ||
@@ -236,8 +237,30 @@ class MikroTikService {
       tlsDowngraded;
 
     if (sensitiveChanged && this.config.host && this.config.password && !hasNewPassword) {
-      throw new Error('Por seguridad, debes introducir de nuevo la contrasena al cambiar host, puerto, usuario, certificado CA o degradar el modo TLS.');
+      throw new Error(errorMessage);
     }
+
+    return {
+      nextUseTls,
+      nextHost,
+      nextPort,
+      nextUser,
+      nextVerifyMode,
+      nextCaCert,
+      hasNewPassword,
+    };
+  }
+
+  updateConfig(newCfg = {}) {
+    const {
+      nextUseTls,
+      nextHost,
+      nextPort,
+      nextUser,
+    } = this._validateAndResolveConfigPatch(
+      newCfg,
+      'Por seguridad, debes introducir de nuevo la contrasena al cambiar host, puerto, usuario, certificado CA o degradar el modo TLS.'
+    );
 
     if (nextHost) {
       const targetCheck = validateMikroTikTarget(nextHost, nextPort);
@@ -345,36 +368,18 @@ class MikroTikService {
   async testConnection(overrideCfg = null) {
     let cfg;
     if (overrideCfg) {
-      const nextUseTls = overrideCfg.useTls !== undefined ? Boolean(overrideCfg.useTls) : this.config.useTls;
-      const nextHost = overrideCfg.host !== undefined ? String(overrideCfg.host).trim() : this.config.host;
-      const nextPort = Number(overrideCfg.port ?? this.config.port) || (nextUseTls ? 8729 : 8728);
-      const nextUser = overrideCfg.user !== undefined ? (String(overrideCfg.user).trim() || 'admin') : this.config.user;
-      const mode = overrideCfg.tlsVerifyMode !== undefined
-        ? String(overrideCfg.tlsVerifyMode || '').trim().toLowerCase()
-        : this.config.tlsVerifyMode;
-      const tlsVerifyMode = VALID_TLS_MODES.has(mode) ? mode : this.config.tlsVerifyMode;
-      const tlsCaCert = overrideCfg.tlsCaCert !== undefined
-        ? String(overrideCfg.tlsCaCert || '').trim().slice(0, 16384)
-        : this.config.tlsCaCert;
-      const nextResetFp = overrideCfg.resetTlsFingerprint === true;
-      const nextClearedFp = overrideCfg.tlsFingerprint !== undefined && !normalizeFingerprint(String(overrideCfg.tlsFingerprint || '')) && Boolean(this.config.tlsFingerprint);
-      const tlsDowngraded =
-        (this.config.tlsVerifyMode !== 'insecure' && tlsVerifyMode === 'insecure') ||
-        ((this.config.tlsVerifyMode === 'strict' || this.config.tlsVerifyMode === 'pin') && tlsVerifyMode === 'tofu') ||
-        tlsCaCert !== this.config.tlsCaCert ||
-        nextResetFp ||
-        nextClearedFp;
-      const hasOverridePwd = typeof overrideCfg.password === 'string' && overrideCfg.password.length > 0;
-      const sensitiveChanged =
-        nextHost !== this.config.host ||
-        nextPort !== this.config.port ||
-        nextUser !== this.config.user ||
-        (this.config.useTls && !nextUseTls) ||
-        tlsDowngraded;
-
-      if (sensitiveChanged && this.config.password && !hasOverridePwd) {
-        throw new Error('Por seguridad, debes introducir la contrasena para probar un destino, usuario, certificado CA o modo TLS distinto.');
-      }
+      const {
+        nextUseTls,
+        nextHost,
+        nextPort,
+        nextUser,
+        nextVerifyMode: tlsVerifyMode,
+        nextCaCert: tlsCaCert,
+        hasNewPassword: hasOverridePwd,
+      } = this._validateAndResolveConfigPatch(
+        overrideCfg,
+        'Por seguridad, debes introducir la contrasena para probar un destino, usuario, certificado CA o modo TLS distinto.'
+      );
 
       const tlsFingerprint = overrideCfg.resetTlsFingerprint === true
         ? ''

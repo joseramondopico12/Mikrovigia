@@ -4,7 +4,7 @@ const express = require('express');
 const WebSocket = require('ws');
 const { asQueryString, auditLog } = require('../security');
 const { isPrivateOrReservedIpv4, parseSyslogLine } = require('../parser');
-const { createRateLimiter } = require('../middleware/auth');
+const { createRateLimiter, evictExpiredOrOldest } = require('../middleware/auth');
 
 function createLogsRouter({
   authCtx,
@@ -35,12 +35,15 @@ function createLogsRouter({
     const now = Date.now();
     const entry = geoIpUpstreamLimits.get(clientKey);
     if (!entry || now - entry.windowStart >= 60000) {
-      if (geoIpUpstreamLimits.size > 1000) geoIpUpstreamLimits.clear();
+      if (entry) geoIpUpstreamLimits.delete(clientKey);
+      evictExpiredOrOldest(geoIpUpstreamLimits, 1000, (v, ts) => ts - v.windowStart >= 60000, now);
       geoIpUpstreamLimits.set(clientKey, { windowStart: now, count: 1 });
       return true;
     }
     if (entry.count >= MAX_GEOIP_UPSTREAM_PER_MIN) return false;
     entry.count += 1;
+    geoIpUpstreamLimits.delete(clientKey);
+    geoIpUpstreamLimits.set(clientKey, entry);
     return true;
   }
 

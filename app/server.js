@@ -85,7 +85,12 @@ function createApp(options = {}) {
   }
 
   const app = express();
-  app.set('trust proxy', 1);
+  const rawTrustProxy = env.TRUST_PROXY !== undefined ? String(env.TRUST_PROXY).trim() : 'loopback, linklocal, uniquelocal';
+  let trustProxyVal = rawTrustProxy;
+  if (rawTrustProxy === 'false' || rawTrustProxy === '0' || rawTrustProxy === '') trustProxyVal = false;
+  else if (rawTrustProxy === 'true') trustProxyVal = true;
+  else if (/^\d+$/.test(rawTrustProxy)) trustProxyVal = Number(rawTrustProxy);
+  app.set('trust proxy', trustProxyVal);
   app.disable('x-powered-by');
   const server = http.createServer(app);
   const wss = new WebSocket.Server({ server, path: '/ws/logs', maxPayload: 64 * 1024 });
@@ -100,6 +105,7 @@ function createApp(options = {}) {
     metricsHistory: options.metricsHistoryCollection || null,
     authSessions: options.authSessionsCollection || null,
     loginLockouts: options.loginLockoutsCollection || null,
+    apiKeyFailures: options.apiKeyFailuresCollection || null,
   };
 
   try {
@@ -180,6 +186,7 @@ function createApp(options = {}) {
     getApiTokensCollection: () => collections.apiTokens,
     getSessionsCollection: () => collections.authSessions,
     getLoginAttemptsCollection: () => collections.loginLockouts,
+    getApiKeyFailuresCollection: () => collections.apiKeyFailures,
   });
 
   const isAllowedTlsHost = createTlsAskValidator({
@@ -597,6 +604,7 @@ if (require.main === module) {
     collections.metricsHistory = db.collection('metrics_history');
     collections.authSessions = db.collection('auth_sessions');
     collections.loginLockouts = db.collection('login_lockouts');
+    collections.apiKeyFailures = db.collection('api_key_failures');
     console.log('Conectado a MongoDB correctamente.');
 
     collections.logs.createIndex({ createdAt: 1 }, { expireAfterSeconds: 7776000 }).catch(() => {});
@@ -610,6 +618,7 @@ if (require.main === module) {
     collections.authSessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
     collections.authSessions.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
     collections.loginLockouts.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
+    collections.apiKeyFailures.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 3600 }).catch(() => {});
     collections.geoip.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 604800 }).catch(() => {});
     collections.geoip.createIndex({ ip: 1 }, { unique: true }).catch(() => {});
 

@@ -81,6 +81,7 @@ class MikroTikAPI {
     tlsCaCert = '',
     onFingerprintLearned = null,
     onTlsWarning = null,
+    allowTofuCertWarnings = String(process.env.MIKROTIK_TLS_TOFU_ALLOW_WARNINGS || 'false').toLowerCase() === 'true',
     allowLegacyMd5 = String(process.env.MIKROTIK_ALLOW_LEGACY_MD5 || 'false').toLowerCase() === 'true',
     maxBufferBytes = 16 * 1024 * 1024,
     maxWordBytes = 4 * 1024 * 1024,
@@ -96,6 +97,7 @@ class MikroTikAPI {
     this.tlsCaCert = typeof tlsCaCert === 'string' ? tlsCaCert.trim() : '';
     this.onFingerprintLearned = typeof onFingerprintLearned === 'function' ? onFingerprintLearned : null;
     this.onTlsWarning = typeof onTlsWarning === 'function' ? onTlsWarning : null;
+    this.allowTofuCertWarnings = Boolean(allowTofuCertWarnings);
     this.allowLegacyMd5 = Boolean(allowLegacyMd5);
     this.tlsWarnings = [];
     this.maxBufferBytes = Number(maxBufferBytes) > 0 ? Number(maxBufferBytes) : 16 * 1024 * 1024;
@@ -214,6 +216,14 @@ class MikroTikAPI {
               reject(new Error('El router no presento un certificado TLS valido'));
               return;
             }
+            const certWarnings = checkCertMetadataWarnings(cert, this.host);
+            this.tlsWarnings = certWarnings;
+            if (certWarnings.length > 0) {
+              auditLog('tls_cert_warning', { host: this.host, port: this.port, warnings: certWarnings });
+              if (this.onTlsWarning) {
+                try { this.onTlsWarning(certWarnings); } catch (_) {}
+              }
+            }
             if (this.tlsFingerprint) {
               const expectedBuf = Buffer.from(this.tlsFingerprint, 'utf8');
               const actualBuf = Buffer.from(peerFp, 'utf8');
@@ -227,6 +237,19 @@ class MikroTikAPI {
               reject(new Error('Modo pin TLS activo pero no hay huella SHA-256 configurada'));
               return;
             } else if (this.tlsVerifyMode === 'tofu' && !this.tlsCaCert) {
+              if (certWarnings.length > 0 && !this.allowTofuCertWarnings) {
+                auditLog('tls_tofu_rejected_anomalous_cert', {
+                  host: this.host,
+                  port: this.port,
+                  fingerprint: peerFp,
+                  warnings: certWarnings,
+                });
+                this.close();
+                reject(new Error(
+                  `Certificado TLS anomalo en primera conexion TOFU (${certWarnings.join('; ')}). Huella recibida: ${peerFp}. Corrige el certificado del router o fija esta huella explicitamente en modo pin.`
+                ));
+                return;
+              }
               this.tlsFingerprint = peerFp;
               auditLog('tls_tofu_learned', { host: this.host, port: this.port, fingerprint: peerFp });
               if (this.onFingerprintLearned) {
@@ -236,14 +259,6 @@ class MikroTikAPI {
                     validTo: cert?.valid_to || '',
                   });
                 } catch (_) {}
-              }
-            }
-            const certWarnings = checkCertMetadataWarnings(cert, this.host);
-            this.tlsWarnings = certWarnings;
-            if (certWarnings.length > 0) {
-              auditLog('tls_cert_warning', { host: this.host, port: this.port, warnings: certWarnings });
-              if (this.onTlsWarning) {
-                try { this.onTlsWarning(certWarnings); } catch (_) {}
               }
             }
           }
