@@ -11,10 +11,11 @@ const {
 const AI_PROVIDER_PRESETS = Object.freeze({
   gemini: Object.freeze({
     mode: 'api',
+    apiStyle: 'openai',
     label: 'Google Gemini (API)',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModel: 'gemini-2.5-flash',
-    recommendedModels: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    defaultModel: 'gemini-3.5-flash-lite',
+    recommendedModels: ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-4-neon'],
     requiresApiKey: true,
     defaultRedact: true,
     allowLocal: false,
@@ -22,10 +23,23 @@ const AI_PROVIDER_PRESETS = Object.freeze({
   }),
   openai: Object.freeze({
     mode: 'api',
-    label: 'OpenAI (API)',
+    apiStyle: 'openai',
+    label: 'OpenAI / ChatGPT (API)',
     baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    recommendedModels: ['gpt-4o-mini', 'gpt-4.1-mini'],
+    defaultModel: 'gpt-4.1-mini',
+    recommendedModels: ['gpt-4.1-mini', 'gpt-4o-mini', 'gpt-5-mini', 'gpt-5'],
+    requiresApiKey: true,
+    defaultRedact: true,
+    allowLocal: false,
+    defaultTimeoutMs: 90000,
+  }),
+  anthropic: Object.freeze({
+    mode: 'api',
+    apiStyle: 'anthropic',
+    label: 'Anthropic Claude (API)',
+    baseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-haiku-5-5',
+    recommendedModels: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'],
     requiresApiKey: true,
     defaultRedact: true,
     allowLocal: false,
@@ -33,6 +47,7 @@ const AI_PROVIDER_PRESETS = Object.freeze({
   }),
   custom: Object.freeze({
     mode: 'api',
+    apiStyle: 'openai',
     label: 'API Externa OpenAI-Compatible (Groq / OpenRouter)',
     baseUrl: '',
     defaultModel: '',
@@ -44,6 +59,7 @@ const AI_PROVIDER_PRESETS = Object.freeze({
   }),
   ollama: Object.freeze({
     mode: 'local',
+    apiStyle: 'openai',
     label: 'Ollama (Local en VM / LAN)',
     baseUrl: 'http://ollama:11434/v1',
     defaultModel: 'qwen2.5:3b',
@@ -55,6 +71,7 @@ const AI_PROVIDER_PRESETS = Object.freeze({
   }),
   local_custom: Object.freeze({
     mode: 'local',
+    apiStyle: 'openai',
     label: 'Servidor Local OpenAI-Compatible (LM Studio / llama.cpp / vLLM)',
     baseUrl: 'http://host.docker.internal:1234/v1',
     defaultModel: '',
@@ -116,7 +133,9 @@ async function validateAiEndpoint(baseUrl, {
   }
 
   const normalizedProvider = AI_PROVIDER_PRESETS[provider] ? provider : 'custom';
-  const isCloudStrict = normalizedProvider === 'gemini' || normalizedProvider === 'openai';
+  const isCloudStrict = normalizedProvider === 'gemini'
+    || normalizedProvider === 'openai'
+    || normalizedProvider === 'anthropic';
   const localPermitted = !isCloudStrict && (
     normalizedProvider === 'ollama' ||
     normalizedProvider === 'local_custom' ||
@@ -349,29 +368,75 @@ function createAiClient({ fetchImpl = fetch, lookupImpl = dns.lookup } = {}) {
       return { ok: false, status: 400, error: endpointCheck.reason };
     }
 
-    const endpointUrl = endpointCheck.baseUrl.endsWith('/chat/completions')
-      ? endpointCheck.baseUrl
-      : `${endpointCheck.baseUrl}/chat/completions`;
+    const isAnthropic = preset.apiStyle === 'anthropic';
+    const endpointUrl = isAnthropic
+      ? (endpointCheck.baseUrl.endsWith('/messages')
+        ? endpointCheck.baseUrl
+        : `${endpointCheck.baseUrl}/messages`)
+      : (endpointCheck.baseUrl.endsWith('/chat/completions')
+        ? endpointCheck.baseUrl
+        : `${endpointCheck.baseUrl}/chat/completions`);
 
     const headers = {
       'Content-Type': 'application/json',
       'User-Agent': 'MikroVigia-AI/3.0',
     };
-    if (cleanApiKey) {
+    if (isAnthropic) {
+      headers['anthropic-version'] = '2023-06-01';
+      if (cleanApiKey) {
+        headers['x-api-key'] = cleanApiKey;
+      }
+    } else if (cleanApiKey) {
       headers.Authorization = `Bearer ${cleanApiKey}`;
     }
 
-    const basePayload = {
-      model: effectiveModel,
-      messages,
-      temperature,
-      max_tokens: maxTokens,
-    };
+    let basePayload;
+    if (isAnthropic) {
+      const systemParts = [];
+      const anthMessages = [];
+      for (const m of (Array.isArray(messages) ? messages : [])) {
+        const text = String(m?.content || '');
+        if (!text) continue;
+        if (m?.role === 'system') {
+          systemParts.push(text);
+        } else {
+          anthMessages.push({
+            role: m?.role === 'assistant' ? 'assistant' : 'user',
+            content: text,
+          });
+        }
+      }
+      if (anthMessages.length === 0) {
+        anthMessages.push({ role: 'user', content: 'Genera el analisis solicitado.' });
+      }
+      basePayload = {
+        model: effectiveModel,
+        max_tokens: maxTokens,
+        temperature,
+        messages: anthMessages,
+      };
+      if (systemParts.length > 0) {
+        basePayload.system = systemParts.join('\n\n');
+      }
+    } else {
+      const usesMaxCompletionTokens = normalizedProvider === 'openai'
+        && /^(gpt-5|o1|o3|o4)/i.test(effectiveModel);
+      basePayload = {
+        model: effectiveModel,
+        messages,
+      };
+      if (usesMaxCompletionTokens) {
+        basePayload.max_completion_tokens = maxTokens;
+      } else {
+        basePayload.temperature = temperature;
+        basePayload.max_tokens = maxTokens;
+      }
+    }
 
     const startMs = Date.now();
 
     async function doRequest(useJsonFormat) {
-      const payload = useJsonFormat
+      const payload = !isAnthropic && useJsonFormat
         ? { ...basePayload, response_format: { type: 'json_object' } }
         : basePayload;
 
@@ -385,8 +450,8 @@ function createAiClient({ fetchImpl = fetch, lookupImpl = dns.lookup } = {}) {
     }
 
     try {
-      let res = await doRequest(Boolean(responseFormatJson));
-      if (!res.ok && res.status === 400 && responseFormatJson) {
+      let res = await doRequest(Boolean(responseFormatJson) && !isAnthropic);
+      if (!isAnthropic && !res.ok && res.status === 400 && responseFormatJson) {
         // Retry once without response_format for providers/models that reject json_object
         res = await doRequest(false);
       }
@@ -407,10 +472,20 @@ function createAiClient({ fetchImpl = fetch, lookupImpl = dns.lookup } = {}) {
       }
 
       const data = await res.json();
-      const rawContent = data?.choices?.[0]?.message?.content;
-      const content = Array.isArray(rawContent)
-        ? rawContent.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('')
-        : String(rawContent || '');
+      let content = '';
+      if (isAnthropic) {
+        content = Array.isArray(data?.content)
+          ? data.content
+            .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+            .map((part) => part.text)
+            .join('')
+          : '';
+      } else {
+        const rawContent = data?.choices?.[0]?.message?.content;
+        content = Array.isArray(rawContent)
+          ? rawContent.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('')
+          : String(rawContent || '');
+      }
 
       if (!content.trim()) {
         return { ok: false, status: 502, error: 'El modelo IA devolvio una respuesta vacia.' };

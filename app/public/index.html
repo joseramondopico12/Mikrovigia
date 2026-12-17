@@ -1169,7 +1169,7 @@
         <div class="ai-mode-switcher" id="aiModeSwitcher" role="group" aria-label="Modo de conexión IA">
           <button type="button" class="ai-mode-btn active" data-ai-mode="api">
             <span class="ai-mode-title">☁️ Conexión por API (Nube)</span>
-            <span class="ai-mode-desc">0 RAM extra en tu VM · Gemini, OpenAI o compatible</span>
+            <span class="ai-mode-desc">0 RAM extra en tu VM · Gemini, ChatGPT, Claude o compatible</span>
           </button>
           <button type="button" class="ai-mode-btn" data-ai-mode="local">
             <span class="ai-mode-title">🏠 Conexión Local (VM / LAN)</span>
@@ -1183,7 +1183,8 @@
             <label for="aiCfgProvider">Proveedor IA</label>
             <select id="aiCfgProvider" class="form-input">
               <option value="gemini" data-provider-mode="api">Google Gemini (API)</option>
-              <option value="openai" data-provider-mode="api">OpenAI (API)</option>
+              <option value="openai" data-provider-mode="api">OpenAI / ChatGPT (API)</option>
+              <option value="anthropic" data-provider-mode="api">Anthropic Claude (API)</option>
               <option value="custom" data-provider-mode="api">API Externa OpenAI-Compatible (Groq / OpenRouter)</option>
               <option value="ollama" data-provider-mode="local">Ollama (Local en VM / LAN)</option>
               <option value="local_custom" data-provider-mode="local">Servidor Local OpenAI-Compatible (LM Studio / llama.cpp)</option>
@@ -1192,18 +1193,18 @@
 
           <div class="ai-field">
             <label for="aiCfgModel">Modelo</label>
-            <input type="text" id="aiCfgModel" class="form-input" placeholder="gemini-2.5-flash / qwen2.5:3b" />
+            <input type="text" id="aiCfgModel" class="form-input" placeholder="gemini-3.5-flash-lite / gpt-4.1-mini / claude-haiku-5-5" />
             <div class="ai-model-chips" id="aiModelChips"></div>
           </div>
 
           <div class="ai-field ai-field-wide">
-            <label for="aiCfgBaseUrl">URL Base (OpenAI-compatible)</label>
+            <label for="aiCfgBaseUrl">URL Base (API del proveedor)</label>
             <input type="url" id="aiCfgBaseUrl" class="form-input" placeholder="https://generativelanguage.googleapis.com/v1beta/openai" />
           </div>
 
           <div class="ai-field">
             <label for="aiCfgApiKey">API Key <span class="muted" id="aiCfgKeyStatus">(no requerida en local)</span></label>
-            <input type="password" id="aiCfgApiKey" class="form-input" placeholder="Introduce nueva clave o deja vacío para conservar" autocomplete="off" />
+            <input type="password" id="aiCfgApiKey" class="form-input" placeholder="Introduce nueva clave o deja vacío para conservar" autocomplete="new-password" />
           </div>
 
           <div class="ai-field">
@@ -1244,6 +1245,12 @@
             <select id="aiCfgTargetRouter" class="form-input">
               <option value="all">Toda la Flota</option>
             </select>
+          </div>
+
+          <div class="ai-field ai-field-full">
+            <label for="aiCfgCustomPrompt">Prompt personalizado / Qué debe revisar la IA <span class="muted">(opcional · máx. 2000 caracteres)</span></label>
+            <textarea id="aiCfgCustomPrompt" class="form-input ai-custom-prompt-input" rows="3" maxlength="2000" placeholder="Ej.: Revisa especialmente picos de CPU > 50%, túneles WireGuard/EoIP caídos, top talkers de la LAN y bloqueos en puertos SSH/WinBox. Destaca si aparece algún dispositivo nuevo o tráfico inusual."></textarea>
+            <span class="muted mv-text-xs">Se aplica a los informes manuales y programados manteniendo el modo solo lectura y la anonimización si está activa.</span>
           </div>
 
           <div class="ai-field ai-field-checks">

@@ -82,12 +82,14 @@ function createAiRouter({ authCtx, aiReportService }) {
       const period = body.period === 'weekly' ? 'weekly' : 'daily';
       const routerId = asQueryString(body.routerId, 64) || undefined;
       const deliver = body.deliverWebhook !== undefined ? Boolean(body.deliverWebhook) : undefined;
+      const customPrompt = typeof body.customPrompt === 'string' ? body.customPrompt.slice(0, 2000) : undefined;
 
       const report = await aiReportService.generateReport({
         period,
         routerId,
         trigger: 'manual',
         deliver,
+        customPrompt,
       });
 
       res.json({ success: true, report });

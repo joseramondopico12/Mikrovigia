@@ -119,7 +119,7 @@ test('aiReportService encrypts API key, redacts telemetry before AI call, restor
 
       return {
         ok: true,
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         latencyMs: 310,
         usage: { total_tokens: 450 },
         content: JSON.stringify({
@@ -180,6 +180,7 @@ test('aiReportService encrypts API key, redacts telemetry before AI call, restor
     schedule: 'daily',
     scheduleHour: 9,
     deliverWebhook: true,
+    customPrompt: 'Vigila especialmente RouterSedeCentral y el servidor 192.168.88.10 en puerto 22.',
   });
 
   assert.equal(updated.connectionMode, 'local');
@@ -187,17 +188,28 @@ test('aiReportService encrypts API key, redacts telemetry before AI call, restor
   assert.equal(updated.apiKeyConfigured, true);
   assert.equal(updated.apiKeyMask, '••••1234');
   assert.equal(updated.apiKey, undefined);
+  assert.equal(updated.customPrompt, 'Vigila especialmente RouterSedeCentral y el servidor 192.168.88.10 en puerto 22.');
   assert.ok(deps.appSettings.ai.apiKeyEncrypted && typeof deps.appSettings.ai.apiKeyEncrypted === 'object');
 
   // Switching to API provider adjusts connectionMode and default timeoutMs
   const switchedToApi = await svc.updateConfig({
     provider: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
   });
   assert.equal(switchedToApi.connectionMode, 'api');
   assert.equal(switchedToApi.allowLocal, false);
   assert.equal(switchedToApi.timeoutMs, 90000);
+
+  // Switching to Anthropic Claude enforces api mode and HTTPS
+  const switchedToClaude = await svc.updateConfig({
+    provider: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    model: 'claude-haiku-5-5',
+  });
+  assert.equal(switchedToClaude.connectionMode, 'api');
+  assert.equal(switchedToClaude.allowLocal, false);
+  assert.equal(switchedToClaude.provider, 'anthropic');
 
   // Switch back to local Ollama with lightweight 3b model
   const backToLocal = await svc.updateConfig({
@@ -212,6 +224,9 @@ test('aiReportService encrypts API key, redacts telemetry before AI call, restor
 
   const report = await svc.generateReport({ period: 'daily', trigger: 'manual' });
   assert.equal(capturedPrompts.length, 1);
+  assert.ok(capturedPrompts[0][1].content.includes('Instrucciones adicionales del administrador'));
+  assert.ok(!capturedPrompts[0][1].content.includes('192.168.88.10'), 'Custom prompt IPs must also be redacted');
+  assert.ok(!capturedPrompts[0][1].content.includes('RouterSedeCentral'), 'Custom prompt router names must also be redacted');
   assert.equal(report.healthScore, 76);
   assert.equal(report.severity, 'warning');
   assert.ok(report.headline.includes('RouterSedeCentral') || report.markdownReport.includes('RouterSedeCentral'));

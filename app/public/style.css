@@ -3955,6 +3955,17 @@ body {
   grid-column: span 2;
 }
 
+.ai-field-full {
+  grid-column: 1 / -1;
+}
+
+.ai-custom-prompt-input {
+  resize: vertical;
+  min-height: 72px;
+  line-height: 1.45;
+  font-family: inherit;
+}
+
 .ai-field-checks {
   grid-column: 1 / -1;
   gap: 8px;

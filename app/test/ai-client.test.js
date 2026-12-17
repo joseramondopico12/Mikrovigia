@@ -105,7 +105,7 @@ test('createAiClient sends OpenAI-compatible payload, retries without response_f
         ok: true,
         status: 200,
         json: async () => ({
-          model: 'gemini-2.5-flash',
+          model: 'gemini-3.5-flash-lite',
           choices: [{ message: { content: '{"healthScore":92}' } }],
           usage: { total_tokens: 120 },
         }),
@@ -117,7 +117,7 @@ test('createAiClient sends OpenAI-compatible payload, retries without response_f
     provider: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     apiKey: 'secret-gemini-key-123456',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     messages: [{ role: 'user', content: 'Hola' }],
     responseFormatJson: true,
   });
@@ -142,10 +142,79 @@ test('createAiClient sends OpenAI-compatible payload, retries without response_f
     provider: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     apiKey: 'secret-gemini-key-123456',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     messages: [{ role: 'user', content: 'Hola' }],
   });
   assert.equal(failRes.ok, false);
   assert.ok(!failRes.error.includes('secret-gemini-key-123456'));
   assert.ok(failRes.error.includes('[REDACTED_KEY]'));
+});
+
+test('createAiClient supports Anthropic Claude Messages API and OpenAI GPT-5 max_completion_tokens', async () => {
+  const anthropicCalls = [];
+  const anthropicClient = createAiClient({
+    lookupImpl: async () => [{ address: '160.79.104.10', family: 4 }],
+    fetchImpl: async (url, init) => {
+      anthropicCalls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          model: 'claude-haiku-5-5',
+          content: [{ type: 'text', text: '{"healthScore":94}' }],
+          usage: { input_tokens: 100, output_tokens: 40 },
+        }),
+      };
+    },
+  });
+
+  const anthRes = await anthropicClient.chatCompletion({
+    provider: 'anthropic',
+    apiKey: 'sk-ant-test-key-123456',
+    model: 'claude-haiku-5-5',
+    messages: [
+      { role: 'system', content: 'Analista solo lectura.' },
+      { role: 'user', content: 'Analiza la telemetria.' },
+    ],
+    responseFormatJson: true,
+  });
+
+  assert.equal(anthRes.ok, true);
+  assert.equal(anthRes.content, '{"healthScore":94}');
+  assert.equal(anthropicCalls.length, 1);
+  assert.equal(anthropicCalls[0].url, 'https://api.anthropic.com/v1/messages');
+  assert.equal(anthropicCalls[0].headers['x-api-key'], 'sk-ant-test-key-123456');
+  assert.equal(anthropicCalls[0].headers['anthropic-version'], '2023-06-01');
+  assert.equal(anthropicCalls[0].headers.Authorization, undefined);
+  assert.equal(anthropicCalls[0].body.system, 'Analista solo lectura.');
+  assert.deepEqual(anthropicCalls[0].body.messages, [{ role: 'user', content: 'Analiza la telemetria.' }]);
+  assert.equal(anthropicCalls[0].body.response_format, undefined);
+
+  const openaiCalls = [];
+  const openaiClient = createAiClient({
+    lookupImpl: async () => [{ address: '104.18.7.192', family: 4 }],
+    fetchImpl: async (url, init) => {
+      openaiCalls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          model: 'gpt-5-mini',
+          choices: [{ message: { content: 'OK' } }],
+        }),
+      };
+    },
+  });
+
+  const gpt5Res = await openaiClient.chatCompletion({
+    provider: 'openai',
+    apiKey: 'sk-openai-test-123456',
+    model: 'gpt-5-mini',
+    messages: [{ role: 'user', content: 'OK' }],
+    maxTokens: 64,
+  });
+  assert.equal(gpt5Res.ok, true);
+  assert.equal(openaiCalls[0].body.max_completion_tokens, 64);
+  assert.equal(openaiCalls[0].body.max_tokens, undefined);
+  assert.equal(openaiCalls[0].body.temperature, undefined);
 });

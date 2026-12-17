@@ -58,6 +58,7 @@ export function initAiReports() {
   const aiCfgHour = document.getElementById('aiCfgHour');
   const aiCfgDayOfWeek = document.getElementById('aiCfgDayOfWeek');
   const aiCfgTargetRouter = document.getElementById('aiCfgTargetRouter');
+  const aiCfgCustomPrompt = document.getElementById('aiCfgCustomPrompt');
   const aiCfgRedact = document.getElementById('aiCfgRedact');
   const aiCfgAllowLocal = document.getElementById('aiCfgAllowLocal');
   const aiCfgDeliverWebhook = document.getElementById('aiCfgDeliverWebhook');
@@ -244,6 +245,7 @@ export function initAiReports() {
     if (aiCfgTargetRouter && Array.from(aiCfgTargetRouter.options).some((o) => o.value === cfg.targetRouterId)) {
       aiCfgTargetRouter.value = cfg.targetRouterId || 'all';
     }
+    if (aiCfgCustomPrompt) aiCfgCustomPrompt.value = cfg.customPrompt || '';
     if (aiCfgRedact) aiCfgRedact.checked = Boolean(cfg.redactSensitive);
     if (aiCfgAllowLocal) aiCfgAllowLocal.checked = Boolean(cfg.allowLocal);
     if (aiCfgDeliverWebhook) aiCfgDeliverWebhook.checked = Boolean(cfg.deliverWebhook);
@@ -482,6 +484,7 @@ export function initAiReports() {
       scheduleDayOfWeek: Number.parseInt(aiCfgDayOfWeek?.value || '1', 10),
       targetRouterId: aiCfgTargetRouter?.value || 'all',
       deliverWebhook: Boolean(aiCfgDeliverWebhook?.checked),
+      customPrompt: aiCfgCustomPrompt?.value.trim() || '',
     };
   }
 
