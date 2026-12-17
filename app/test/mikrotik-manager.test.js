@@ -128,3 +128,55 @@ test('MikroTikManager rechaza ID reservado all en upsertRouter y filtra conexion
   assert.equal(filtered.connections[0].sourceRouterId, 'r1');
   mgr.stopAll();
 });
+
+test('MikroTikManager getRouterSummary expone recursos, IP WAN, sensores e interfaces sin MAC', () => {
+  const mgr = new MikroTikManager();
+  const svc = mgr.upsertRouter('noc1', {
+    name: 'Sede Norte',
+    host: '',
+    overviewInterfaces: ['ether1', 'wg-sede'],
+    enabled: false,
+  });
+  svc.state.status = 'connected';
+  svc.state.wanIp = '198.51.100.77';
+  svc.state.system = {
+    'board-name': 'RB5009UG+S+',
+    'architecture-name': 'arm64',
+    'cpu-count': '4',
+    'cpu-load': '18',
+    'total-memory': '1073741824',
+    'free-memory': '536870912',
+    'total-hdd-space': '1000000000',
+    'free-hdd-space': '800000000',
+    version: '7.16.1',
+    uptime: '3d12h',
+  };
+  svc.state.health = [{ name: 'cpu-temperature', value: '46', type: 'C' }];
+  svc.state.interfaces = [
+    {
+      name: 'ether1',
+      type: 'ether',
+      running: true,
+      disabled: false,
+      isWan: true,
+      monitored: true,
+      macAddress: 'D4:CA:6D:11:22:33',
+      rxBps: 15000000,
+      txBps: 4000000,
+      rxBytes: 104857600,
+      txBytes: 52428800,
+    },
+  ];
+
+  const summary = mgr.getRouterSummary(svc);
+  assert.equal(summary.wanIp, '198.51.100.77');
+  assert.equal(summary.cpuLoad, 18);
+  assert.equal(summary.memUsedPct, 50);
+  assert.equal(summary.diskUsedPct, 20);
+  assert.deepEqual(summary.health, [{ name: 'cpu-temperature', value: '46', type: 'C' }]);
+  assert.deepEqual(summary.overviewInterfaces, ['ether1', 'wg-sede']);
+  assert.equal(summary.interfaces.length, 1);
+  assert.equal(summary.interfaces[0].rxBps, 15000000);
+  assert.equal('macAddress' in summary.interfaces[0], false);
+  mgr.stopAll();
+});

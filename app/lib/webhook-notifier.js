@@ -177,7 +177,7 @@ function createWebhookNotifier({
   function buildHeaders(bodyStr) {
     const headers = {
       'Content-Type': 'application/json',
-      'User-Agent': 'MikroVigia-Webhook/2.4',
+      'User-Agent': 'MikroVigia-Webhook/2.5',
     };
     if (secret) {
       const sig = crypto.createHmac('sha256', secret).update(bodyStr).digest('hex');

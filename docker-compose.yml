@@ -12,7 +12,7 @@ services:
     build:
       context: ./proxy
       dockerfile: Dockerfile
-    image: mikrovigia_proxy:2.4.0
+    image: mikrovigia_proxy:2.5.0
     container_name: mikrovigia-proxy
     user: "1000:1000"
     restart: unless-stopped
@@ -51,13 +51,13 @@ services:
           - proxy
 
   # ---------------------------------------------------------------------------
-  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v2.4.0 - API MikroTik Hardened)
+  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v2.5.0 - API MikroTik Hardened)
   # ---------------------------------------------------------------------------
   mikrovigia-ui:
     build:
       context: ./app
       dockerfile: Dockerfile
-    image: mikrovigia_ui:2.4.0
+    image: mikrovigia_ui:2.5.0
     container_name: mikrovigia-ui
     restart: unless-stopped
     read_only: true

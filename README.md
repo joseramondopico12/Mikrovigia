@@ -2,7 +2,7 @@
 
 ![MikroVigia Banner](docs/img/mikrovigia_banner.svg)
 
-**MikroVigia v2.4** es un centro visual de monitorización, inventario de equipos, análisis de tráfico y visor de logs diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
+**MikroVigia v2.5** es un centro visual de monitorización, inventario de equipos, análisis de tráfico y visor de logs diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
 
 Permite desplegar en minutos un panel completo con Docker Compose en redes domésticas, laboratorios u oficinas, **sin servidores Syslog ni scripts `.rsc` en el router**: basta con habilitar el servicio `api` (o `api-ssl`) con un usuario dedicado de solo lectura (`read,api`).
 
@@ -14,7 +14,7 @@ Permite desplegar en minutos un panel completo con Docker Compose en redes domé
 
 MikroVigia ofrece tres ediciones públicas del mismo proyecto según el escenario de monitorización y conexión que necesites:
 
-| Característica | **v2.4 — Edición API RouterOS** *(actual · rama `main`)* | **OVPN Client v1.0.0 — Edición OpenVPN + AD** *(rama [`OVPN_Client`](https://github.com/joseramondopico12/MikroVigia/tree/OVPN_Client) · [Release `ovpn-client-v1.0.0`](https://github.com/joseramondopico12/MikroVigia/releases/tag/ovpn-client-v1.0.0))* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
+| Característica | **v2.5 — Edición API RouterOS** *(actual · rama `main`)* | **OVPN Client v1.0.0 — Edición OpenVPN + AD** *(rama [`OVPN_Client`](https://github.com/joseramondopico12/MikroVigia/tree/OVPN_Client) · [Release `ovpn-client-v1.0.0`](https://github.com/joseramondopico12/MikroVigia/releases/tag/ovpn-client-v1.0.0))* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
 | :--- | :--- | :--- | :--- |
 | **Método de conexión** | **API binaria RouterOS** (`8729` TLS / `8728`) | **API binaria RouterOS** (`8729` TLS / `8728`) | **Receptor Syslog** (UDP `5140`) + reglas/scripts en el router |
 | **Configuración en MikroTik** | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Mínima: activar `api-ssl`/`api` con usuario `read,api` (+ logs `ovpn,ppp` opcionales) | Requiere reglas de logging/firewall y/o scripts hacia el servidor |
@@ -28,8 +28,8 @@ MikroVigia ofrece tres ediciones públicas del mismo proyecto según el escenari
 ## Características y Arquitectura Actual
 
 - **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, túneles EoIP, address-lists, colas, rutas, pools y `/log/print`.
-- **Gestión Multi-Router y Vista de Flota:** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales o la vista agregada de flota (`Flota`), e inspecciona el estado de cada equipo en tarjetas unificadas.
-- **Navegación unificada en 4 pestañas:** *Resumen & Radar*, *Equipos de la Red*, *Tráfico & Interfaces* y *Logs & Sistema*.
+- **Gestión Multi-Router y Vista General (Panel NOC):** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales, la vista agregada de flota (`Flota`) o la pestaña dedicada **Vista General** para supervisar simultáneamente en tiempo real recursos (CPU/RAM/Disco), IP WAN, sensores y consumo de las interfaces elegidas por equipo.
+- **Navegación unificada en 5 pestañas:** *Resumen & Radar*, *Vista General*, *Equipos de la Red*, *Tráfico & Interfaces* y *Logs & Sistema*.
 - **Webhooks salientes con firma HMAC-SHA256:** Notificaciones automáticas ante eventos críticos (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`) con protección anti-SSRF estricta (bloqueo de RFC1918/Docker/loopback, DNS pinning contra TOCTOU y bloqueo de redirecciones), cooldown y endpoint de prueba `POST /api/webhooks/test`.
 - **API Keys con scopes granulares:** Emisión y revocación de tokens (`read:stats`, `read:logs`, `read:settings`, `read:network`) para integraciones externas y consulta de salud profunda en `GET /api/health/deep`.
 - **Reverse Proxy HTTPS integrado:** Caddy (`mikrovigia-proxy`) con TLS local en el puerto `8443` y redirección automática desde HTTP (`8080`).
@@ -55,7 +55,7 @@ flowchart LR
 
 ---
 
-## Manual de Uso: Las 4 Pestañas
+## Manual de Uso: Las 5 Pestañas
 
 ### 1. Resumen & Radar
 ![Radar GeoIP MikroVigia](docs/img/mikrovigia_radar.svg)
@@ -63,19 +63,24 @@ flowchart LR
 - **Métricas clave:** Resumen instantáneo del estado de la red y eventos recientes.
 - **Mapa mundial GeoIP:** Visualización geográfica de intentos externos detectados en los logs y **Top IPs bloqueadas** filtrables por *Todas / Externas / Internas*.
 
-### 2. Equipos de la Red
+### 2. Vista General (Panel NOC Multi-Router)
+- **Supervisión simultánea en tiempo real:** Muestra una tarjeta por cada router MikroTik configurado con actualización instantánea vía WebSocket sin tener que cambiar de equipo.
+- **Recursos, IP WAN y sensores por equipo:** Barras de CPU, RAM y Disco, IP WAN pública con copia rápida, modelo, versión de RouterOS, uptime y sensores de `/system/health`.
+- **Selector independiente de interfaces:** Permite elegir por cada tarjeta exactamente qué interfaces monitorizar en la vista general (velocidades `↓ Rx / ↑ Tx` en vivo y totales acumulados), además de fijar routers favoritos (`⭐`) y filtrar por estado.
+
+### 3. Equipos de la Red
 ![Equipos y Flujos MikroVigia](docs/img/mikrovigia_devices_flows.svg)
 - **Inventario automático unificado:** Combina **DHCP Leases**, **tabla ARP**, **conexiones activas** y logs, enriquecido con detección de fabricante por MAC (OUI).
 - **Estado y consumo:** Indicador de estado online/offline, consumo de tráfico (24h), buscador rápido y ficha individual para asignar **alias** e **icono** personalizado a cada dispositivo.
 
-### 3. Tráfico & Interfaces
+### 4. Tráfico & Interfaces
 - **Análisis WAN vs LAN en tiempo real:** Clasificación por dirección del tráfico (*Entrante / Saliente / Lateral*).
 - **Consumo acumulado por equipo:** Estadísticas persistidas en MongoDB (24h / Histórico).
 - **Tráfico por interfaz (`bps`):** Selector de interfaces monitorizadas e historial de caídas **UP/DOWN**.
 - **Distribución de protocolos y mapa de calor 24h:** Identificación visual de picos de actividad.
 
-### 4. Logs & Sistema
-- **Streaming en tiempo real:** Lectura de `/log/print` vía WebSockets con selector de intervalo de refresco.
+### 5. Logs & Sistema
+- **Streaming en tiempo real:** Lectura de `/log/print` vía WebSockets con selector de intervalo de refresco (incluido modo *Tiempo real*).
 - **Gráficas y filtros avanzados:** Actividad por severidad/tópico, puertos bloqueados, buscador histórico en MongoDB (retención 90 días) y **exportación CSV** protegida.
 - **Estado del host:** Métricas de la VM o contenedor donde se ejecuta MikroVigia.
 
@@ -214,7 +219,7 @@ node server.js
 
 ---
 
-## Seguridad implementada (v2.4)
+## Seguridad implementada (v2.5)
 
 - **Permisos mínimos en RouterOS:** Usuario dedicado de solo lectura (`policy=read,api`) y restricción de IP origen tanto en `/ip service` como en `/user`.
 - **Cifrado de credenciales en reposo:** Las contraseñas de routers MikroTik se cifran en MongoDB con **AES-256-GCM** usando `MIKROVIGIA_ENCRYPTION_KEY` (AAD ligada al `routerId`) y protección contra reenvío de claves guardadas al cambiar destino o desactivar TLS.

@@ -151,3 +151,44 @@ test('mikrotik-routes valida range y scope con HTTP 400', async (t) => {
   });
   assert.equal(badResetScope.status, 400);
 });
+
+test('mikrotik-routes persiste overviewInterfaces sin reintroducir password y valida tipo', async (t) => {
+  const { baseUrl, cookiePair } = await setupServer(t);
+
+  const createRes = await fetch(`${baseUrl}/api/mikrotik/routers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({
+      name: 'Router NOC',
+      host: '192.168.88.1',
+      password: 'RouterPassword123',
+      enabled: false,
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const { router } = await createRes.json();
+
+  const badTypeRes = await fetch(`${baseUrl}/api/mikrotik/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ routerId: router.id, overviewInterfaces: { bad: true } }),
+  });
+  assert.equal(badTypeRes.status, 400);
+
+  const saveRes = await fetch(`${baseUrl}/api/mikrotik/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ routerId: router.id, overviewInterfaces: ['ether1', 'wg0'] }),
+  });
+  assert.equal(saveRes.status, 200);
+  const saveJson = await saveRes.json();
+  assert.deepEqual(saveJson.config.overviewInterfaces, ['ether1', 'wg0']);
+
+  const listRes = await fetch(`${baseUrl}/api/mikrotik/routers`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  const updated = listJson.routers.find((r) => r.id === router.id);
+  assert.deepEqual(updated.overviewInterfaces, ['ether1', 'wg0']);
+});
