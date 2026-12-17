@@ -1,5 +1,6 @@
 import {
   escapeHtml as escapeHtmlSafe,
+  formatBytes,
   isPrivateIp,
   isValidIpv4OrCidr,
   apiFetch,
@@ -47,6 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentIpScope = 'all';
   let isAuthenticated = false;
   let ws = null;
+  let wsReconnectTimer = null;
   let worldMap = null;
   let homeMarker = null;
   let activityChartInstance = null;
@@ -263,19 +265,49 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // LOGIN / LOGOUT
   // =========================================================================
-  function showLoginScreen() {
+  function resetSessionState() {
+    isAuthenticated = false;
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    if (geoRefreshTimer) {
+      clearTimeout(geoRefreshTimer);
+      geoRefreshTimer = null;
+    }
     if (ws) {
-      ws.close();
+      try { ws.close(); } catch (_) {}
       ws = null;
     }
     if (typeof bridge.stopApiV2 === 'function') {
       bridge.stopApiV2();
     }
-    isAuthenticated = false;
-    if (mainApp) {
-      mainApp.classList.add('hidden');
-      mainApp.style.display = 'none';
+    logsStore = [];
+    seenLogIds.clear();
+    Object.keys(geoIpCache).forEach((k) => delete geoIpCache[k]);
+    geoIpInFlight.clear();
+    clearRadarMarkers();
+    if (logsTbody) {
+      logsTbody.innerHTML = '<tr class="empty-row"><td colspan="5">Esperando eventos desde la API de tu router MikroTik...</td></tr>';
     }
+    if (devicesGrid) devicesGrid.innerHTML = '';
+    if (topAttackersBody) {
+      topAttackersBody.innerHTML = '<div class="empty-placeholder">Esperando eventos de Firewall o Address-List...</div>';
+    }
+    closeSidePanel();
+    document.querySelectorAll('.modal-overlay.active').forEach((m) => m.classList.remove('active'));
+    document.querySelectorAll('.modal:not(.hidden)').forEach((m) => m.classList.add('hidden'));
+    dropdownMenu?.classList.remove('active');
+    updateConnectionBadge(false, 'Desconectado');
+  }
+
+  function showLoginScreen() {
+    resetSessionState();
+    if (mainApp) mainApp.classList.add('hidden');
     if (loginModal) loginModal.classList.add('active');
   }
   bridge.showLoginScreen = showLoginScreen;
@@ -321,17 +353,9 @@ document.addEventListener('DOMContentLoaded', () => {
         body: JSON.stringify({ allSessions: Boolean(allSessions) }),
       });
     } catch (e) {}
-    if (ws) {
-      ws.close();
-      ws = null;
-    }
-    if (typeof bridge.stopApiV2 === 'function') {
-      bridge.stopApiV2();
-    }
-    isAuthenticated = false;
-    mainApp.classList.add('hidden');
-    mainApp.style.display = 'none';
-    loginModal.classList.add('active');
+    resetSessionState();
+    if (mainApp) mainApp.classList.add('hidden');
+    if (loginModal) loginModal.classList.add('active');
   }
 
   loginForm.addEventListener('submit', (e) => {
@@ -351,7 +375,6 @@ document.addEventListener('DOMContentLoaded', () => {
   async function unlockApp() {
     loginModal.classList.remove('active');
     mainApp.classList.remove('hidden');
-    mainApp.style.display = 'flex';
     await loadSettings();
     initWorldMap();
     switchTab(activeTab);
@@ -514,7 +537,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     ws.onclose = () => {
       updateConnectionBadge(false, 'Reconectando...');
-      if (isAuthenticated) setTimeout(connectWebSocket, 3500);
+      if (isAuthenticated && !wsReconnectTimer) {
+        wsReconnectTimer = setTimeout(() => {
+          wsReconnectTimer = null;
+          if (isAuthenticated) connectWebSocket();
+        }, 3500);
+      }
     };
   }
 
@@ -773,14 +801,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // INVENTARIO DE EQUIPOS UNIFICADO (API DHCP/ARP/CONEXIONES + LOGS)
   // =========================================================================
-  function formatBytesShort(bytes) {
-    const n = Number(bytes) || 0;
-    if (n < 1024) return `${n} B`;
-    if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
-    if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
-    return `${(n / 1073741824).toFixed(2)} GB`;
-  }
-
   function buildDevicesInventory() {
     const map = new Map(); // key: IP -> device object
     const now = Date.now();
@@ -918,7 +938,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const devices = Array.from(map.values()).map(dev => {
       const rid = dev.sourceRouterId || (bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'default');
       const aliasEntry = (dev.mac && lookupDeviceAlias(dev.mac, rid)) || lookupDeviceAlias(dev.ip, rid) || null;
-      const vendorInfo = typeof window.lookupMacVendor === 'function' ? window.lookupMacVendor(dev.mac) : { vendor: null, suggestedIcon: null };
+      const vendorInfo = lookupMacVendor(dev.mac);
       const iconKey = aliasEntry?.icon && DEVICE_ICONS[aliasEntry.icon]
         ? aliasEntry.icon
         : (dev.ip.endsWith('.1') ? 'router' : (vendorInfo.suggestedIcon && DEVICE_ICONS[vendorInfo.suggestedIcon] ? vendorInfo.suggestedIcon : 'generic'));
@@ -1015,7 +1035,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="device-metrics-row">
           <div class="device-stat-box">
             <span>Tráfico 24h</span>
-            <strong>${formatBytesShort(dev.bytes24h)}</strong>
+            <strong>${formatBytes(dev.bytes24h)}</strong>
           </div>
           <div class="device-stat-box ${dev.blocks > 0 ? 'danger' : ''}">
             <span>Bloqueos</span>
@@ -1027,7 +1047,7 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
         </div>
         ${totalTraffic > 0 ? `
-          <div class="wan-lan-bar-wrap" title="WAN: ${formatBytesShort(dev.wanBytes24h)} (${wanPct}%) · LAN: ${formatBytesShort(dev.lanBytes24h)} (${lanPct}%)">
+          <div class="wan-lan-bar-wrap" title="WAN: ${formatBytes(dev.wanBytes24h)} (${wanPct}%) · LAN: ${formatBytes(dev.lanBytes24h)} (${lanPct}%)">
             <div class="wan-lan-bar">
               <div class="wan-seg" data-pct="${wanPct}"></div>
               <div class="lan-seg" data-pct="${lanPct}"></div>
@@ -1115,7 +1135,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `<tr>
                   <td>${escapeHtmlSafe((c.protocol || '').toUpperCase())}</td>
                   <td class="mono">${isOut ? '→' : '←'} ${escapeHtmlSafe(peer)}</td>
-                  <td>${formatBytesShort(c.totalBytes)}</td>
+                  <td>${formatBytes(c.totalBytes)}</td>
                   <td>${escapeHtmlSafe(c.tcpState || '-')}</td>
                 </tr>`;
               }).join('')}
@@ -1156,7 +1176,7 @@ document.addEventListener('DOMContentLoaded', () => {
           MAC: ${escapeHtmlSafe(dev.mac || 'No disponible')}${dev.vendor ? ' (' + escapeHtmlSafe(dev.vendor) + ')' : ''}<br/>
           Hostname: ${escapeHtmlSafe(dev.hostname || '--')}<br/>
           DHCP: ${escapeHtmlSafe(dhcpInfoStr)}<br/>
-          Tráfico 24h: ${formatBytesShort(dev.bytes24h)} (WAN: ${formatBytesShort(dev.wanBytes24h)} · LAN: ${formatBytesShort(dev.lanBytes24h)})
+          Tráfico 24h: ${formatBytes(dev.bytes24h)} (WAN: ${formatBytes(dev.wanBytes24h)} · LAN: ${formatBytes(dev.lanBytes24h)})
         </div>
         ${totalTraffic > 0 ? `
           <div class="wan-lan-bar-wrap mv-mt-6">

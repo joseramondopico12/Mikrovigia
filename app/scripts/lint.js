@@ -49,10 +49,28 @@ for (const file of files) {
       errors += 1;
       console.error(`[LINT] Forbidden window.__* coupling found in ${rel}`);
     }
+    if (/\bwindow\.lookupMacVendor\b/.test(content)) {
+      errors += 1;
+      console.error(`[LINT] Invalid window.lookupMacVendor reference found in ${rel}`);
+    }
     if (/\bstyle\s*=\s*["'`]/.test(content)) {
       errors += 1;
       console.error(`[LINT] Inline style attribute violates strict CSP in ${rel}`);
     }
+  }
+}
+
+const eslintBin = path.join(rootDir, 'node_modules', '.bin', process.platform === 'win32' ? 'eslint.cmd' : 'eslint');
+if (fs.existsSync(eslintBin) || process.env.RUN_ESLINT === 'true') {
+  try {
+    const cmd = fs.existsSync(eslintBin) ? eslintBin : 'npx';
+    const args = fs.existsSync(eslintBin)
+      ? ['--config', 'eslint.config.mjs', 'server.js', 'lib', 'scripts', 'test', 'public']
+      : ['--yes', 'eslint@9.17.0', '--config', 'eslint.config.mjs', 'server.js', 'lib', 'scripts', 'test', 'public'];
+    execFileSync(cmd, args, { cwd: rootDir, stdio: 'inherit' });
+  } catch (err) {
+    errors += 1;
+    console.error(`[LINT] ESLint check failed: ${err.message}`);
   }
 }
 

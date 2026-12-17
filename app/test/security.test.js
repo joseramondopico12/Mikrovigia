@@ -184,3 +184,37 @@ test('validateMikroTikTarget bloquea IPv6 ULA fc00::/7 y mapeos IPv4 expandidos'
   assert.equal(validateMikroTikTarget('0:0:0:0:0:ffff:7f00:1', 8729).valid, false);
   assert.equal(validateMikroTikTarget('0000:0000:0000:0000:0000:ffff:127.0.0.1', 8729).valid, false);
 });
+
+test('validateMikroTikTarget bloquea subredes Docker 172.16.0.0/12 sin MIKROTIK_ALLOWED_CIDRS', () => {
+  assert.equal(validateMikroTikTarget('172.17.0.2', 8729, { allowedCidrs: '' }).valid, false);
+  assert.equal(validateMikroTikTarget('172.17.0.2', 8729, { allowedCidrs: '172.17.0.0/16' }).valid, true);
+});
+
+test('evictExpiredOrOldest y createRateLimiter evictan por TTL/LRU sin borrado global', () => {
+  const { evictExpiredOrOldest, createRateLimiter } = require('../lib/middleware/auth');
+  const map = new Map();
+  map.set('old-expired', { start: 100 });
+  map.set('active-1', { start: 1000 });
+  map.set('active-2', { start: 1000 });
+  evictExpiredOrOldest(map, 3, (v, now) => now - v.start >= 500, 1100);
+  assert.equal(map.has('old-expired'), false);
+  assert.equal(map.has('active-1'), true);
+  assert.equal(map.has('active-2'), true);
+
+  // Cuando todas siguen activas, solo evicta las necesarias para respetar maxSize
+  evictExpiredOrOldest(map, 2, () => false, 1100);
+  assert.equal(map.size, 1);
+  assert.equal(map.has('active-2'), true);
+
+  const limiter = createRateLimiter({ windowMs: 60000, max: 1 });
+  let statusSent = 200;
+  let nextCalled = 0;
+  limiter({ ip: '1.1.1.1' }, { status: () => ({ json: () => {} }) }, () => { nextCalled += 1; });
+  limiter(
+    { ip: '1.1.1.1' },
+    { status: (s) => { statusSent = s; return { json: () => {} }; } },
+    () => { nextCalled += 1; }
+  );
+  assert.equal(nextCalled, 1);
+  assert.equal(statusSent, 429);
+});

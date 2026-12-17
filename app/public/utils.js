@@ -38,8 +38,8 @@ export function escapeHtml(str) {
 
 export function formatBytes(bytes) {
   const n = Number(bytes) || 0;
-  if (n === 0) return '0 B';
-  if (n < 1024) return `${n} B`;
+  if (n <= 0) return '0 B';
+  if (n < 1024) return `${Math.round(n)} B`;
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.min(Math.floor(Math.log(n) / Math.log(k)), sizes.length - 1);
@@ -49,14 +49,15 @@ export function formatBytes(bytes) {
 export function formatBps(bps) {
   const n = Number(bps) || 0;
   if (n <= 0) return '0 bps';
-  const units = ['bps', 'kbps', 'Mbps', 'Gbps'];
+  const units = ['bps', 'Kbps', 'Mbps', 'Gbps'];
   let idx = 0;
   let val = n;
   while (val >= 1000 && idx < units.length - 1) {
     val /= 1000;
     idx += 1;
   }
-  return `${val.toFixed(val >= 100 || idx === 0 ? 0 : 1)} ${units[idx]}`;
+  if (idx === 0) return `${Math.round(val)} bps`;
+  return `${val.toFixed(val >= 100 ? 1 : 2)} ${units[idx]}`;
 }
 
 export function isPrivateIp(ip) {

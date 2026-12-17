@@ -171,3 +171,10 @@ test('_buildEoipTunnels cruza trafico con interfaces y no expone ipsec-secret', 
   assert.equal(tunnels[1].running, false);
   assert.equal(tunnels[1].hasIpsec, false);
 });
+
+test('MikroTikService activa useTls=true (puerto 8729) por defecto cuando se omite useTls', () => {
+  const svc = new MikroTikService({ id: 'tls-default', host: '192.168.88.1', enabled: false });
+  assert.equal(svc.config.useTls, true);
+  assert.equal(svc.config.port, 8729);
+  svc.stopPolling();
+});

@@ -112,3 +112,19 @@ test('MikroTikManager propaga setOnCriticalEvent desde MikroTikService hijos', (
   assert.equal(events[1].type, 'NETWATCH-DOWN');
   mgr.stopAll();
 });
+
+test('MikroTikManager rechaza ID reservado all en upsertRouter y filtra conexiones en flota', () => {
+  const mgr = new MikroTikManager();
+  assert.throws(() => mgr.upsertRouter('all', { host: '' }), /reservado/);
+
+  const r1 = mgr.upsertRouter('r1', { name: 'R1', host: '', enabled: false });
+  r1.state.connections = [
+    { protocol: 'tcp', srcIp: '192.168.88.10', srcPort: '50000', dstIp: '1.1.1.1', dstPort: '443', direction: 'internet', totalBytes: 500 },
+    { protocol: 'udp', srcIp: '192.168.88.11', srcPort: '50001', dstIp: '8.8.8.8', dstPort: '53', direction: 'internet', totalBytes: 100 },
+  ];
+
+  const filtered = mgr.filterConnections('all', { protocol: 'tcp', port: '443' });
+  assert.equal(filtered.totalMatched, 1);
+  assert.equal(filtered.connections[0].sourceRouterId, 'r1');
+  mgr.stopAll();
+});

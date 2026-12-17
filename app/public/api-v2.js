@@ -1,6 +1,7 @@
 import {
   escapeHtml,
   formatBytes,
+  formatBps,
   apiFetch as baseApiFetch,
   showToast,
   applyDynamicWidths,
@@ -35,19 +36,6 @@ export function initApiV2() {
       return `${fmt(used / divisor)} / ${fmt(t.v)} ${t.u}`;
     }
     return `${fmt(u.v)} ${u.u} / ${fmt(t.v)} ${t.u}`;
-  }
-
-  function formatBps(bps) {
-    const num = Number(bps) || 0;
-    if (num < 1000) return `${num} bps`;
-    const units = ['Kbps', 'Mbps', 'Gbps'];
-    let val = num / 1000;
-    let idx = 0;
-    while (val >= 1000 && idx < units.length - 1) {
-      val /= 1000;
-      idx++;
-    }
-    return `${val.toFixed(2)} ${units[idx]}`;
   }
 
   let lastSnapshot = null;
@@ -1071,6 +1059,16 @@ export function initApiV2() {
         clearInterval(apiV2Timer);
         apiV2Timer = null;
       }
+      lastSnapshot = null;
+      lastAllInterfaces = [];
+      currentMonitoredInterfaces = [];
+      routersList = [];
+      lastWsSnapshotAt = 0;
+      lastDeviceTrafficFetchAt = 0;
+      lastFleetRefreshAt = 0;
+      sharedState.mikrotikSnapshot = null;
+      sharedState.routersList = [];
+      sharedState.deviceTrafficMap.clear();
     };
   }
 

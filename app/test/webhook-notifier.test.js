@@ -3,22 +3,81 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
-const { createWebhookNotifier } = require('../lib/webhook-notifier');
+const { createWebhookNotifier, pinnedHttpRequest } = require('../lib/webhook-notifier');
 
-test('webhook-notifier bloquea URLs privadas/loopback y valida protocolo', async () => {
+test('webhook-notifier bloquea IPs privadas RFC1918, Docker, loopback, IPv6 mapeadas y DNS rebinding', async () => {
   const notifier = createWebhookNotifier({
     webhookUrl: 'http://127.0.0.1:9000/hook',
   });
   assert.equal(notifier.isEnabled(), true);
 
-  const checkLoopback = await notifier.validateWebhookTarget('http://127.0.0.1:9000/hook');
-  assert.equal(checkLoopback.valid, false);
+  assert.equal((await notifier.validateWebhookTarget('http://127.0.0.1:9000/hook')).valid, false);
+  assert.equal((await notifier.validateWebhookTarget('http://169.254.169.254/latest/meta-data')).valid, false);
+  assert.equal((await notifier.validateWebhookTarget('https://10.0.0.5/hook')).valid, false);
+  assert.equal((await notifier.validateWebhookTarget('https://192.168.88.1/hook')).valid, false);
+  assert.equal((await notifier.validateWebhookTarget('https://172.17.0.2/hook')).valid, false);
+  assert.equal((await notifier.validateWebhookTarget('https://[::ffff:192.168.1.10]/hook')).valid, false);
+  assert.equal((await notifier.validateWebhookTarget('https://router.lan/hook')).valid, false);
+  assert.equal((await notifier.validateWebhookTarget('ftp://hooks.example.com/test')).valid, false);
 
-  const checkMetadata = await notifier.validateWebhookTarget('http://169.254.169.254/latest/meta-data');
-  assert.equal(checkMetadata.valid, false);
+  const privateDnsNotifier = createWebhookNotifier({
+    webhookUrl: 'https://rebind.example.com/hook',
+    lookupImpl: async () => [{ address: '192.168.1.50', family: 4 }],
+  });
+  assert.equal((await privateDnsNotifier.validateWebhookTarget('https://rebind.example.com/hook')).valid, false);
+});
 
-  const checkProto = await notifier.validateWebhookTarget('ftp://hooks.example.com/test');
-  assert.equal(checkProto.valid, false);
+test('pinnedHttpRequest fija IP resuelta en lookup, preserva SNI y bloquea redirecciones 3xx', async () => {
+  const captured = [];
+  const fakeTransport = {
+    request: (opts, cb) => {
+      captured.push(opts);
+      const handlers = {};
+      return {
+        on: (ev, fn) => { handlers[ev] = fn; },
+        destroy: () => {},
+        end: () => {
+          cb({ statusCode: 204, resume: () => {} });
+        },
+      };
+    },
+  };
+
+  const res = await pinnedHttpRequest(new URL('https://hooks.example.com/mikrovigia'), {
+    resolvedAddress: '93.184.216.34',
+    resolvedFamily: 4,
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"ok":true}',
+    transportImpl: fakeTransport,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.status, 204);
+  assert.equal(captured[0].servername, 'hooks.example.com');
+  assert.equal(captured[0].rejectUnauthorized, true);
+
+  let lookedUp = null;
+  captured[0].lookup('hooks.example.com', { all: true }, (err, list) => {
+    lookedUp = { err, list };
+  });
+  assert.deepEqual(lookedUp, { err: null, list: [{ address: '93.184.216.34', family: 4 }] });
+
+  const redirectTransport = {
+    request: (_opts, cb) => ({
+      on: () => {},
+      destroy: () => {},
+      end: () => {
+        cb({ statusCode: 302, resume: () => {} });
+      },
+    }),
+  };
+  await assert.rejects(
+    () => pinnedHttpRequest(new URL('https://hooks.example.com/mikrovigia'), {
+      resolvedAddress: '93.184.216.34',
+      resolvedFamily: 4,
+      transportImpl: redirectTransport,
+    }),
+    /Redireccion HTTP bloqueada/
+  );
 });
 
 test('webhook-notifier envia con redirect:error, firma HMAC-SHA256 y respeta filtro/cooldown', async () => {

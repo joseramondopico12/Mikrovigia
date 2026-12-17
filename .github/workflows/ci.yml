@@ -34,5 +34,8 @@ jobs:
       - name: Run lint & CSP checks
         run: npm run lint
 
+      - name: Run ESLint (no-undef)
+        run: npx --yes eslint@9.17.0 --config eslint.config.mjs server.js lib scripts test public
+
       - name: Run unit and integration tests
         run: npm test
