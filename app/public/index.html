@@ -55,17 +55,18 @@
           <select id="routerSelector" class="router-select" aria-label="Seleccionar router MikroTik">
             <option value="default">API: Sin configurar</option>
           </select>
-          <button type="button" class="router-manage-btn" id="btnManageRouters" title="Gestionar routers MikroTik (añadir, editar, TLS)">⚙️</button>
+          <button type="button" class="router-manage-btn" id="btnManageRouters" title="Gestionar routers MikroTik (añadir, editar, TLS)" aria-label="Gestionar routers MikroTik">⚙️</button>
         </div>
 
         <div class="refresh-rate-control" title="Intervalo de refresco de la interfaz">
-          <span class="refresh-rate-label">↻</span>
           <select id="refreshIntervalSelect" class="refresh-rate-select" aria-label="Tiempo de refresco">
-            <option value="5000">5 seg</option>
+            <option value="0">⚡ Tiempo real (1s)</option>
+            <option value="5000" selected>5 seg</option>
             <option value="300000">5 min</option>
             <option value="600000">10 min</option>
             <option value="1800000">30 min</option>
           </select>
+          <button type="button" class="refresh-now-btn" id="btnManualRefresh" title="Actualizar datos ahora" aria-label="Actualizar datos ahora">↻</button>
         </div>
 
         <button type="button" class="btn btn-secondary" id="btnQuickGuide" title="Guia rapida para conectar tu MikroTik por API">
@@ -89,7 +90,7 @@
             <button type="button" class="dropdown-item" id="btnSettings">⚙️ Ajustes y Radar Mundial</button>
             <button type="button" class="dropdown-item" id="btnAlias">🏷️ Alias de Puertos</button>
             <button type="button" class="dropdown-item" id="btnTokensOpen">🔑 API Keys (Tokens)</button>
-            <button type="button" class="dropdown-item" id="btnHistory">🕰️ Buscador Historico (DB)</button>
+            <button type="button" class="dropdown-item" id="btnHistory">📈 Histórico General (6 meses)</button>
             <button type="button" class="dropdown-item" id="btnExportCsv">📥 Exportar Logs (CSV)</button>
             <button type="button" class="dropdown-item" id="btnSocMode">🖥️ Pantalla Completa</button>
             <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Activar Alertas de Sonido</button>
@@ -102,11 +103,16 @@
       </div>
     </header>
 
-    <!-- Barra de Navegacion Principal (5 Pestanas Unificadas) -->
+    <!-- Barra de Navegacion Principal (6 Pestanas Unificadas) -->
     <nav class="main-tabs-bar" id="mainTabsBar" role="tablist">
       <button type="button" class="main-tab active" data-tab="overview" role="tab" aria-selected="true">
         <span class="tab-icon">🌐</span>
         <span>Resumen &amp; Radar</span>
+      </button>
+      <button type="button" class="main-tab" data-tab="fleet" role="tab" aria-selected="false">
+        <span class="tab-icon">🛰️</span>
+        <span>Vista General</span>
+        <span class="tab-badge" id="tabBadgeFleet">0/0</span>
       </button>
       <button type="button" class="main-tab" data-tab="devices" role="tab" aria-selected="false">
         <span class="tab-icon">💻</span>
@@ -138,10 +144,10 @@
       <div class="welcome-card" id="welcomeCard">
         <div class="welcome-top">
           <div>
-            <h3>👋 Bienvenido a MikroVigia v2.1 — Conecta tu MikroTik por API</h3>
+            <h3>👋 Bienvenido a MikroVigia v2.5 — Conecta tu MikroTik por API</h3>
             <p>Observa equipos conectados, tráfico por interfaz en tiempo real, conexiones activas, bloqueos del firewall y salud del router sin necesidad de Syslog ni scripts externos.</p>
           </div>
-          <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida">&times;</button>
+          <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida" aria-label="Ocultar guía de bienvenida">&times;</button>
         </div>
         <div class="welcome-steps">
           <div class="welcome-step">
@@ -351,7 +357,7 @@
               <span class="radar-legend-item"><span class="legend-dot crit"></span>Critico</span>
               <span class="radar-legend-item"><span class="legend-dot warn"></span>Firewall Drop / Blacklist</span>
               <span class="radar-counter-pill" id="radarThreatCount">0 IPs externas</span>
-              <select id="radarArcTtl" class="radar-ttl-select" title="Duracion de las lineas activas">
+              <select id="radarArcTtl" class="radar-ttl-select" title="Duracion de las lineas activas" aria-label="Duración de arcos en el radar">
                 <option value="5">⏱ 5 min</option>
                 <option value="10" selected>⏱ 10 min</option>
                 <option value="15">⏱ 15 min</option>
@@ -394,7 +400,61 @@
     </section>
 
     <!-- =================================================================== -->
-    <!-- PESTANA 2: EQUIPOS DE LA RED                                        -->
+    <!-- PESTANA 2: VISTA GENERAL MULTI-ROUTER (NOC / FLOTA)                 -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-fleet" data-tab-panel="fleet">
+      <div class="section-intro-bar">
+        <div>
+          <h2>🛰️ Vista General de Equipos (Panel NOC)</h2>
+          <p>Supervisa simultáneamente en tiempo real los recursos, IP WAN, sensores de salud y consumo de las interfaces seleccionadas de todos tus routers MikroTik.</p>
+        </div>
+        <div class="fleet-toolbar-actions">
+          <input type="text" id="fleetSearchInput" class="form-input" placeholder="Buscar router, IP o modelo..." aria-label="Buscar router por nombre, IP o modelo">
+          <button type="button" class="btn btn-secondary" id="btnFleetTabHistory" title="Abrir histórico completo de la flota (6 meses)">📈 Histórico</button>
+          <button type="button" class="btn btn-secondary" id="btnFleetTabRefresh">🔄 Actualizar</button>
+          <button type="button" class="btn btn-primary" id="btnFleetTabAddRouter">+ Añadir Router</button>
+        </div>
+      </div>
+
+      <div class="devices-summary-strip">
+        <div class="summary-pill cyan">
+          <span>Total routers</span>
+          <strong id="fleetStatTotal">0</strong>
+        </div>
+        <div class="summary-pill green">
+          <span>🟢 Online</span>
+          <strong id="fleetStatOnline">0</strong>
+        </div>
+        <div class="summary-pill red">
+          <span>🔴 Con error</span>
+          <strong id="fleetStatError">0</strong>
+        </div>
+        <div class="summary-pill blue">
+          <span>📡 Tráfico WAN agregado</span>
+          <strong id="fleetStatWanBps">0 bps</strong>
+        </div>
+      </div>
+
+      <div class="devices-controls-bar">
+        <div class="device-filter-chips" id="fleetFilterChips" role="tablist" aria-label="Filtrar routers por estado">
+          <button type="button" class="chip active" data-fleet-filter="all">Todos</button>
+          <button type="button" class="chip" data-fleet-filter="online">🟢 Online</button>
+          <button type="button" class="chip" data-fleet-filter="error">🔴 Error</button>
+          <button type="button" class="chip" data-fleet-filter="paused">⏸️ Pausados</button>
+          <button type="button" class="chip" data-fleet-filter="pinned">⭐ Fijados</button>
+        </div>
+      </div>
+
+      <div class="fleet-dashboard-grid" id="fleetDashboardGrid">
+        <div class="empty-card">
+          <h4>No hay routers configurados</h4>
+          <p>Pulsa en <strong>+ Añadir Router</strong> para empezar a supervisar tu flota MikroTik en tiempo real.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PESTANA 3: EQUIPOS DE LA RED                                        -->
     <!-- =================================================================== -->
     <section class="tab-panel" id="panel-devices" data-tab-panel="devices">
       <div class="section-intro-bar">
@@ -437,7 +497,7 @@
         </div>
         <div class="device-sort-wrap">
           <label for="deviceSortSelect">Ordenar:</label>
-          <select id="deviceSortSelect" class="time-select">
+          <select id="deviceSortSelect" class="time-select" aria-label="Ordenar equipos por">
             <option value="traffic">Mayor tráfico 24h</option>
             <option value="recent">Visto recientemente</option>
             <option value="ip">Dirección IP</option>
@@ -596,13 +656,13 @@
             </div>
             <div class="live-conn-filters">
               <input type="text" id="liveConnSearch" class="form-input" placeholder="Filtrar IP, alias o puerto...">
-              <select id="liveConnDir" class="time-select">
+              <select id="liveConnDir" class="time-select" aria-label="Filtrar conexiones por dirección">
                 <option value="all">Todas las direcciones</option>
                 <option value="outbound">⬆️ Saliente</option>
                 <option value="inbound">⬇️ Entrante</option>
                 <option value="lateral">↔️ Lateral</option>
               </select>
-              <select id="liveConnProto" class="time-select">
+              <select id="liveConnProto" class="time-select" aria-label="Filtrar conexiones por protocolo">
                 <option value="all">Todos los protocolos</option>
                 <option value="tcp">TCP</option>
                 <option value="udp">UDP</option>
@@ -680,7 +740,7 @@
               <div class="muted mv-text-sm mv-mt-2">Serie temporal de velocidad en tiempo real e histórico guardado</div>
             </div>
             <div class="iface-history-controls">
-              <select id="ifaceChartSelect" class="time-select">
+              <select id="ifaceChartSelect" class="time-select" aria-label="Seleccionar interfaz para gráfica">
                 <option value="all">Todas las interfaces (Rx / Tx)</option>
               </select>
               <div class="iface-range-pills" id="ifaceChartRanges">
@@ -1003,7 +1063,7 @@
         </div>
 
         <div class="time-filter">
-          <select id="timeRangeSelect" class="time-select">
+          <select id="timeRangeSelect" class="time-select" aria-label="Filtrar logs por rango de tiempo">
             <option value="all">🕒 Todo el panel</option>
             <option value="15">Últimos 15 min</option>
             <option value="60">Última 1 hora</option>
@@ -1250,7 +1310,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
   </div>
 
   <!-- Modal Gestionar Routers MikroTik (Multi-Router) -->
-  <div id="apiConfigModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Gestionar Routers MikroTik">
+  <div id="apiConfigModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Gestionar Routers MikroTik">
     <div class="modal-content modal-routers">
       <div class="modal-header mv-mb-12">
         <h3>🔌 Gestor de Routers MikroTik</h3>
@@ -1283,7 +1343,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
                 <input type="number" id="cfgPort" value="8729" required />
               </label>
               <label>Usar TLS (8729)
-                <select id="cfgTls">
+                <select id="cfgTls" aria-label="Usar TLS para API RouterOS">
                   <option value="true" selected>Sí (8729 · Recomendado)</option>
                   <option value="false">No (8728 · Sin cifrar)</option>
                 </select>
@@ -1294,7 +1354,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
             </div>
             <div class="api-form-grid">
               <label>Verificación TLS
-                <select id="cfgTlsVerifyMode">
+                <select id="cfgTlsVerifyMode" aria-label="Modo de verificación TLS">
                   <option value="tofu" selected>TOFU (Aprender huella en 1ª conexión)</option>
                   <option value="pin">Pinning estricto (Exigir huella SHA-256)</option>
                   <option value="strict">CA Pública / Sistema (Strict)</option>
@@ -1304,7 +1364,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
               <label>Huella TLS SHA-256
                 <div class="tls-fp-row">
                   <input type="text" id="cfgTlsFingerprint" placeholder="Aprendida automáticamente (TOFU)" class="tls-fp-input" />
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnResetTlsFingerprint" title="Olvidar huella TLS guardada">🔄</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnResetTlsFingerprint" title="Olvidar huella TLS guardada" aria-label="Olvidar huella TLS guardada">🔄</button>
                 </div>
               </label>
             </div>
@@ -1327,12 +1387,12 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
                 <input type="text" id="cfgWan" placeholder="ether1,pppoe-out1" />
               </label>
               <label>Sincronización (seg)
-                <input type="number" id="cfgPollInterval" min="2" max="3600" value="5" required />
+                <input type="number" id="cfgPollInterval" min="1" max="3600" value="5" required />
               </label>
             </div>
             <div class="api-form-grid">
               <label>Estado del polling
-                <select id="cfgEnabled">
+                <select id="cfgEnabled" aria-label="Estado del polling del router">
                   <option value="true">Activo</option>
                   <option value="false">Pausado</option>
                 </select>
@@ -1343,10 +1403,14 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
               <summary class="cfg-help-summary">📖 ¿Qué tengo que configurar en MikroTik?</summary>
               <div class="cfg-help-box">
                 <p class="cfg-help-intro">Ejecuta estos comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu MikroTik (cambia <code>IP_SERVIDOR</code> por la IP donde corre MikroVigia):</p>
-                <pre id="cfgHelpSnippet" class="cfg-help-pre">/ip service enable api
-/ip service set api port=8728 address=IP_SERVIDOR/32
+                <pre id="cfgHelpSnippet" class="cfg-help-pre">/certificate add name=mikrovigia-ca common-name=mikrovigia-ca days-valid=3650 key-usage=key-cert-sign,crl-sign
+/certificate sign mikrovigia-ca
+/certificate add name=mikrovigia-api common-name=mikrotik-api subject-alt-name=IP:IP_DEL_ROUTER days-valid=3650 key-usage=tls-server
+/certificate sign mikrovigia-api ca=mikrovigia-ca
+/ip service enable api-ssl
+/ip service set api-ssl port=8729 certificate=mikrovigia-api tls-version=only-1.2 address=IP_SERVIDOR/32
 /user group add name=mikrovigia policy=read,api
-/user add name=mikrovigia group=mikrovigia password="TU_PASSWORD"</pre>
+/user add name=mikrovigia group=mikrovigia address=IP_SERVIDOR/32 password="TU_PASSWORD"</pre>
               </div>
             </details>
             <div class="api-form-actions mv-flex-wrap">
@@ -1366,7 +1430,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
   <div class="side-panel" id="sidePanel" role="dialog" aria-modal="true" aria-labelledby="sidePanelTitle">
     <div class="side-panel-header">
       <div class="side-panel-title" id="sidePanelTitle">Detalles del Evento</div>
-      <button type="button" class="close-btn" id="btnCloseSidePanel">&times;</button>
+      <button type="button" class="close-btn" id="btnCloseSidePanel" aria-label="Cerrar panel lateral">&times;</button>
     </div>
     <div class="side-panel-body" id="sidePanelBody"></div>
   </div>
@@ -1376,7 +1440,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
     <div class="modal-card">
       <div class="modal-header">
         <h3>📖 Configuración de la API en MikroTik RouterOS</h3>
-        <button type="button" class="close-btn" id="btnCloseModal">&times;</button>
+        <button type="button" class="close-btn" id="btnCloseModal" aria-label="Cerrar guía">&times;</button>
       </div>
       <div class="modal-body">
         <p>Elige el modo de conexión y pega los comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu router MikroTik:</p>
@@ -1404,7 +1468,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
     <div class="modal-card modal-card-sm">
       <div class="modal-header">
         <h3>⚙️ Ajustes y Ubicación del Radar</h3>
-        <button type="button" class="close-btn" id="btnCloseSettings">&times;</button>
+        <button type="button" class="close-btn" id="btnCloseSettings" aria-label="Cerrar ajustes">&times;</button>
       </div>
       <div class="modal-body">
         <div class="settings-form">
@@ -1435,7 +1499,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
     <div class="modal-card modal-card-md">
       <div class="modal-header">
         <h3>🏷️ Alias de Puertos</h3>
-        <button type="button" class="close-btn" id="btnCloseAliasModal">&times;</button>
+        <button type="button" class="close-btn" id="btnCloseAliasModal" aria-label="Cerrar alias">&times;</button>
       </div>
       <div class="modal-body">
         <p>Asocia nombres claros a los puertos de red para leer las gráficas y flujos en lenguaje humano.</p>
@@ -1464,64 +1528,169 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
     </div>
   </div>
 
-  <!-- Modal Buscador Historico -->
-  <div class="modal-overlay" id="historyModal" role="dialog" aria-modal="true" aria-label="Histórico de logs">
+  <!-- Modal Historico General (6 meses) -->
+  <div class="modal-overlay" id="historyModal" role="dialog" aria-modal="true" aria-label="Histórico General (6 meses)">
     <div class="modal-card history-modal-card">
       <div class="modal-header">
-        <h3>🕰️ Buscador Histórico (MongoDB — 90 días)</h3>
-        <button type="button" class="close-btn" id="btnCloseHistory">&times;</button>
+        <h3>📈 Histórico General (bloques 15 min · hasta 6 meses)</h3>
+        <button type="button" class="close-btn" id="btnCloseHistory" aria-label="Cerrar histórico">&times;</button>
       </div>
       <div class="modal-body history-modal-body">
-        <div class="history-filters">
-          <label>
-            <span>Desde</span>
-            <input type="datetime-local" id="histDateFrom" class="form-input">
-          </label>
-          <label>
-            <span>Hasta</span>
-            <input type="datetime-local" id="histDateTo" class="form-input">
-          </label>
-          <label class="history-query-label">
-            <span>Búsqueda</span>
-            <div class="history-search-row">
-              <input type="text" id="histSearch" class="form-input" placeholder="IP, MAC, puerto o texto (ej: 8291, dhcp, drop)">
-              <button type="button" class="btn btn-primary" id="btnHistSearch">Buscar</button>
+        <div class="hist-toolbar">
+          <div class="hist-toolbar-row">
+            <label class="hist-field-inline">
+              <span>Router</span>
+              <select id="histRouterSelect" class="form-input hist-router-select" aria-label="Router del histórico">
+                <option value="all">🌐 Toda la flota</option>
+              </select>
+            </label>
+            <div class="hist-range-pills" id="histRangeButtons" role="group" aria-label="Intervalos del histórico">
+              <button type="button" class="chip hist-range-btn" data-hist-range="6h">6h</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="12h">12h</button>
+              <button type="button" class="chip hist-range-btn active" data-hist-range="24h">24h</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="48h">48h</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="3d">3d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="7d">7d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="15d">15d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="30d">30d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="60d">60d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="90d">90d</button>
+              <button type="button" class="chip hist-range-btn" data-hist-range="6m">6m</button>
             </div>
-          </label>
-          <label class="history-demo-label">
-            <input type="checkbox" id="chkHistDemo"> Incluir datos demo
-          </label>
+          </div>
+          <div class="hist-toolbar-row hist-custom-dates">
+            <label class="hist-field-inline">
+              <span>Desde</span>
+              <input type="datetime-local" id="histDateFrom" class="form-input" aria-label="Fecha inicial del histórico">
+            </label>
+            <label class="hist-field-inline">
+              <span>Hasta</span>
+              <input type="datetime-local" id="histDateTo" class="form-input" aria-label="Fecha final del histórico">
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" id="btnHistApply">Consultar</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnHistExportCsv">📥 CSV</button>
+            <span id="histRangeMeta" class="hist-range-meta mono muted">--</span>
+          </div>
         </div>
-        <div class="table-container history-table-wrap">
-          <table class="logs-table">
-            <thead>
-              <tr>
-                <th width="150">Hora</th>
-                <th width="140">Router</th>
-                <th width="140">Tópico</th>
-                <th width="105">Nivel</th>
-                <th>Mensaje</th>
-              </tr>
-            </thead>
-            <tbody id="histLogsTbody">
-              <tr class="empty-row">
-                <td colspan="5">Usa los filtros superiores para consultar el histórico guardado en base de datos.</td>
-              </tr>
-            </tbody>
-          </table>
+
+        <div id="histKpiStrip" class="hist-kpi-grid"></div>
+
+        <section id="histMomentCard" class="hist-moment-card">
+          <div class="hist-moment-header">
+            <div>
+              <strong>📸 Foto de aquel instante</strong>
+              <span id="histMomentTime" class="mono muted">--</span>
+            </div>
+            <div class="hist-moment-nav">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnHistPointPrev" disabled>← Anterior</button>
+              <span id="histMomentCounter" class="mono mv-text-xs muted">0 / 0</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnHistPointNext" disabled>Siguiente →</button>
+            </div>
+          </div>
+          <div id="histMomentBody" class="hist-moment-body">
+            <div class="muted mv-text-sm">Selecciona un rango o haz clic en un punto de las gráficas para ver los recursos, IP WAN, sensores e interfaces de ese momento.</div>
+          </div>
+        </section>
+
+        <div class="hist-charts-grid">
+          <div class="hist-chart-card">
+            <div class="hist-chart-head">
+              <h4>Recursos (CPU / RAM / Disco %)</h4>
+              <span class="muted mv-text-xs">Clic en un punto para inspeccionar</span>
+            </div>
+            <div class="hist-chart-wrap">
+              <canvas id="histResourcesChart"></canvas>
+            </div>
+          </div>
+          <div class="hist-chart-card">
+            <div class="hist-chart-head">
+              <h4>Tráfico de Interfaces</h4>
+              <select id="histIfaceSelect" class="form-input hist-iface-select" aria-label="Interfaz del histórico">
+                <option value="__wan__">WAN agregada</option>
+              </select>
+            </div>
+            <div class="hist-chart-wrap">
+              <canvas id="histTrafficChart"></canvas>
+            </div>
+          </div>
+          <div class="hist-chart-card hist-chart-card-full">
+            <div class="hist-chart-head">
+              <h4>Sensores de Salud</h4>
+              <span class="muted mv-text-xs">Temperatura, voltaje y telemetría numérica</span>
+            </div>
+            <div id="histSensorsWrap" class="hist-chart-wrap">
+              <canvas id="histSensorsChart"></canvas>
+              <div id="histSensorsEmpty" class="muted hist-empty-overlay hidden">Sin sensores numéricos registrados en este periodo</div>
+            </div>
+          </div>
         </div>
-        <div class="history-pagination">
-          <button type="button" class="btn btn-ghost btn-sm" id="btnHistPrev" disabled>← Anterior</button>
-          <span id="histPageInfo" class="mv-text-sm-alt mv-text-muted">Página 1</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="btnHistNext" disabled>Siguiente →</button>
+
+        <div class="hist-ifaces-section">
+          <h4>Resumen de Interfaces en el Periodo</h4>
+          <div class="table-container hist-ifaces-wrap">
+            <table class="logs-table">
+              <thead>
+                <tr>
+                  <th>Interfaz</th>
+                  <th>Tipo</th>
+                  <th>Rx Media / Pico</th>
+                  <th>Tx Media / Pico</th>
+                  <th>Volumen Total (Rx / Tx)</th>
+                </tr>
+              </thead>
+              <tbody id="histIfacesTbody">
+                <tr class="empty-row"><td colspan="5">Sin datos de interfaces en el rango seleccionado.</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
+
+        <details class="hist-logs-details" id="histLogsDetails">
+          <summary>📜 Eventos y Logs del periodo <span id="histLogsBadge" class="tab-badge">0</span></summary>
+          <div class="hist-logs-body">
+            <div class="history-filters">
+              <label class="history-query-label">
+                <span>Búsqueda en logs del periodo</span>
+                <div class="history-search-row">
+                  <input type="text" id="histSearch" class="form-input" placeholder="IP, MAC, puerto o texto (ej: 8291, dhcp, drop)">
+                  <button type="button" class="btn btn-primary btn-sm" id="btnHistSearch">Buscar</button>
+                </div>
+              </label>
+              <label class="history-demo-label">
+                <input type="checkbox" id="chkHistDemo"> Incluir datos demo
+              </label>
+            </div>
+            <div class="table-container history-table-wrap">
+              <table class="logs-table">
+                <thead>
+                  <tr>
+                    <th width="140">Hora</th>
+                    <th width="140">Router</th>
+                    <th width="140">Tópico</th>
+                    <th width="100">Nivel</th>
+                    <th>Mensaje</th>
+                  </tr>
+                </thead>
+                <tbody id="histLogsTbody">
+                  <tr class="empty-row">
+                    <td colspan="5">Despliega esta sección o pulsa Buscar para consultar los logs del periodo en MongoDB.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="history-pagination">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnHistPrev" disabled>← Anterior</button>
+              <span id="histPageInfo" class="mv-text-sm-alt mv-text-muted">Página 1</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnHistNext" disabled>Siguiente →</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   </div>
 
   <!-- Modal de API Keys (Tokens) -->
-  <div id="tokensModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Gestión de API Keys">
-    <div class="modal-backdrop"></div>
+  <div id="tokensModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Gestión de API Keys">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <h3>🔑 API Keys (Tokens de Integración)</h3>
@@ -1570,6 +1739,47 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
               <tr class="empty-row"><td colspan="5">Cargando tokens...</td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Selector de Interfaces para Vista General -->
+  <div class="modal-overlay" id="fleetInterfacesModal" role="dialog" aria-modal="true" aria-label="Seleccionar interfaces para Vista General">
+    <div class="modal-card modal-card-md">
+      <div class="modal-header">
+        <h3 id="fleetIfacesModalTitle">🔌 Interfaces en Vista General</h3>
+        <button type="button" class="close-btn" id="btnCloseFleetIfacesModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted mv-text-base">Elige qué interfaces quieres mostrar en la tarjeta de este router. Si no marcas ninguna, se mostrarán automáticamente las interfaces WAN o activas con mayor tráfico.</p>
+        <div class="mv-flex mv-gap-6 mv-flex-wrap">
+          <button type="button" class="btn btn-sm" id="btnFleetIfacesWan">🌐 Solo WAN</button>
+          <button type="button" class="btn btn-sm" id="btnFleetIfacesRunning">🟢 Solo activas</button>
+          <button type="button" class="btn btn-sm" id="btnFleetIfacesAuto">✨ Automático (limpiar)</button>
+        </div>
+        <div id="fleetIfacesChecklist" class="iface-selector-grid"></div>
+        <div id="fleetIfacesFeedback" class="muted mv-text-base"></div>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelFleetIfaces">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="btnSaveFleetIfaces">💾 Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de Confirmación Accesible -->
+  <div class="modal-overlay confirm-modal-overlay" id="confirmModal" role="alertdialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalMessage">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="confirmModalTitle">Confirmar acción</h3>
+        <button type="button" class="close-btn" id="btnConfirmClose" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage" class="confirm-modal-message"></p>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnConfirmCancel">Cancelar</button>
+          <button type="button" class="btn btn-danger" id="btnConfirmOk">Confirmar</button>
         </div>
       </div>
     </div>

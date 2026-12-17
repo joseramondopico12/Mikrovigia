@@ -15,7 +15,7 @@ services:
     image: mikrovigia_proxy:3.0.0
     container_name: mikrovigia-proxy
     user: "1000:1000"
-    restart: unless-stopped
+    restart: always
     read_only: true
     tmpfs:
       - /tmp:size=32m,noexec,nosuid
@@ -59,7 +59,7 @@ services:
       dockerfile: Dockerfile
     image: mikrovigia_ui:3.0.0
     container_name: mikrovigia-ui
-    restart: unless-stopped
+    restart: always
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
@@ -83,6 +83,7 @@ services:
       - MIKROTIK_PORT=${MIKROTIK_PORT:-8729}
       - MIKROTIK_TLS=${MIKROTIK_TLS:-true}
       - MIKROTIK_TLS_VERIFY=${MIKROTIK_TLS_VERIFY:-tofu}
+      - MIKROTIK_TLS_TOFU_ALLOW_WARNINGS=${MIKROTIK_TLS_TOFU_ALLOW_WARNINGS:-false}
       - MIKROTIK_TLS_FINGERPRINT=${MIKROTIK_TLS_FINGERPRINT:-}
       - MIKROTIK_TLS_CA_CERT=${MIKROTIK_TLS_CA_CERT:-}
       - MIKROTIK_ALLOW_LEGACY_MD5=${MIKROTIK_ALLOW_LEGACY_MD5:-false}
@@ -100,6 +101,8 @@ services:
       - WEBHOOK_EVENTS=${WEBHOOK_EVENTS:-}
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      - ALLOW_NO_ORIGIN_WS=${ALLOW_NO_ORIGIN_WS:-false}
+      - TRUST_PROXY=${TRUST_PROXY:-loopback, linklocal, uniquelocal}
       - AI_ENABLED=${AI_ENABLED:-false}
       - AI_CONNECTION_MODE=${AI_CONNECTION_MODE:-api}
       - AI_PROVIDER=${AI_PROVIDER:-gemini}
@@ -115,8 +118,11 @@ services:
       - AI_REPORT_ROUTER_ID=${AI_REPORT_ROUTER_ID:-all}
       - AI_REPORT_DELIVER_WEBHOOK=${AI_REPORT_DELIVER_WEBHOOK:-false}
       - TZ=${TZ:-Europe/Madrid}
+      - METRICS_ARCHIVE_DAYS=${METRICS_ARCHIVE_DAYS:-180}
     volumes:
       - mikrovigia_data:/app/data
+      # Descomenta la siguiente linea (y define HOST_PROC=/host/proc en .env) para leer CPU/RAM reales del host Linux:
+      # - /proc:/host/proc:ro
     depends_on:
       mikrovigia-db:
         condition: service_healthy
@@ -137,10 +143,10 @@ services:
   # 3. BASE DE DATOS HISTORICA (MongoDB 6.0 - Red interna aislada con TTL 90d)
   # ---------------------------------------------------------------------------
   mikrovigia-db:
-    image: mongo:6.0.19
+    image: mongo:6.0.19@sha256:c35c7d7d3701bce52963da0d0c75d555fb88e65fe39f67a28d03dd826dc8417a
     container_name: mikrovigia-db
     user: "999:999"
-    restart: unless-stopped
+    restart: always
     security_opt:
       - no-new-privileges:true
     cap_drop:

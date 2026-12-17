@@ -1,9 +1,12 @@
 import {
   escapeHtml as escapeHtmlSafe,
+  formatBytes,
   isPrivateIp,
   isValidIpv4OrCidr,
   apiFetch,
   showToast,
+  copyToClipboard,
+  showConfirmModal,
   applyDynamicWidths,
   eventBus,
 } from './utils.js';
@@ -13,6 +16,7 @@ import { initApiV2 } from './api-v2.js';
 import { initVisualizations } from './visualizations.js';
 import { initModals } from './modals.js';
 import { initAiReports } from './ai-reports.js';
+import { initHistoryExplorer } from './history-explorer.js';
 
 document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
@@ -48,6 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentIpScope = 'all';
   let isAuthenticated = false;
   let ws = null;
+  let wsReconnectTimer = null;
   let worldMap = null;
   let homeMarker = null;
   let activityChartInstance = null;
@@ -58,13 +63,35 @@ document.addEventListener('DOMContentLoaded', () => {
   const activeAttackArcs = {};
   const geoIpCache = {};
   const geoIpInFlight = new Map();
-  const ALLOWED_REFRESH_INTERVALS = [5000, 300000, 600000, 1800000];
-  let refreshIntervalMs = parseInt(localStorage.getItem('mikrovigia_refresh_interval_ms') || '5000', 10);
+  const ALLOWED_REFRESH_INTERVALS = [0, 5000, 300000, 600000, 1800000];
+  let refreshIntervalMs = parseInt(localStorage.getItem('mikrovigia_refresh_interval_ms') ?? '5000', 10);
   if (!ALLOWED_REFRESH_INTERVALS.includes(refreshIntervalMs)) {
     refreshIntervalMs = 5000;
   }
+  sharedState.refreshIntervalMs = refreshIntervalMs;
   let refreshTimer = null;
+  let refreshRafId = null;
+  let geoRefreshTimer = null;
+  async function syncRealtimePolling(enabled) {
+    if (!isAuthenticated) return;
+    try {
+      await apiFetch('/api/mikrotik/realtime', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: Boolean(enabled) }),
+      });
+    } catch (_) {}
+  }
   function scheduleRefresh() {
+    if (refreshIntervalMs === 0) {
+      if (refreshRafId === null) {
+        refreshRafId = requestAnimationFrame(() => {
+          refreshRafId = null;
+          refreshAllViews(true);
+        });
+      }
+      return;
+    }
     if (!refreshTimer) {
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
@@ -78,12 +105,56 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshIntervalSelect.addEventListener('change', (e) => {
       const nextVal = parseInt(e.target.value, 10);
       refreshIntervalMs = ALLOWED_REFRESH_INTERVALS.includes(nextVal) ? nextVal : 5000;
+      sharedState.refreshIntervalMs = refreshIntervalMs;
       localStorage.setItem('mikrovigia_refresh_interval_ms', String(refreshIntervalMs));
       if (refreshTimer) {
         clearTimeout(refreshTimer);
         refreshTimer = null;
       }
+      if (refreshRafId !== null) {
+        cancelAnimationFrame(refreshRafId);
+        refreshRafId = null;
+      }
+      syncRealtimePolling(refreshIntervalMs === 0);
+      if (typeof bridge.onRefreshIntervalChanged === 'function') {
+        bridge.onRefreshIntervalChanged(refreshIntervalMs);
+      }
       refreshAllViews(true);
+    });
+  }
+  const btnManualRefresh = document.getElementById('btnManualRefresh');
+  let manualRefreshInFlight = false;
+  if (btnManualRefresh) {
+    btnManualRefresh.addEventListener('click', async () => {
+      if (!isAuthenticated || manualRefreshInFlight) return;
+      manualRefreshInFlight = true;
+      btnManualRefresh.disabled = true;
+      btnManualRefresh.classList.add('is-spinning');
+      const startedAt = Date.now();
+      try {
+        const targetRouterId = activeTab === 'fleet'
+          ? 'all'
+          : (bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all');
+        try {
+          await apiFetch('/api/mikrotik/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ routerId: targetRouterId || 'all' }),
+          });
+        } catch (_) {}
+        if (typeof bridge.refreshApiSnapshot === 'function') {
+          await bridge.refreshApiSnapshot();
+        }
+        refreshAllViews(true);
+      } finally {
+        const remainingMs = Math.max(0, 350 - (Date.now() - startedAt));
+        if (remainingMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, remainingMs));
+        }
+        btnManualRefresh.classList.remove('is-spinning');
+        btnManualRefresh.disabled = false;
+        manualRefreshInFlight = false;
+      }
     });
   }
   let radarArcTtlMinutes = parseInt(localStorage.getItem('mikrovigia_radar_arc_ttl') || '10', 10) || 10;
@@ -264,19 +335,53 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // LOGIN / LOGOUT
   // =========================================================================
-  function showLoginScreen() {
+  function resetSessionState() {
+    isAuthenticated = false;
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    if (refreshRafId !== null) {
+      cancelAnimationFrame(refreshRafId);
+      refreshRafId = null;
+    }
+    if (geoRefreshTimer) {
+      clearTimeout(geoRefreshTimer);
+      geoRefreshTimer = null;
+    }
     if (ws) {
-      ws.close();
+      try { ws.close(); } catch (_) {}
       ws = null;
     }
     if (typeof bridge.stopApiV2 === 'function') {
       bridge.stopApiV2();
     }
-    isAuthenticated = false;
-    if (mainApp) {
-      mainApp.classList.add('hidden');
-      mainApp.style.display = 'none';
+    logsStore = [];
+    seenLogIds.clear();
+    Object.keys(geoIpCache).forEach((k) => delete geoIpCache[k]);
+    geoIpInFlight.clear();
+    clearRadarMarkers();
+    if (logsTbody) {
+      logsTbody.innerHTML = '<tr class="empty-row"><td colspan="5">Esperando eventos desde la API de tu router MikroTik...</td></tr>';
     }
+    if (devicesGrid) devicesGrid.innerHTML = '';
+    if (topAttackersBody) {
+      topAttackersBody.innerHTML = '<div class="empty-placeholder">Esperando eventos de Firewall o Address-List...</div>';
+    }
+    closeSidePanel();
+    document.querySelectorAll('.modal-overlay.active').forEach((m) => m.classList.remove('active'));
+    document.querySelectorAll('.modal:not(.hidden)').forEach((m) => m.classList.add('hidden'));
+    dropdownMenu?.classList.remove('active');
+    updateConnectionBadge(false, 'Desconectado');
+  }
+
+  function showLoginScreen() {
+    resetSessionState();
+    if (mainApp) mainApp.classList.add('hidden');
     if (loginModal) loginModal.classList.add('active');
   }
   bridge.showLoginScreen = showLoginScreen;
@@ -322,17 +427,9 @@ document.addEventListener('DOMContentLoaded', () => {
         body: JSON.stringify({ allSessions: Boolean(allSessions) }),
       });
     } catch (e) {}
-    if (ws) {
-      ws.close();
-      ws = null;
-    }
-    if (typeof bridge.stopApiV2 === 'function') {
-      bridge.stopApiV2();
-    }
-    isAuthenticated = false;
-    mainApp.classList.add('hidden');
-    mainApp.style.display = 'none';
-    loginModal.classList.add('active');
+    resetSessionState();
+    if (mainApp) mainApp.classList.add('hidden');
+    if (loginModal) loginModal.classList.add('active');
   }
 
   loginForm.addEventListener('submit', (e) => {
@@ -342,8 +439,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnLogout) btnLogout.addEventListener('click', () => doLogout(false));
   if (btnLogoutAll) {
-    btnLogoutAll.addEventListener('click', () => {
-      if (confirm('¿Cerrar todas las sesiones activas en todos los navegadores?')) {
+    btnLogoutAll.addEventListener('click', async () => {
+      const ok = await showConfirmModal({
+        title: 'Cerrar todas las sesiones',
+        message: '¿Cerrar todas las sesiones activas en todos los navegadores?',
+        confirmLabel: 'Cerrar sesiones',
+        danger: true,
+      });
+      if (ok) {
         doLogout(true);
       }
     });
@@ -352,7 +455,6 @@ document.addEventListener('DOMContentLoaded', () => {
   async function unlockApp() {
     loginModal.classList.remove('active');
     mainApp.classList.remove('hidden');
-    mainApp.style.display = 'flex';
     await loadSettings();
     initWorldMap();
     switchTab(activeTab);
@@ -362,17 +464,20 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (bridge.refreshApiSnapshot) {
       bridge.refreshApiSnapshot();
     }
+    if (refreshIntervalMs === 0) {
+      syncRealtimePolling(true);
+    }
     connectWebSocket();
   }
 
   verifyStoredSession();
 
   // =========================================================================
-  // NAVEGACION POR 4 PESTANAS UNIFICADAS
+  // NAVEGACION POR 6 PESTANAS UNIFICADAS
   // =========================================================================
   function switchTab(tabName) {
     const mapped = (tabName === 'flows' || tabName === 'api-traffic') ? 'traffic' : tabName;
-    const valid = ['overview', 'devices', 'traffic', 'logs', 'ai'];
+    const valid = ['overview', 'fleet', 'devices', 'traffic', 'logs', 'ai'];
     activeTab = valid.includes(mapped) ? mapped : 'overview';
     localStorage.setItem('mikrovigia_active_tab', activeTab);
 
@@ -388,6 +493,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (activeTab === 'overview' && worldMap) {
       setTimeout(() => worldMap.invalidateSize(), 120);
+    } else if (activeTab === 'fleet') {
+      if (typeof bridge.renderFleetOverviewTab === 'function') {
+        bridge.renderFleetOverviewTab();
+      }
     } else if (activeTab === 'devices') {
       renderDevicesTab();
     } else if (activeTab === 'traffic') {
@@ -401,6 +510,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
   }
+
+  bridge.switchTab = switchTab;
 
   mainTabsBar.addEventListener('click', (e) => {
     const btn = e.target.closest('.main-tab');
@@ -458,6 +569,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     ws.onopen = () => {
       updateConnectionBadge(true, 'En Vivo (WS)');
+      if (refreshIntervalMs === 0) {
+        syncRealtimePolling(true);
+      }
     };
 
     ws.onmessage = (evt) => {
@@ -495,8 +609,9 @@ document.addEventListener('DOMContentLoaded', () => {
           doLogout();
           return;
         }
+        if (msg.type !== 'log' || !msg.data) return;
         if (isStreamPaused) return;
-        const log = normalizeLog(msg);
+        const log = normalizeLog(msg.data);
         if (!log) return;
         if (seenLogIds.has(log.id)) return;
         seenLogIds.add(log.id);
@@ -522,7 +637,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     ws.onclose = () => {
       updateConnectionBadge(false, 'Reconectando...');
-      if (isAuthenticated) setTimeout(connectWebSocket, 3500);
+      if (isAuthenticated && !wsReconnectTimer) {
+        wsReconnectTimer = setTimeout(() => {
+          wsReconnectTimer = null;
+          if (isAuthenticated) connectWebSocket();
+        }, 3500);
+      }
     };
   }
 
@@ -781,14 +901,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // INVENTARIO DE EQUIPOS UNIFICADO (API DHCP/ARP/CONEXIONES + LOGS)
   // =========================================================================
-  function formatBytesShort(bytes) {
-    const n = Number(bytes) || 0;
-    if (n < 1024) return `${n} B`;
-    if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
-    if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
-    return `${(n / 1073741824).toFixed(2)} GB`;
-  }
-
   function buildDevicesInventory() {
     const map = new Map(); // key: IP -> device object
     const now = Date.now();
@@ -926,7 +1038,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const devices = Array.from(map.values()).map(dev => {
       const rid = dev.sourceRouterId || (bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'default');
       const aliasEntry = (dev.mac && lookupDeviceAlias(dev.mac, rid)) || lookupDeviceAlias(dev.ip, rid) || null;
-      const vendorInfo = typeof window.lookupMacVendor === 'function' ? window.lookupMacVendor(dev.mac) : { vendor: null, suggestedIcon: null };
+      const vendorInfo = lookupMacVendor(dev.mac);
       const iconKey = aliasEntry?.icon && DEVICE_ICONS[aliasEntry.icon]
         ? aliasEntry.icon
         : (dev.ip.endsWith('.1') ? 'router' : (vendorInfo.suggestedIcon && DEVICE_ICONS[vendorInfo.suggestedIcon] ? vendorInfo.suggestedIcon : 'generic'));
@@ -1023,7 +1135,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="device-metrics-row">
           <div class="device-stat-box">
             <span>Tráfico 24h</span>
-            <strong>${formatBytesShort(dev.bytes24h)}</strong>
+            <strong>${formatBytes(dev.bytes24h)}</strong>
           </div>
           <div class="device-stat-box ${dev.blocks > 0 ? 'danger' : ''}">
             <span>Bloqueos</span>
@@ -1035,7 +1147,7 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
         </div>
         ${totalTraffic > 0 ? `
-          <div class="wan-lan-bar-wrap" title="WAN: ${formatBytesShort(dev.wanBytes24h)} (${wanPct}%) · LAN: ${formatBytesShort(dev.lanBytes24h)} (${lanPct}%)">
+          <div class="wan-lan-bar-wrap" title="WAN: ${formatBytes(dev.wanBytes24h)} (${wanPct}%) · LAN: ${formatBytes(dev.lanBytes24h)} (${lanPct}%)">
             <div class="wan-lan-bar">
               <div class="wan-seg" data-pct="${wanPct}"></div>
               <div class="lan-seg" data-pct="${lanPct}"></div>
@@ -1123,7 +1235,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `<tr>
                   <td>${escapeHtmlSafe((c.protocol || '').toUpperCase())}</td>
                   <td class="mono">${isOut ? '→' : '←'} ${escapeHtmlSafe(peer)}</td>
-                  <td>${formatBytesShort(c.totalBytes)}</td>
+                  <td>${formatBytes(c.totalBytes)}</td>
                   <td>${escapeHtmlSafe(c.tcpState || '-')}</td>
                 </tr>`;
               }).join('')}
@@ -1164,7 +1276,7 @@ document.addEventListener('DOMContentLoaded', () => {
           MAC: ${escapeHtmlSafe(dev.mac || 'No disponible')}${dev.vendor ? ' (' + escapeHtmlSafe(dev.vendor) + ')' : ''}<br/>
           Hostname: ${escapeHtmlSafe(dev.hostname || '--')}<br/>
           DHCP: ${escapeHtmlSafe(dhcpInfoStr)}<br/>
-          Tráfico 24h: ${formatBytesShort(dev.bytes24h)} (WAN: ${formatBytesShort(dev.wanBytes24h)} · LAN: ${formatBytesShort(dev.lanBytes24h)})
+          Tráfico 24h: ${formatBytes(dev.bytes24h)} (WAN: ${formatBytes(dev.wanBytes24h)} · LAN: ${formatBytes(dev.lanBytes24h)})
         </div>
         ${totalTraffic > 0 ? `
           <div class="wan-lan-bar-wrap mv-mt-6">
@@ -1468,8 +1580,6 @@ document.addEventListener('DOMContentLoaded', () => {
     updateTopAttackers();
   }
 
-  let geoRefreshTimer = null;
-
   function updateTopAttackers() {
     const attackers = {};
     for (const log of getScopedLogs()) {
@@ -1572,9 +1682,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const copyBtn = e.target.closest('.btn-copy-ip');
     if (copyBtn) {
       e.stopPropagation();
-      navigator.clipboard.writeText(copyBtn.getAttribute('data-ip')).then(() => {
-        copyBtn.textContent = '✅';
-        setTimeout(() => { copyBtn.textContent = '📋'; }, 1400);
+      copyToClipboard(copyBtn.getAttribute('data-ip'), null).then((copied) => {
+        if (copied) {
+          copyBtn.textContent = '✅';
+          setTimeout(() => { copyBtn.textContent = '📋'; }, 1400);
+        }
       });
       return;
     }
@@ -1588,9 +1700,11 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       const cmd = `/ip firewall address-list add list=blacklist address=${ip} comment="MikroVigia-Block"`;
-      navigator.clipboard.writeText(cmd).then(() => {
-        mkBtn.textContent = '✅';
-        setTimeout(() => { mkBtn.textContent = '🛡️'; }, 1400);
+      copyToClipboard(cmd, null).then((copied) => {
+        if (copied) {
+          mkBtn.textContent = '✅';
+          setTimeout(() => { mkBtn.textContent = '🛡️'; }, 1400);
+        }
       });
       return;
     }
@@ -2048,9 +2162,11 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
   });
 
   btnCopyScript.addEventListener('click', () => {
-    navigator.clipboard.writeText(scriptSnippet.textContent).then(() => {
-      btnCopyScript.textContent = '¡Copiado!';
-      setTimeout(() => { btnCopyScript.textContent = 'Copiar Comandos'; }, 1800);
+    copyToClipboard(scriptSnippet.textContent, null).then((copied) => {
+      if (copied) {
+        btnCopyScript.textContent = '¡Copiado!';
+        setTimeout(() => { btnCopyScript.textContent = 'Copiar Comandos'; }, 1800);
+      }
     });
   });
 
@@ -2104,7 +2220,13 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
   });
 
   btnClearLogs.addEventListener('click', async () => {
-    if (!confirm('¿Vaciar los logs del panel actual? El histórico en MongoDB se mantiene intacto.')) return;
+    const ok = await showConfirmModal({
+      title: 'Vaciar panel de logs',
+      message: '¿Vaciar los logs del panel actual? El histórico en MongoDB se mantiene intacto.',
+      confirmLabel: 'Vaciar panel',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all';
       const res = await apiFetch('/api/logs/clear', {
@@ -2170,6 +2292,8 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     getScopedLogs,
     formatTimestamp,
   });
+
+  initHistoryExplorer({ formatTimestamp });
 
   initApiV2();
   initVisualizations();

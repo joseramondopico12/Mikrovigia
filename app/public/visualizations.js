@@ -1,5 +1,5 @@
 import { sharedState, bridge } from './state.js';
-import { applyDynamicWidths } from './utils.js';
+import { applyDynamicWidths, escapeHtml as esc, formatBytes, formatBps } from './utils.js';
 
 export function initVisualizations() {
   let latestSnapshot = null;
@@ -34,31 +34,6 @@ export function initVisualizations() {
     const g = parseInt(clean.slice(2, 4), 16);
     const b = parseInt(clean.slice(4, 6), 16);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-
-  function esc(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  function formatBytes(bytes) {
-    const n = Number(bytes) || 0;
-    if (n < 1024) return `${n} B`;
-    if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
-    if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
-    return `${(n / 1073741824).toFixed(2)} GB`;
-  }
-
-  function formatBps(bps) {
-    const n = Number(bps) || 0;
-    if (n < 1000) return `${Math.round(n)} bps`;
-    if (n < 1e6) return `${(n / 1000).toFixed(1)} Kbps`;
-    if (n < 1e9) return `${(n / 1e6).toFixed(2)} Mbps`;
-    return `${(n / 1e9).toFixed(2)} Gbps`;
   }
 
   function formatCompactBps(bps) {

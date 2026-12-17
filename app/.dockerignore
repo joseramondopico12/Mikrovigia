@@ -1,0 +1,12 @@
+.env
+.env.*
+node_modules
+data/
+test/
+scripts/
+eslint.config.mjs
+.git
+.gitignore
+*.log
+*.md
+coverage/

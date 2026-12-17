@@ -5,11 +5,38 @@ const MikroTikManager = require('../mikrotik-manager');
 const { validateMikroTikTarget, asQueryString, auditLog } = require('../security');
 const {
   createRateLimiter,
+  hasNetworkScope,
   redactSnapshotForStatsScope,
+  redactDeviceTrafficForStatsScope,
   sanitizeNetworkError,
 } = require('../middleware/auth');
+const {
+  ARCHIVE_RANGES,
+  mergeDbAndLiveBuckets,
+  aggregateFleetBuckets,
+  downsampleArchiveBuckets,
+  computeArchiveSummary,
+} = require('../metrics-archive');
 
 const MAX_ROUTERS = 50;
+const VALID_TLS_MODES = new Set(['tofu', 'strict', 'pin', 'insecure']);
+
+function validateRouterPayloadFields(body) {
+  if (!body || typeof body !== 'object') return null;
+  if (body.pollIntervalMs !== undefined && body.pollIntervalMs !== null && body.pollIntervalMs !== '') {
+    const interval = Number(body.pollIntervalMs);
+    if (!Number.isFinite(interval) || interval < 1000 || interval > 3600000) {
+      return 'El intervalo de polling (pollIntervalMs) debe estar entre 1000 y 3600000 ms.';
+    }
+  }
+  if (body.tlsVerifyMode !== undefined && body.tlsVerifyMode !== null && body.tlsVerifyMode !== '') {
+    const mode = String(body.tlsVerifyMode).trim().toLowerCase();
+    if (!VALID_TLS_MODES.has(mode)) {
+      return 'Modo de verificacion TLS invalido (usa tofu, strict, pin o insecure).';
+    }
+  }
+  return null;
+}
 
 function aggregateMetricsBuckets(dbDocs) {
   const buckets = new Map();
@@ -61,6 +88,8 @@ function createMikroTikRouter({
   broadcastWs,
   getMikrotikConfigCollection,
   getMetricsHistoryCollection,
+  getMetricsArchiveCollection = () => null,
+  metricsArchive = null,
   getDeviceTrafficCollection,
   ensure24hWindow,
 }) {
@@ -71,11 +100,15 @@ function createMikroTikRouter({
     max: 15,
     message: 'Demasiadas pruebas de conexion. Espera un minuto.',
   });
+  const refreshRateLimiter = createRateLimiter({
+    windowMs: 60000,
+    max: 30,
+    message: 'Demasiadas actualizaciones manuales. Espera un momento.',
+  });
 
   router.get('/mikrotik/routers', (req, res) => {
     res.json({
       success: true,
-      ok: true,
       defaultRouterId: mikrotikManager.getDefaultRouterId(),
       routers: mikrotikManager.listRouters(),
     });
@@ -83,21 +116,28 @@ function createMikroTikRouter({
 
   router.get('/mikrotik/fleet', (req, res) => {
     const fleet = redactSnapshotForStatsScope(mikrotikManager.getFleetSnapshot(), req.auth);
-    res.json({ success: true, ok: true, ...fleet });
+    res.json({ success: true, ...fleet });
   });
 
   router.post('/mikrotik/routers', requireAdminAuth, async (req, res) => {
     try {
       if (mikrotikManager.services.size >= MAX_ROUTERS) {
-        return res.status(400).json({ success: false, ok: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
+        return res.status(400).json({ success: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
       }
       const body = req.body || {};
+      if (body.overviewInterfaces !== undefined && !Array.isArray(body.overviewInterfaces) && typeof body.overviewInterfaces !== 'string') {
+        return res.status(400).json({ success: false, error: 'El campo "overviewInterfaces" debe ser una lista o cadena separada por comas.' });
+      }
+      const fieldError = validateRouterPayloadFields(body);
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
       const useTls = body.useTls !== undefined ? Boolean(body.useTls) : true;
       const host = typeof body.host === 'string' ? body.host.trim().slice(0, 120) : '';
       const port = Number(body.port) || (useTls ? 8729 : 8728);
       const targetCheck = validateMikroTikTarget(host, port);
       if (!targetCheck.valid) {
-        return res.status(400).json({ success: false, ok: false, error: targetCheck.error });
+        return res.status(400).json({ success: false, error: targetCheck.error });
       }
       const id = mikrotikManager.services.size === 0 ? 'default' : MikroTikManager.generateId();
       const svc = mikrotikManager.upsertRouter(id, { ...body, host: targetCheck.host, port: targetCheck.port, useTls, enabled: body.enabled !== false });
@@ -117,14 +157,13 @@ function createMikroTikRouter({
       });
       res.status(201).json({
         success: true,
-        ok: true,
         router: mikrotikManager.getRouterSummary(svc),
         defaultRouterId: mikrotikManager.getDefaultRouterId(),
         routers: mikrotikManager.listRouters(),
       });
     } catch (err) {
       console.error('[MikroTik] Error creando router:', err.message);
-      res.status(500).json({ success: false, ok: false, error: 'Error interno al guardar el router.' });
+      res.status(500).json({ success: false, error: 'Error interno al guardar el router.' });
     }
   });
 
@@ -132,14 +171,21 @@ function createMikroTikRouter({
     try {
       const id = asQueryString(req.params.id, 64);
       if (!id || !mikrotikManager.services.has(id)) {
-        return res.status(404).json({ success: false, ok: false, error: 'Router no encontrado.' });
+        return res.status(404).json({ success: false, error: 'Router no encontrado.' });
       }
       const body = req.body || {};
+      if (body.overviewInterfaces !== undefined && !Array.isArray(body.overviewInterfaces) && typeof body.overviewInterfaces !== 'string') {
+        return res.status(400).json({ success: false, error: 'El campo "overviewInterfaces" debe ser una lista o cadena separada por comas.' });
+      }
+      const fieldError = validateRouterPayloadFields(body);
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
       let svc;
       try {
         svc = mikrotikManager.upsertRouter(id, body);
       } catch (valErr) {
-        return res.status(400).json({ success: false, ok: false, error: valErr.message });
+        return res.status(400).json({ success: false, error: valErr.message });
       }
       const mikrotikConfigCollection = getMikrotikConfigCollection();
       if (mikrotikConfigCollection) {
@@ -157,14 +203,13 @@ function createMikroTikRouter({
       });
       res.json({
         success: true,
-        ok: true,
         router: mikrotikManager.getRouterSummary(svc),
         defaultRouterId: mikrotikManager.getDefaultRouterId(),
         routers: mikrotikManager.listRouters(),
       });
     } catch (err) {
       console.error('[MikroTik] Error actualizando router:', err.message);
-      res.status(500).json({ success: false, ok: false, error: 'Error interno al actualizar el router.' });
+      res.status(500).json({ success: false, error: 'Error interno al actualizar el router.' });
     }
   });
 
@@ -172,7 +217,7 @@ function createMikroTikRouter({
     try {
       const id = asQueryString(req.params.id, 64);
       if (!id || !mikrotikManager.services.has(id)) {
-        return res.status(404).json({ success: false, ok: false, error: 'Router no encontrado.' });
+        return res.status(404).json({ success: false, error: 'Router no encontrado.' });
       }
       mikrotikManager.deleteRouter(id);
       const mikrotikConfigCollection = getMikrotikConfigCollection();
@@ -187,23 +232,33 @@ function createMikroTikRouter({
       });
       res.json({
         success: true,
-        ok: true,
         defaultRouterId: mikrotikManager.getDefaultRouterId(),
         routers: mikrotikManager.listRouters(),
       });
     } catch (err) {
       console.error('[MikroTik] Error eliminando router:', err.message);
-      res.status(500).json({ success: false, ok: false, error: 'Error interno al eliminar el router.' });
+      res.status(500).json({ success: false, error: 'Error interno al eliminar el router.' });
     }
   });
 
   router.post('/mikrotik/routers/:id/test', requireAdminAuth, testRateLimiter, async (req, res) => {
     try {
       const id = asQueryString(req.params.id, 64);
-      const result = await mikrotikManager.testConnection(req.body || {}, id || null);
-      res.json({ success: Boolean(result?.ok ?? true), ...result });
+      if (!id || !mikrotikManager.services.has(id)) {
+        return res.status(404).json({ success: false, error: 'Router no encontrado.' });
+      }
+      const fieldError = validateRouterPayloadFields(req.body || {});
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
+      const result = await mikrotikManager.testConnection(req.body || {}, id);
+      res.json({
+        success: Boolean(result?.ok ?? true),
+        system: result?.system || null,
+        tlsFingerprint: result?.tlsFingerprint || null,
+      });
     } catch (err) {
-      res.status(400).json({ success: false, ok: false, error: sanitizeNetworkError(err) });
+      res.status(400).json({ success: false, error: sanitizeNetworkError(err) });
     }
   });
 
@@ -227,6 +282,7 @@ function createMikroTikRouter({
       hasCaCert: false,
       wanInterfaces: ['ether1', 'pppoe-out1'],
       monitoredInterfaces: [],
+      overviewInterfaces: [],
       pollIntervalMs: 5000,
       enabled: true,
     });
@@ -235,20 +291,33 @@ function createMikroTikRouter({
   router.post('/mikrotik/config', requireAdminAuth, async (req, res) => {
     try {
       const body = req.body || {};
+      if (body.overviewInterfaces !== undefined && !Array.isArray(body.overviewInterfaces) && typeof body.overviewInterfaces !== 'string') {
+        return res.status(400).json({ success: false, error: 'El campo "overviewInterfaces" debe ser una lista o cadena separada por comas.' });
+      }
+      const fieldError = validateRouterPayloadFields(body);
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
       const targetId = asQueryString(body.routerId || body.id, 64) || mikrotikManager.getDefaultRouterId() || 'default';
+      if (targetId.toLowerCase() === 'all' || targetId === '__new__') {
+        return res.status(400).json({ success: false, error: 'El identificador de router "all" esta reservado.' });
+      }
+      if (!mikrotikManager.services.has(targetId) && mikrotikManager.services.size >= MAX_ROUTERS) {
+        return res.status(400).json({ success: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
+      }
       if (body.host !== undefined && String(body.host).trim()) {
         const useTls = body.useTls !== undefined ? Boolean(body.useTls) : true;
         const port = Number(body.port) || (useTls ? 8729 : 8728);
         const targetCheck = validateMikroTikTarget(String(body.host).trim(), port);
         if (!targetCheck.valid) {
-          return res.status(400).json({ success: false, ok: false, error: targetCheck.error });
+          return res.status(400).json({ success: false, error: targetCheck.error });
         }
       }
       let svc;
       try {
         svc = mikrotikManager.upsertRouter(targetId, body);
       } catch (valErr) {
-        return res.status(400).json({ success: false, ok: false, error: valErr.message });
+        return res.status(400).json({ success: false, error: valErr.message });
       }
       const mikrotikConfigCollection = getMikrotikConfigCollection();
       if (mikrotikConfigCollection) {
@@ -259,21 +328,32 @@ function createMikroTikRouter({
         );
       }
       auditLog('router_updated', { routerId: svc.config.id, via: 'config' });
-      res.json({ success: true, ok: true, config: svc.getPublicConfig() });
+      res.json({ success: true, config: svc.getPublicConfig() });
     } catch (err) {
       console.error('[MikroTik] Error en /api/mikrotik/config:', err.message);
-      res.status(500).json({ success: false, ok: false, error: 'Error interno al guardar la configuracion.' });
+      res.status(500).json({ success: false, error: 'Error interno al guardar la configuracion.' });
     }
   });
 
   router.post('/mikrotik/test', requireAdminAuth, testRateLimiter, async (req, res) => {
     try {
       const body = req.body || {};
+      if (body.overviewInterfaces !== undefined && !Array.isArray(body.overviewInterfaces) && typeof body.overviewInterfaces !== 'string') {
+        return res.status(400).json({ success: false, error: 'El campo "overviewInterfaces" debe ser una lista o cadena separada por comas.' });
+      }
+      const fieldError = validateRouterPayloadFields(body);
+      if (fieldError) {
+        return res.status(400).json({ success: false, error: fieldError });
+      }
       const targetId = asQueryString(body.routerId, 64) || null;
       const result = await mikrotikManager.testConnection(body, targetId);
-      res.json({ success: Boolean(result?.ok ?? true), ...result });
+      res.json({
+        success: Boolean(result?.ok ?? true),
+        system: result?.system || null,
+        tlsFingerprint: result?.tlsFingerprint || null,
+      });
     } catch (err) {
-      res.status(400).json({ success: false, ok: false, error: sanitizeNetworkError(err) });
+      res.status(400).json({ success: false, error: sanitizeNetworkError(err) });
     }
   });
 
@@ -292,6 +372,9 @@ function createMikroTikRouter({
         '24h': 24 * 60 * 60 * 1000,
       };
       const rangeKey = asQueryString(req.query.range, 16);
+      if (req.query.range !== undefined && rangeKey !== '' && !rangeMap[rangeKey]) {
+        return res.status(400).json({ success: false, error: 'Parametro "range" invalido (usa 15m, 1h, 6h o 24h).' });
+      }
       const range = rangeMap[rangeKey] ? rangeKey : '15m';
       const rangeMs = rangeMap[range];
       const iface = asQueryString(req.query.iface, 64) || 'all';
@@ -385,7 +468,11 @@ function createMikroTikRouter({
     }
     try {
       const windowStart = await ensure24hWindow();
-      const range = asQueryString(req.query.range, 16) === 'total' ? 'total' : '24h';
+      const rawRange = asQueryString(req.query.range, 16);
+      if (req.query.range !== undefined && rawRange !== '' && rawRange !== '24h' && rawRange !== 'total') {
+        return res.status(400).json({ success: false, error: 'Parametro "range" invalido (usa 24h o total).' });
+      }
+      const range = rawRange === 'total' ? 'total' : '24h';
       const rawRouterId = asQueryString(req.query.routerId, 64);
       const routerId = rawRouterId || mikrotikManager.getDefaultRouterId();
       const sortField = range === 'total' ? 'bytesTotal' : 'bytes24h';
@@ -412,7 +499,11 @@ function createMikroTikRouter({
         };
       });
 
-      res.json({ success: true, range, routerId, windowStart, devices });
+      const payload = redactDeviceTrafficForStatsScope(
+        { success: true, range, routerId, windowStart, devices },
+        req.auth
+      );
+      res.json(payload);
     } catch (_) {
       res.status(500).json({ success: false, error: 'Error al consultar trafico por equipo.' });
     }
@@ -424,7 +515,11 @@ function createMikroTikRouter({
       return res.status(503).json({ success: false, error: 'Base de datos no disponible.' });
     }
     try {
-      const scope = req.body?.scope === 'all' ? 'all' : '24h';
+      const rawScope = req.body?.scope;
+      if (rawScope !== undefined && rawScope !== '24h' && rawScope !== 'all') {
+        return res.status(400).json({ success: false, error: 'Parametro "scope" invalido (usa 24h o all).' });
+      }
+      const scope = rawScope === 'all' ? 'all' : '24h';
       const routerId = typeof req.body?.routerId === 'string' ? req.body.routerId.trim() : '';
       const filter = buildDeviceTrafficFilter(routerId);
       const now = new Date();
@@ -445,6 +540,129 @@ function createMikroTikRouter({
       res.json({ success: true, scope, windowStart: now });
     } catch (_) {
       res.status(500).json({ success: false, error: 'Error al reiniciar contadores.' });
+    }
+  });
+
+  router.get('/mikrotik/archive', async (req, res) => {
+    try {
+      const rawRouterId = asQueryString(req.query.routerId, 64);
+      const routerId = rawRouterId || 'all';
+      const rangeKey = asQueryString(req.query.range, 16);
+      const fromRaw = asQueryString(req.query.from, 40);
+      const toRaw = asQueryString(req.query.to, 40);
+
+      if (rangeKey && !ARCHIVE_RANGES[rangeKey]) {
+        return res.status(400).json({
+          success: false,
+          error: 'Parametro "range" invalido (usa 6h, 12h, 24h, 48h, 3d, 7d, 15d, 30d, 60d, 90d o 6m).',
+        });
+      }
+
+      const now = Date.now();
+      let fromMs;
+      let toMs;
+
+      if (fromRaw || toRaw) {
+        toMs = toRaw ? Date.parse(toRaw) : now;
+        fromMs = fromRaw ? Date.parse(fromRaw) : (toMs - (ARCHIVE_RANGES[rangeKey || '24h']));
+        if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) {
+          return res.status(400).json({ success: false, error: 'Parametros "from" / "to" con fecha invalida.' });
+        }
+        if (fromMs > toMs) {
+          return res.status(400).json({ success: false, error: 'La fecha "from" no puede ser posterior a "to".' });
+        }
+        if (toMs - fromMs > 186 * 86400000) {
+          return res.status(400).json({ success: false, error: 'El rango maximo de consulta es de 6 meses (186 dias).' });
+        }
+      } else {
+        const rangeMs = ARCHIVE_RANGES[rangeKey || '24h'];
+        toMs = now;
+        fromMs = now - rangeMs;
+      }
+
+      let dbDocs = [];
+      const col = typeof getMetricsArchiveCollection === 'function' ? getMetricsArchiveCollection() : null;
+      if (col) {
+        const dbFilter = { bucketTs: { $gte: fromMs, $lte: toMs } };
+        if (routerId !== 'all') {
+          dbFilter.routerId = routerId;
+        }
+        dbDocs = await col
+          .find(dbFilter)
+          .sort({ bucketTs: 1 })
+          .limit(200000)
+          .toArray();
+      }
+
+      const liveDocs = metricsArchive ? metricsArchive.getLiveBuckets(routerId, fromMs, toMs) : [];
+      const merged = mergeDbAndLiveBuckets(dbDocs, liveDocs);
+      const prepared = routerId === 'all' ? aggregateFleetBuckets(merged) : merged;
+
+      const summary = computeArchiveSummary(prepared);
+      const points = downsampleArchiveBuckets(prepared, 320);
+
+      const allowNetworkDetails = hasNetworkScope(req.auth);
+      const safePoints = allowNetworkDetails
+        ? points
+        : points.map((p) => ({ ...p, wanIp: null, wanIps: [] }));
+      const safeSummary = allowNetworkDetails
+        ? summary
+        : { ...summary, wanIps: [] };
+
+      res.json({
+        success: true,
+        routerId,
+        from: new Date(fromMs).toISOString(),
+        to: new Date(toMs).toISOString(),
+        bucketMinutes: 15,
+        retentionDays: metricsArchive ? metricsArchive.retentionDays : 180,
+        totalBuckets: prepared.length,
+        summary: safeSummary,
+        points: safePoints,
+      });
+    } catch (_) {
+      res.status(500).json({ success: false, error: 'Error al consultar el historico de metricas.' });
+    }
+  });
+
+  router.get('/mikrotik/realtime', (req, res) => {
+    const enabled = mikrotikManager.isRealtimeMode();
+    res.json({
+      success: true,
+      realtime: enabled,
+      intervalMs: enabled ? 1000 : null,
+    });
+  });
+
+  router.post('/mikrotik/realtime', requireAdminAuth, (req, res) => {
+    if (typeof req.body?.enabled !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        error: 'El campo "enabled" debe ser booleano (true o false).',
+      });
+    }
+    const active = mikrotikManager.setRealtimeMode(req.body.enabled);
+    res.json({
+      success: true,
+      realtime: active,
+      intervalMs: active ? 1000 : null,
+    });
+  });
+
+  router.post('/mikrotik/refresh', requireAdminAuth, refreshRateLimiter, async (req, res) => {
+    try {
+      const routerId = asQueryString(req.body?.routerId, 64) || 'all';
+      const result = await mikrotikManager.pollNow(routerId);
+      if (routerId !== 'all' && !result.found) {
+        return res.status(404).json({ success: false, error: 'Router no encontrado.' });
+      }
+      res.json({
+        success: true,
+        routerId,
+        polled: result.polled,
+      });
+    } catch (_) {
+      res.status(500).json({ success: false, error: 'Error al actualizar datos desde RouterOS.' });
     }
   });
 

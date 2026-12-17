@@ -26,6 +26,7 @@ const { createSystemRouter } = require('./lib/routes/system-routes');
 const { createLogsRouter } = require('./lib/routes/logs-routes');
 const { createMikroTikRouter } = require('./lib/routes/mikrotik-routes');
 const { createAiRouter } = require('./lib/routes/ai-routes');
+const { MetricsArchiveAggregator } = require('./lib/metrics-archive');
 
 const CSP_POLICY = [
   "default-src 'self'",
@@ -87,7 +88,12 @@ function createApp(options = {}) {
   }
 
   const app = express();
-  app.set('trust proxy', 1);
+  const rawTrustProxy = env.TRUST_PROXY !== undefined ? String(env.TRUST_PROXY).trim() : 'loopback, linklocal, uniquelocal';
+  let trustProxyVal = rawTrustProxy;
+  if (rawTrustProxy === 'false' || rawTrustProxy === '0' || rawTrustProxy === '') trustProxyVal = false;
+  else if (rawTrustProxy === 'true') trustProxyVal = true;
+  else if (/^\d+$/.test(rawTrustProxy)) trustProxyVal = Number(rawTrustProxy);
+  app.set('trust proxy', trustProxyVal);
   app.disable('x-powered-by');
   const server = http.createServer(app);
   const wss = new WebSocket.Server({ server, path: '/ws/logs', maxPayload: 64 * 1024 });
@@ -100,9 +106,11 @@ function createApp(options = {}) {
     apiTokens: options.apiTokensCollection || null,
     deviceTraffic: options.deviceTrafficCollection || null,
     metricsHistory: options.metricsHistoryCollection || null,
+    metricsArchive: options.metricsArchiveCollection || null,
     authSessions: options.authSessionsCollection || null,
     loginLockouts: options.loginLockoutsCollection || null,
     aiReports: options.aiReportsCollection || null,
+    apiKeyFailures: options.apiKeyFailuresCollection || null,
   };
 
   try {
@@ -111,9 +119,12 @@ function createApp(options = {}) {
     console.warn('No se pudo crear DATA_DIR:', e.message);
   }
 
-  const DEFAULT_HOME_LAT = Number.isFinite(parseFloat(env.HOME_LAT)) ? parseFloat(env.HOME_LAT) : 40.4168;
-  const DEFAULT_HOME_LNG = Number.isFinite(parseFloat(env.HOME_LNG)) ? parseFloat(env.HOME_LNG) : -3.7038;
-  const DEFAULT_HOME_LABEL = (env.HOME_LABEL || 'Mi Router').trim().slice(0, 40) || 'Mi Router';
+  const rawHomeLat = env.HOME_LAT !== undefined && env.HOME_LAT !== '' ? env.HOME_LAT : env.MIKROVIGIA_HOME_LAT;
+  const rawHomeLng = env.HOME_LNG !== undefined && env.HOME_LNG !== '' ? env.HOME_LNG : env.MIKROVIGIA_HOME_LNG;
+  const rawHomeLabel = env.HOME_LABEL || env.MIKROVIGIA_HOME_LABEL || 'Mi Router';
+  const DEFAULT_HOME_LAT = Number.isFinite(parseFloat(rawHomeLat)) ? parseFloat(rawHomeLat) : 40.4168;
+  const DEFAULT_HOME_LNG = Number.isFinite(parseFloat(rawHomeLng)) ? parseFloat(rawHomeLng) : -3.7038;
+  const DEFAULT_HOME_LABEL = String(rawHomeLabel).trim().slice(0, 40) || 'Mi Router';
 
   let appSettings = {
     homeCoords: {
@@ -183,6 +194,7 @@ function createApp(options = {}) {
     getApiTokensCollection: () => collections.apiTokens,
     getSessionsCollection: () => collections.authSessions,
     getLoginAttemptsCollection: () => collections.loginLockouts,
+    getApiKeyFailuresCollection: () => collections.apiKeyFailures,
   });
 
   const isAllowedTlsHost = createTlsAskValidator({
@@ -311,6 +323,17 @@ function createApp(options = {}) {
     ws.sessionToken = token;
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
+    ws.on('close', () => {
+      let hasOpenClients = false;
+      wss.clients.forEach((client) => {
+        if (client !== ws && client.readyState === WebSocket.OPEN) {
+          hasOpenClients = true;
+        }
+      });
+      if (!hasOpenClients && mikrotikManager.isRealtimeMode()) {
+        mikrotikManager.setRealtimeMode(false);
+      }
+    });
   });
 
   function broadcastWs(payloadObj) {
@@ -326,7 +349,7 @@ function createApp(options = {}) {
   }
 
   function broadcastLog(logObj) {
-    broadcastWs(logObj);
+    broadcastWs({ type: 'log', data: logObj });
   }
 
   async function ensure24hWindow() {
@@ -433,11 +456,23 @@ function createApp(options = {}) {
     }
   });
 
+  const rawArchiveDays = Number(env.METRICS_ARCHIVE_DAYS);
+  const archiveRetentionDays = Number.isFinite(rawArchiveDays)
+    ? Math.max(1, Math.min(365, Math.round(rawArchiveDays)))
+    : 180;
+  const metricsArchive = new MetricsArchiveAggregator({
+    getCollection: () => collections.metricsArchive,
+    retentionDays: archiveRetentionDays,
+  });
+
   mikrotikManager.setOnMetricsSample(async (sample) => {
-    if (!collections.metricsHistory || !sample) return;
+    if (!sample) return;
+    metricsArchive.ingest(sample).catch(() => {});
+    if (!collections.metricsHistory) return;
     try {
+      const { archiveInterfaces: _ai, health: _h, wanIp: _w, devicesCount: _dc, routerName: _rn, ...lightSample } = sample;
       await collections.metricsHistory.insertOne({
-        ...sample,
+        ...lightSample,
         routerId: sample.routerId || 'default',
         createdAt: new Date(sample.ts || Date.now()),
       });
@@ -541,6 +576,8 @@ function createApp(options = {}) {
     broadcastWs,
     getMikrotikConfigCollection: () => collections.mikrotikConfig,
     getMetricsHistoryCollection: () => collections.metricsHistory,
+    getMetricsArchiveCollection: () => collections.metricsArchive,
+    metricsArchive,
     getDeviceTrafficCollection: () => collections.deviceTraffic,
     ensure24hWindow,
   }));
@@ -558,6 +595,8 @@ function createApp(options = {}) {
     collections,
     mikrotikManager,
     aiReportService,
+    metricsArchive,
+    archiveRetentionDays,
     ensure24hWindow,
     stopTimers: () => {
       authCtx.stopTimers();
@@ -569,7 +608,7 @@ function createApp(options = {}) {
 
 if (require.main === module) {
   const PORT = process.env.PORT || 8080;
-  const MONGO_URL = process.env.MONGO_URL || 'mongodb://mikrovigia-db:27017/mikrovigia';
+  const MONGO_URL = process.env.MONGO_URL || process.env.MONGO_MIKROVIGIA_URL || 'mongodb://mikrovigia-db:27017/mikrovigia';
 
   if (
     process.env.ALLOW_UNAUTHENTICATED_MONGO !== 'true' &&
@@ -587,7 +626,7 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  const { server, wss, authCtx, collections, mikrotikManager, stopTimers } = ctx;
+  const { server, wss, authCtx, collections, mikrotikManager, archiveRetentionDays, stopTimers } = ctx;
   const ENV_USE_TLS = String(process.env.MIKROTIK_TLS || 'true').toLowerCase() === 'true';
   const ENV_FALLBACK_ROUTER = process.env.MIKROTIK_HOST
     ? {
@@ -625,9 +664,11 @@ if (require.main === module) {
     collections.apiTokens = db.collection('api_tokens');
     collections.deviceTraffic = db.collection('device_traffic_stats');
     collections.metricsHistory = db.collection('metrics_history');
+    collections.metricsArchive = db.collection('metrics_archive');
     collections.authSessions = db.collection('auth_sessions');
     collections.loginLockouts = db.collection('login_lockouts');
     collections.aiReports = db.collection('ai_reports');
+    collections.apiKeyFailures = db.collection('api_key_failures');
     console.log('Conectado a MongoDB correctamente.');
 
     collections.logs.createIndex({ createdAt: 1 }, { expireAfterSeconds: 7776000 }).catch(() => {});
@@ -636,11 +677,14 @@ if (require.main === module) {
     collections.apiTokens.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
     collections.metricsHistory.createIndex({ createdAt: 1 }, { expireAfterSeconds: 172800 }).catch(() => {});
     collections.metricsHistory.createIndex({ routerId: 1, createdAt: -1 }).catch(() => {});
+    collections.metricsArchive.createIndex({ createdAt: 1 }, { expireAfterSeconds: archiveRetentionDays * 86400 }).catch(() => {});
+    collections.metricsArchive.createIndex({ routerId: 1, bucketTs: 1 }).catch(() => {});
     collections.deviceTraffic.createIndex({ routerId: 1, bytes24h: -1 }).catch(() => {});
     collections.deviceTraffic.createIndex({ routerId: 1, bytesTotal: -1 }).catch(() => {});
     collections.authSessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
     collections.authSessions.createIndex({ tokenHash: 1 }, { unique: true }).catch(() => {});
     collections.loginLockouts.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
+    collections.apiKeyFailures.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 3600 }).catch(() => {});
     collections.geoip.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 604800 }).catch(() => {});
     collections.geoip.createIndex({ ip: 1 }, { unique: true }).catch(() => {});
     collections.aiReports.createIndex({ createdAt: 1 }, { expireAfterSeconds: 15552000 }).catch(() => {});

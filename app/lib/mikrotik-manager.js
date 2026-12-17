@@ -7,8 +7,8 @@ function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar'
     routerName,
     enabled: true,
     host: '',
-    port: 8728,
-    useTls: false,
+    port: 8729,
+    useTls: true,
     status: 'unconfigured',
     lastError: null,
     lastUpdated: null,
@@ -24,6 +24,7 @@ function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar'
     interfaces: [],
     interfaceEvents: [],
     monitoredInterfaces: [],
+    overviewInterfaces: [],
     summary: {
       internetBytes: 0,
       internalBytes: 0,
@@ -73,6 +74,20 @@ class MikroTikManager {
     this._onFleetChange = null;
     this._onConfigAutoUpdate = null;
     this._onCriticalEvent = null;
+    this._realtimeMode = false;
+  }
+
+  isRealtimeMode() {
+    return this._realtimeMode;
+  }
+
+  setRealtimeMode(enabled) {
+    const next = Boolean(enabled);
+    this._realtimeMode = next;
+    for (const svc of this.services.values()) {
+      svc.setRealtimeMode(next);
+    }
+    return next;
   }
 
   static generateId() {
@@ -139,6 +154,7 @@ class MikroTikManager {
         const id = String(doc.id || doc._id || MikroTikManager.generateId()).trim();
         const svc = new MikroTikService({ ...doc, id });
         this._wireServiceCallbacks(svc);
+        if (this._realtimeMode) svc.setRealtimeMode(true);
         this.services.set(id, svc);
         if (svc.config.host && svc.config.enabled !== false) {
           svc.startPolling(index * 600);
@@ -149,6 +165,7 @@ class MikroTikManager {
     } else if (envFallback && envFallback.host) {
       const svc = new MikroTikService({ ...envFallback, id: 'default' });
       this._wireServiceCallbacks(svc);
+      if (this._realtimeMode) svc.setRealtimeMode(true);
       this.services.set('default', svc);
       if (svc.config.enabled !== false) {
         svc.startPolling(0);
@@ -188,11 +205,13 @@ class MikroTikManager {
 
     const totalMem = Number(sys?.['total-memory']) || 0;
     const freeMem = Number(sys?.['free-memory']) || 0;
-    const memUsedPct = totalMem > 0 ? Math.round(((totalMem - freeMem) / totalMem) * 100) : null;
+    const memUsedBytes = totalMem > 0 ? Math.max(0, totalMem - freeMem) : 0;
+    const memUsedPct = totalMem > 0 ? Math.round((memUsedBytes / totalMem) * 100) : null;
 
     const totalDisk = Number(sys?.['total-hdd-space']) || 0;
     const freeDisk = Number(sys?.['free-hdd-space']) || 0;
-    const diskUsedPct = totalDisk > 0 ? Math.round(((totalDisk - freeDisk) / totalDisk) * 100) : null;
+    const diskUsedBytes = totalDisk > 0 ? Math.max(0, totalDisk - freeDisk) : 0;
+    const diskUsedPct = totalDisk > 0 ? Math.round((diskUsedBytes / totalDisk) * 100) : null;
 
     const ifaces = Array.isArray(state.interfaces) ? state.interfaces : [];
     const monitoredIfaces = ifaces.filter((i) => i.monitored !== false && !i.disabled);
@@ -208,14 +227,36 @@ class MikroTikManager {
       lastUpdated: state.lastUpdated || null,
       routerIdentity: state.routerIdentity || 'MikroTik',
       boardName: sys?.['board-name'] || null,
+      architectureName: sys?.['architecture-name'] || null,
       version: sys?.version || null,
       uptime: sys?.uptime || null,
       cpuLoad: sys && sys['cpu-load'] !== undefined ? Number(sys['cpu-load']) || 0 : null,
+      cpuCount: sys?.['cpu-count'] ? Number(sys['cpu-count']) || null : null,
+      cpuFrequency: sys?.['cpu-frequency'] ? Number(sys['cpu-frequency']) || null : null,
       memUsedPct,
+      memUsedBytes,
+      memTotalBytes: totalMem,
       diskUsedPct,
+      diskUsedBytes,
+      diskTotalBytes: totalDisk,
       wanIp: state.wanIp || null,
+      wanChangesCount: Array.isArray(state.wanIpHistory) ? state.wanIpHistory.length : 0,
       wanRxBps,
       wanTxBps,
+      health: Array.isArray(state.health) ? state.health.slice(0, 12) : [],
+      overviewInterfaces: Array.isArray(cfg.overviewInterfaces) ? cfg.overviewInterfaces : [],
+      interfaces: ifaces.map((i) => ({
+        name: i.name,
+        type: i.type || '',
+        running: Boolean(i.running),
+        disabled: Boolean(i.disabled),
+        isWan: Boolean(i.isWan),
+        monitored: i.monitored !== false,
+        rxBps: i.rxBps || 0,
+        txBps: i.txBps || 0,
+        rxBytes: i.rxBytes || 0,
+        txBytes: i.txBytes || 0,
+      })),
       devicesCount: Array.isArray(state.devices) ? state.devices.length : 0,
       activeConns: state.summary?.totalConnections || 0,
       blacklistCount: state.blacklist?.total || 0,
@@ -231,6 +272,12 @@ class MikroTikManager {
 
   upsertRouter(id, cfg = {}) {
     const cleanId = String(id || '').trim() || MikroTikManager.generateId();
+    if (cleanId.toLowerCase() === 'all' || cleanId === '__new__') {
+      throw new Error('El identificador de router "all" esta reservado.');
+    }
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(cleanId)) {
+      throw new Error('Identificador de router invalido.');
+    }
     if (this.services.has(cleanId)) {
       const svc = this.services.get(cleanId);
       svc.updateConfig(cfg);
@@ -240,6 +287,7 @@ class MikroTikManager {
 
     const svc = new MikroTikService({ ...cfg, id: cleanId });
     this._wireServiceCallbacks(svc);
+    if (this._realtimeMode) svc.setRealtimeMode(true);
     this.services.set(cleanId, svc);
     if (svc.config.enabled === false) {
       svc.state.status = 'paused';
@@ -264,7 +312,7 @@ class MikroTikManager {
     if (existing) {
       return existing.testConnection(cfg);
     }
-    const useTls = Boolean(cfg.useTls);
+    const useTls = cfg.useTls !== undefined ? Boolean(cfg.useTls) : true;
     const tempSvc = new MikroTikService({
       host: cfg.host || '',
       port: Number(cfg.port) || (useTls ? 8729 : 8728),
@@ -573,16 +621,7 @@ class MikroTikManager {
           merged.push({ ...c, sourceRouterId: svc.config.id, sourceRouterName: rname });
         }
       }
-      const sorted = merged
-        .filter((c) => {
-          if (direction && direction !== 'all' && c.direction !== direction) return false;
-          if (protocol && protocol !== 'all' && c.protocol !== protocol) return false;
-          if (srcIp && !c.srcIp.includes(srcIp)) return false;
-          if (dstIp && !c.dstIp.includes(dstIp)) return false;
-          if (port && c.srcPort !== port && c.dstPort !== port) return false;
-          return true;
-        })
-        .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0));
+      const sorted = merged.sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0));
       return {
         connections: sorted.slice(0, 200),
         totalMatched: sorted.length,
@@ -604,6 +643,28 @@ class MikroTikManager {
     }
     const svc = this.getService(routerId);
     return svc ? svc.getMetricsHistory(rangeMs) : [];
+  }
+
+  async pollNow(routerId = 'all') {
+    const cleanId = typeof routerId === 'string' ? routerId.trim() : '';
+    if (cleanId && cleanId !== 'all') {
+      const svc = this.services.get(cleanId) || (cleanId === 'default' ? this.getService('default') : null);
+      if (!svc) {
+        return { found: false, polled: 0 };
+      }
+      if (!svc.config.host || svc.config.enabled === false) {
+        return { found: true, polled: 0 };
+      }
+      await svc.pollOnce();
+      return { found: true, polled: 1 };
+    }
+
+    const targets = Array.from(this.services.values()).filter((svc) => svc.config.host && svc.config.enabled !== false);
+    if (targets.length === 0) {
+      return { found: true, polled: 0 };
+    }
+    await Promise.allSettled(targets.map((svc) => svc.pollOnce()));
+    return { found: true, polled: targets.length };
   }
 
   stopAll() {

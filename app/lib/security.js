@@ -5,9 +5,11 @@ const {
   parseIpv4Octets,
   isIpInIpv4Cidr,
   isStrictLanIpv4,
+  isDockerSubnetIpv4,
   isForbiddenIpv4,
   isForbiddenIpv6,
   validateResolvedIp,
+  validateWebhookIp,
 } = require('./net-utils');
 
 const MASTER_SALT = 'mikrovigia-v2.1-master-salt';
@@ -159,6 +161,11 @@ function validateMikroTikTarget(host, port, options = {}) {
     if (!matchesAllowed) {
       return { valid: false, error: `Destino "${cleanHost}" fuera de MIKROTIK_ALLOWED_CIDRS.` };
     }
+  } else if (!normalizedHost.includes(':') && isDockerSubnetIpv4(normalizedHost)) {
+    return {
+      valid: false,
+      error: `Direccion IPv4 "${cleanHost}" en rango Docker (172.16.0.0/12) bloqueada por defecto. Configura MIKROTIK_ALLOWED_CIDRS para permitirla.`,
+    };
   }
 
   return { valid: true, host: cleanHost, port: cleanPort };
@@ -318,6 +325,8 @@ module.exports = {
   decryptSecret,
   validateMikroTikTarget,
   validateResolvedIp,
+  validateWebhookIp,
+  isDockerSubnetIpv4,
   isForbiddenIpv6,
   normalizeFingerprint,
   formatCertFingerprint,

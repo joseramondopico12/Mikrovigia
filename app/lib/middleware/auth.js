@@ -64,6 +64,7 @@ function getRequiredScopeForRequest(req) {
     reqPath === '/mikrotik/traffic' ||
     reqPath === '/mikrotik/device-traffic' ||
     reqPath === '/mikrotik/metrics-history' ||
+    reqPath === '/mikrotik/archive' ||
     reqPath === '/ai/reports' ||
     reqPath.startsWith('/ai/reports/') ||
     reqPath === '/health/deep'
@@ -79,11 +80,32 @@ function getRequiredScopeForRequest(req) {
   return 'admin';
 }
 
+function hasNetworkScope(auth) {
+  if (!auth || auth.type !== 'api_key') return true;
+  return Array.isArray(auth.scopes) && auth.scopes.includes('read:network');
+}
+
 function redactSnapshotForStatsScope(snap, auth) {
-  if (!snap || !auth || auth.type !== 'api_key') return snap;
-  if (Array.isArray(auth.scopes) && auth.scopes.includes('read:network')) return snap;
+  if (!snap || hasNetworkScope(auth)) return snap;
+  const rawSummary = snap.summary && typeof snap.summary === 'object' ? snap.summary : null;
+  const redactedSummary = rawSummary
+    ? {
+        ...rawSummary,
+        topTalkers: [],
+        topDestinations: [],
+      }
+    : snap.summary;
+  const redactedInterfaces = Array.isArray(snap.interfaces)
+    ? snap.interfaces.map((iface) => ({ ...iface, macAddress: '' }))
+    : [];
+  const blacklistTotal = snap.blacklist?.total || 0;
+
   return {
     ...snap,
+    devices: [],
+    interfaces: redactedInterfaces,
+    blacklist: { total: blacklistTotal, items: [] },
+    summary: redactedSummary,
     connections: [],
     wireguardPeers: [],
     wirelessClients: [],
@@ -97,9 +119,25 @@ function redactSnapshotForStatsScope(snap, auth) {
   };
 }
 
+function redactDeviceTrafficForStatsScope(payload, auth) {
+  if (!payload || hasNetworkScope(auth)) return payload;
+  return {
+    ...payload,
+    devices: [],
+    totalDevices: Array.isArray(payload.devices) ? payload.devices.length : 0,
+    redacted: true,
+  };
+}
+
 function sanitizeNetworkError(err) {
   const msg = String(err?.message || 'Error de conexion con el router.');
-  if (msg.includes('Por seguridad') || msg.includes('bloqueado') || msg.includes('bloqueada') || msg.includes('MIKROTIK_ALLOWED_CIDRS')) {
+  if (
+    msg.includes('Por seguridad') ||
+    msg.includes('bloqueado') ||
+    msg.includes('bloqueada') ||
+    msg.includes('MIKROTIK_ALLOWED_CIDRS') ||
+    msg.includes('Certificado TLS anomalo')
+  ) {
     return msg;
   }
   if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ECONNRESET|timeout/i.test(msg)) {
@@ -114,6 +152,22 @@ function sanitizeNetworkError(err) {
   return 'Error de conexion con el router.';
 }
 
+function evictExpiredOrOldest(map, maxSize, isExpiredFn, now = Date.now()) {
+  if (map.size < maxSize) return;
+  if (typeof isExpiredFn === 'function') {
+    for (const [k, v] of map.entries()) {
+      if (isExpiredFn(v, now)) {
+        map.delete(k);
+      }
+    }
+  }
+  while (map.size >= maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
 function createRateLimiter({ windowMs = 60000, max = 30, message = 'Demasiadas peticiones. Intentalo mas tarde.' } = {}) {
   const hits = new Map();
   return function rateLimiter(req, res, next) {
@@ -121,13 +175,17 @@ function createRateLimiter({ windowMs = 60000, max = 30, message = 'Demasiadas p
     const now = Date.now();
     const rec = hits.get(key);
     if (!rec || now - rec.start >= windowMs) {
-      if (hits.size > 5000) hits.clear();
+      if (rec) hits.delete(key);
+      evictExpiredOrOldest(hits, 5000, (v, ts) => ts - v.start >= windowMs, now);
       hits.set(key, { start: now, count: 1 });
       return next();
     }
     rec.count += 1;
+    // Refresh insertion order for LRU eviction
+    hits.delete(key);
+    hits.set(key, rec);
     if (rec.count > max) {
-      return res.status(429).json({ success: false, ok: false, error: message });
+      return res.status(429).json({ success: false, error: message });
     }
     return next();
   };
@@ -139,6 +197,7 @@ function createAuthContext({
   getApiTokensCollection = () => null,
   getSessionsCollection = () => null,
   getLoginAttemptsCollection = () => null,
+  getApiKeyFailuresCollection = () => null,
 } = {}) {
   const activeTokens = new Map();
   const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
@@ -368,6 +427,20 @@ function createAuthContext({
         }
       } catch (_) {}
     }
+
+    const apiKeyFailuresCol = getApiKeyFailuresCollection();
+    if (apiKeyFailuresCol) {
+      try {
+        const docs = await apiKeyFailuresCol.find({}).limit(5000).toArray();
+        for (const doc of docs) {
+          const ip = doc._id;
+          const start = Number(doc.start) || 0;
+          if (ip && now - start < 60000 && !apiKeyFailMap.has(ip)) {
+            apiKeyFailMap.set(ip, { start, count: Number(doc.count) || 1 });
+          }
+        }
+      } catch (_) {}
+    }
   }
 
   function requireAdminAuth(req, res, next) {
@@ -381,11 +454,11 @@ function createAuthContext({
 
   function isTrustedRequestOrigin(req) {
     const origin = req.headers.origin;
+    const reqHost = (req.headers.host || '').split(',')[0].trim();
     if (origin) {
       if (allowedOrigins.length > 0 && allowedOrigins.includes(origin)) return true;
       try {
         const u = new URL(origin);
-        const reqHost = (req.headers.host || '').split(',')[0].trim();
         if (reqHost && u.host === reqHost) return true;
       } catch (_) {}
       return false;
@@ -394,7 +467,16 @@ function createAuthContext({
     if (secFetchSite) {
       return secFetchSite === 'same-origin' || secFetchSite === 'none';
     }
-    return true;
+    const referer = req.headers.referer;
+    if (referer) {
+      try {
+        const u = new URL(referer);
+        if (allowedOrigins.length > 0 && allowedOrigins.includes(u.origin)) return true;
+        if (reqHost && u.host === reqHost) return true;
+      } catch (_) {}
+      return false;
+    }
+    return false;
   }
 
   function csrfMiddleware(req, res, next) {
@@ -420,11 +502,23 @@ function createAuthContext({
   function recordApiKeyFail(ip) {
     const now = Date.now();
     const rec = apiKeyFailMap.get(ip);
+    let nextRec;
     if (!rec || now - rec.start >= 60000) {
-      if (apiKeyFailMap.size > 5000) apiKeyFailMap.clear();
-      apiKeyFailMap.set(ip, { start: now, count: 1 });
+      if (rec) apiKeyFailMap.delete(ip);
+      evictExpiredOrOldest(apiKeyFailMap, 5000, (v, ts) => ts - v.start >= 60000, now);
+      nextRec = { start: now, count: 1 };
     } else {
-      rec.count += 1;
+      nextRec = { start: rec.start, count: rec.count + 1 };
+      apiKeyFailMap.delete(ip);
+    }
+    apiKeyFailMap.set(ip, nextRec);
+    const apiKeyFailuresCol = getApiKeyFailuresCollection();
+    if (apiKeyFailuresCol) {
+      apiKeyFailuresCol.updateOne(
+        { _id: ip },
+        { $set: { start: nextRec.start, count: nextRec.count, updatedAt: new Date(now) } },
+        { upsert: true }
+      ).catch(() => {});
     }
   }
 
@@ -494,8 +588,11 @@ module.exports = {
   VALID_API_SCOPES,
   hashApiKey,
   extractApiKey,
+  hasNetworkScope,
   redactSnapshotForStatsScope,
+  redactDeviceTrafficForStatsScope,
   sanitizeNetworkError,
+  evictExpiredOrOldest,
   createRateLimiter,
   createAuthContext,
 };

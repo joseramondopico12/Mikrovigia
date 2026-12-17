@@ -112,3 +112,116 @@ test('MikroTikManager propaga setOnCriticalEvent desde MikroTikService hijos', (
   assert.equal(events[1].type, 'NETWATCH-DOWN');
   mgr.stopAll();
 });
+
+test('MikroTikManager rechaza ID reservado all en upsertRouter y filtra conexiones en flota', () => {
+  const mgr = new MikroTikManager();
+  assert.throws(() => mgr.upsertRouter('all', { host: '' }), /reservado/);
+
+  const r1 = mgr.upsertRouter('r1', { name: 'R1', host: '', enabled: false });
+  r1.state.connections = [
+    { protocol: 'tcp', srcIp: '192.168.88.10', srcPort: '50000', dstIp: '1.1.1.1', dstPort: '443', direction: 'internet', totalBytes: 500 },
+    { protocol: 'udp', srcIp: '192.168.88.11', srcPort: '50001', dstIp: '8.8.8.8', dstPort: '53', direction: 'internet', totalBytes: 100 },
+  ];
+
+  const filtered = mgr.filterConnections('all', { protocol: 'tcp', port: '443' });
+  assert.equal(filtered.totalMatched, 1);
+  assert.equal(filtered.connections[0].sourceRouterId, 'r1');
+  mgr.stopAll();
+});
+
+test('MikroTikManager getRouterSummary expone recursos, IP WAN, sensores e interfaces sin MAC', () => {
+  const mgr = new MikroTikManager();
+  const svc = mgr.upsertRouter('noc1', {
+    name: 'Sede Norte',
+    host: '',
+    overviewInterfaces: ['ether1', 'wg-sede'],
+    enabled: false,
+  });
+  svc.state.status = 'connected';
+  svc.state.wanIp = '198.51.100.77';
+  svc.state.system = {
+    'board-name': 'RB5009UG+S+',
+    'architecture-name': 'arm64',
+    'cpu-count': '4',
+    'cpu-load': '18',
+    'total-memory': '1073741824',
+    'free-memory': '536870912',
+    'total-hdd-space': '1000000000',
+    'free-hdd-space': '800000000',
+    version: '7.16.1',
+    uptime: '3d12h',
+  };
+  svc.state.health = [{ name: 'cpu-temperature', value: '46', type: 'C' }];
+  svc.state.interfaces = [
+    {
+      name: 'ether1',
+      type: 'ether',
+      running: true,
+      disabled: false,
+      isWan: true,
+      monitored: true,
+      macAddress: 'D4:CA:6D:11:22:33',
+      rxBps: 15000000,
+      txBps: 4000000,
+      rxBytes: 104857600,
+      txBytes: 52428800,
+    },
+  ];
+
+  const summary = mgr.getRouterSummary(svc);
+  assert.equal(summary.wanIp, '198.51.100.77');
+  assert.equal(summary.cpuLoad, 18);
+  assert.equal(summary.memUsedPct, 50);
+  assert.equal(summary.diskUsedPct, 20);
+  assert.deepEqual(summary.health, [{ name: 'cpu-temperature', value: '46', type: 'C' }]);
+  assert.deepEqual(summary.overviewInterfaces, ['ether1', 'wg-sede']);
+  assert.equal(summary.interfaces.length, 1);
+  assert.equal(summary.interfaces[0].rxBps, 15000000);
+  assert.equal('macAddress' in summary.interfaces[0], false);
+  mgr.stopAll();
+});
+
+test('MikroTikManager propaga setRealtimeMode a routers existentes y nuevos', () => {
+  const mgr = new MikroTikManager();
+  const r1 = mgr.upsertRouter('r1', { name: 'R1', host: '', enabled: false });
+  assert.equal(mgr.isRealtimeMode(), false);
+  assert.equal(r1.isRealtimeMode(), false);
+
+  mgr.setRealtimeMode(true);
+  assert.equal(mgr.isRealtimeMode(), true);
+  assert.equal(r1.isRealtimeMode(), true);
+  assert.equal(r1.getEffectivePollIntervalMs(), 1000);
+
+  const r2 = mgr.upsertRouter('r2', { name: 'R2', host: '', enabled: false });
+  assert.equal(r2.isRealtimeMode(), true);
+  assert.equal(r2.getEffectivePollIntervalMs(), 1000);
+
+  mgr.setRealtimeMode(false);
+  assert.equal(mgr.isRealtimeMode(), false);
+  assert.equal(r1.isRealtimeMode(), false);
+  assert.equal(r2.isRealtimeMode(), false);
+  assert.equal(r1.getEffectivePollIntervalMs(), 5000);
+
+  mgr.stopAll();
+});
+
+test('MikroTikManager pollNow ejecuta pollOnce sobre router concreto o flota', async () => {
+  const mgr = new MikroTikManager();
+  const r1 = mgr.upsertRouter('r1', { name: 'R1', host: '192.168.88.1', enabled: false });
+  r1.config.enabled = true;
+  const r2 = mgr.upsertRouter('r2', { name: 'R2', host: '192.168.88.2', enabled: false });
+
+  let r1Calls = 0;
+  let r2Calls = 0;
+  r1.pollOnce = async () => { r1Calls += 1; };
+  r2.pollOnce = async () => { r2Calls += 1; };
+
+  assert.deepEqual(await mgr.pollNow('no-existe'), { found: false, polled: 0 });
+  assert.deepEqual(await mgr.pollNow('r2'), { found: true, polled: 0 });
+  assert.deepEqual(await mgr.pollNow('r1'), { found: true, polled: 1 });
+  assert.deepEqual(await mgr.pollNow('all'), { found: true, polled: 1 });
+  assert.equal(r1Calls, 2);
+  assert.equal(r2Calls, 0);
+
+  mgr.stopAll();
+});

@@ -98,15 +98,37 @@ function createAuthRouter({
       if (!cleanName) {
         return res.status(400).json({ success: false, error: 'El nombre del token es obligatorio.' });
       }
-      const requestedScopes = Array.isArray(scopes) ? scopes.filter((s) => VALID_API_SCOPES.has(s)) : [];
-      const finalScopes = requestedScopes.length > 0 ? [...new Set(requestedScopes)] : ['read:stats'];
+      let finalScopes = ['read:stats'];
+      if (scopes !== undefined) {
+        if (!Array.isArray(scopes) || scopes.length === 0) {
+          return res.status(400).json({ success: false, error: 'Debes indicar al menos un scope valido.' });
+        }
+        const invalidScopes = scopes.filter((s) => typeof s !== 'string' || !VALID_API_SCOPES.has(s));
+        if (invalidScopes.length > 0) {
+          return res.status(400).json({
+            success: false,
+            error: `Scopes invalidos: ${invalidScopes.map((s) => String(s)).join(', ')}`,
+          });
+        }
+        finalScopes = [...new Set(scopes)];
+      }
+
+      let days = 0;
+      if (expiresInDays !== undefined && expiresInDays !== null && expiresInDays !== '') {
+        days = Number(expiresInDays);
+        if (!Number.isFinite(days) || days < 0 || days > 3650) {
+          return res.status(400).json({
+            success: false,
+            error: 'El parametro "expiresInDays" debe ser un numero entre 0 y 3650.',
+          });
+        }
+      }
 
       const rawKey = `mv_${crypto.randomBytes(32).toString('hex')}`;
       const tokenHash = hashApiKey(rawKey);
       const prefix = rawKey.slice(0, 10);
       const now = new Date();
-      const days = Number(expiresInDays);
-      const expiresAt = Number.isFinite(days) && days > 0 ? new Date(now.getTime() + days * 86400000) : null;
+      const expiresAt = days > 0 ? new Date(now.getTime() + days * 86400000) : null;
 
       const doc = {
         id: crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(16).toString('hex'),

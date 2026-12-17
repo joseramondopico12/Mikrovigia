@@ -51,13 +51,14 @@ function createSystemRouter({
   router.get('/health/deep', async (req, res) => {
     const db = getDb();
     let mongoConnected = false;
-    let mongoError = null;
+    let mongoUnavailable = false;
     if (db) {
       try {
         await db.admin().ping();
         mongoConnected = true;
       } catch (err) {
-        mongoError = err.message;
+        mongoUnavailable = true;
+        console.warn('[Health] MongoDB ping error:', err?.message || err);
       }
     }
 
@@ -81,7 +82,7 @@ function createSystemRouter({
       uptimeSec: Math.floor(process.uptime()),
       mongo: {
         connected: mongoConnected,
-        ...(mongoError ? { error: mongoError } : {}),
+        ...(mongoUnavailable ? { error: 'Base de datos no disponible.' } : {}),
       },
       pollers: {
         total: routersList.length,
@@ -101,15 +102,19 @@ function createSystemRouter({
 
   router.post('/webhooks/test', requireAdminAuth, webhookTestLimiter, async (req, res) => {
     if (!webhookNotifier || !webhookNotifier.isEnabled()) {
-      return res.status(400).json({ success: false, ok: false, error: 'WEBHOOK_URL no esta configurada en el entorno.' });
+      return res.status(400).json({ success: false, error: 'WEBHOOK_URL no esta configurada en el entorno.' });
     }
     const result = await webhookNotifier.sendTest();
     auditLog('webhook_test', { ok: result.ok, status: result.status || null });
     if (!result.ok) {
       const statusCode = result.status && result.status >= 400 && result.status < 500 ? 400 : 502;
-      return res.status(statusCode).json({ success: false, ...result });
+      return res.status(statusCode).json({
+        success: false,
+        status: result.status || statusCode,
+        error: result.error || 'Error entregando webhook de prueba.',
+      });
     }
-    return res.json({ success: true, ...result });
+    return res.json({ success: true, status: result.status || 200 });
   });
 
   router.get('/settings', (req, res) => {

@@ -7,17 +7,20 @@
 	}
 }
 
-# Redireccion automatica HTTP -> HTTPS (con /healthz para healthcheck)
+# Redireccion automatica HTTP -> HTTPS (con /healthz para healthcheck y validacion de Host)
 :8080 {
 	handle /healthz {
 		respond "OK" 200
 	}
 	handle {
+		forward_auth mikrovigia-ui:8080 {
+			uri /api/tls-ask?domain={host}
+		}
 		redir https://{host}:{$MIKROVIGIA_HTTPS_PORT:8443}{uri} 308
 	}
 }
 
-# MikroVigia v2.3 (HTTPS + WSS con TLS local)
+# MikroVigia v2.5 (HTTPS + WSS con TLS local)
 :8443 {
 	tls internal {
 		on_demand
@@ -29,10 +32,13 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
-	handle /api/tls-ask {
+	handle /api/tls-ask* {
 		respond "Forbidden" 403
 	}
-	handle /api/health {
+	@internal_health {
+		path /api/health /api/health/
+	}
+	handle @internal_health {
 		respond "Forbidden" 403
 	}
 	handle {

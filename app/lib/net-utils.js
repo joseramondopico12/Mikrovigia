@@ -66,11 +66,55 @@ function isStrictLanIpv4(ip) {
   );
 }
 
+function isDockerSubnetIpv4(ip) {
+  const octets = parseIpv4Octets(ip);
+  if (!octets) return false;
+  const [a, b] = octets;
+  return a === 172 && b >= 16 && b <= 31;
+}
+
 function isForbiddenIpv4(ip) {
   const octets = parseIpv4Octets(ip);
   if (!octets) return false;
   const [a, b] = octets;
   return a === 0 || a === 127 || (a === 169 && b === 254) || a >= 224;
+}
+
+function extractMappedIpv4FromIpv6(bare) {
+  const mappedMatch = bare.match(/^(?:::ffff:|(?:0{1,4}:){5}ffff:)(.+)$/i);
+  if (!mappedMatch) return null;
+  const mapped = mappedMatch[1];
+  if (parseIpv4Octets(mapped)) return mapped;
+  const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (hexMatch) {
+    const hi = parseInt(hexMatch[1], 16);
+    const lo = parseInt(hexMatch[2], 16);
+    const a = (hi >> 8) & 0xff;
+    const b = hi & 0xff;
+    const c = (lo >> 8) & 0xff;
+    const d = lo & 0xff;
+    return `${a}.${b}.${c}.${d}`;
+  }
+  return null;
+}
+
+function expandIpv6Hextets(bare) {
+  const parts = bare.split('::');
+  if (parts.length > 2) return null;
+  let hextets = [];
+  if (parts.length === 2) {
+    const left = parts[0] ? parts[0].split(':') : [];
+    const right = parts[1] ? parts[1].split(':') : [];
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    hextets = [...left, ...Array(missing).fill('0'), ...right];
+  } else {
+    hextets = bare.split(':');
+  }
+  if (hextets.length !== 8 || !hextets.every((h) => /^[0-9a-f]{1,4}$/i.test(h))) {
+    return null;
+  }
+  return hextets.map((h) => parseInt(h, 16));
 }
 
 function isForbiddenIpv6(host) {
@@ -79,42 +123,14 @@ function isForbiddenIpv6(host) {
   if (bare === '::' || bare === '::1') return true;
 
   // Normalize ::ffff: or expanded 0:0:0:0:0:ffff: IPv4-mapped IPv6 addresses
-  const mappedMatch = bare.match(/^(?:::ffff:|(?:0{1,4}:){5}ffff:)(.+)$/i);
-  if (mappedMatch) {
-    const mapped = mappedMatch[1];
-    if (isForbiddenIpv4(mapped)) {
-      return true;
-    }
-    const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
-    if (hexMatch) {
-      const hi = parseInt(hexMatch[1], 16);
-      const lo = parseInt(hexMatch[2], 16);
-      const a = (hi >> 8) & 0xff;
-      const b = hi & 0xff;
-      const c = (lo >> 8) & 0xff;
-      const d = lo & 0xff;
-      if (isForbiddenIpv4(`${a}.${b}.${c}.${d}`)) {
-        return true;
-      }
-    }
+  const mappedIpv4 = extractMappedIpv4FromIpv6(bare);
+  if (mappedIpv4 && isForbiddenIpv4(mappedIpv4)) {
+    return true;
   }
 
   // Expand :: shorthand to inspect all 8 hextets
-  const parts = bare.split('::');
-  if (parts.length > 2) return true;
-  let hextets = [];
-  if (parts.length === 2) {
-    const left = parts[0] ? parts[0].split(':') : [];
-    const right = parts[1] ? parts[1].split(':') : [];
-    const missing = 8 - (left.length + right.length);
-    if (missing < 1) return true;
-    hextets = [...left, ...Array(missing).fill('0'), ...right];
-  } else {
-    hextets = bare.split(':');
-  }
-
-  if (hextets.length === 8 && hextets.every((h) => /^[0-9a-f]{1,4}$/i.test(h))) {
-    const nums = hextets.map((h) => parseInt(h, 16));
+  const nums = expandIpv6Hextets(bare);
+  if (nums) {
     const allZero = nums.every((n) => n === 0);
     const isLoopback = nums.slice(0, 7).every((n) => n === 0) && nums[7] === 1;
     if (allZero || isLoopback) return true;
@@ -134,6 +150,44 @@ function isForbiddenIpv6(host) {
   return false;
 }
 
+function isPrivateOrReservedIpv6(host) {
+  if (isForbiddenIpv6(host)) return true;
+  const bare = String(host || '').replace(/^\[|\]$/g, '').split('%')[0].trim().toLowerCase();
+  const mappedIpv4 = extractMappedIpv4FromIpv6(bare);
+  if (mappedIpv4 && isPrivateOrReservedIpv4(mappedIpv4)) {
+    return true;
+  }
+  const nums = expandIpv6Hextets(bare);
+  if (nums) {
+    const first = nums[0];
+    // ff00::/8 multicast
+    if ((first & 0xff00) === 0xff00) return true;
+    // 2001:db8::/32 documentation
+    if (first === 0x2001 && nums[1] === 0x0db8) return true;
+  }
+  if (/^ff[0-9a-f]{2}:/i.test(bare)) {
+    return true;
+  }
+  return false;
+}
+
+function validateWebhookIp(ip) {
+  const clean = String(ip || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!clean) {
+    return { valid: false, error: 'IP resuelta vacia.' };
+  }
+  if (clean.includes(':')) {
+    if (isPrivateOrReservedIpv6(clean)) {
+      return { valid: false, error: `Direccion IPv6 "${clean}" bloqueada por seguridad en webhook.` };
+    }
+    return { valid: true, ip: clean };
+  }
+  if (isPrivateOrReservedIpv4(clean)) {
+    return { valid: false, error: `Direccion IPv4 privada o reservada "${clean}" bloqueada por seguridad en webhook.` };
+  }
+  return { valid: true, ip: clean };
+}
+
 function validateResolvedIp(ip, allowedCidrs = '') {
   const clean = String(ip || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
   if (!clean) {
@@ -151,6 +205,12 @@ function validateResolvedIp(ip, allowedCidrs = '') {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+  if (allowedList.length === 0 && !clean.includes(':') && isDockerSubnetIpv4(clean)) {
+    return {
+      valid: false,
+      error: `IP resuelta "${clean}" en rango Docker (172.16.0.0/12) bloqueada por defecto. Configura MIKROTIK_ALLOWED_CIDRS para permitirla.`,
+    };
+  }
   if (allowedList.length > 0) {
     const isIpv4 = Boolean(parseIpv4Octets(clean));
     const matchesAllowed = allowedList.some((entry) => {
@@ -173,7 +233,10 @@ module.exports = {
   isIpInIpv4Cidr,
   isPrivateOrReservedIpv4,
   isStrictLanIpv4,
+  isDockerSubnetIpv4,
   isForbiddenIpv4,
   isForbiddenIpv6,
+  isPrivateOrReservedIpv6,
   validateResolvedIp,
+  validateWebhookIp,
 };
