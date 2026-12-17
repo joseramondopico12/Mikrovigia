@@ -17,8 +17,8 @@ function validateRouterPayloadFields(body) {
   if (!body || typeof body !== 'object') return null;
   if (body.pollIntervalMs !== undefined && body.pollIntervalMs !== null && body.pollIntervalMs !== '') {
     const interval = Number(body.pollIntervalMs);
-    if (!Number.isFinite(interval) || interval < 2000 || interval > 3600000) {
-      return 'El intervalo de polling (pollIntervalMs) debe estar entre 2000 y 3600000 ms.';
+    if (!Number.isFinite(interval) || interval < 1000 || interval > 3600000) {
+      return 'El intervalo de polling (pollIntervalMs) debe estar entre 1000 y 3600000 ms.';
     }
   }
   if (body.tlsVerifyMode !== undefined && body.tlsVerifyMode !== null && body.tlsVerifyMode !== '') {
@@ -526,6 +526,30 @@ function createMikroTikRouter({
     } catch (_) {
       res.status(500).json({ success: false, error: 'Error al reiniciar contadores.' });
     }
+  });
+
+  router.get('/mikrotik/realtime', (req, res) => {
+    const enabled = mikrotikManager.isRealtimeMode();
+    res.json({
+      success: true,
+      realtime: enabled,
+      intervalMs: enabled ? 1000 : null,
+    });
+  });
+
+  router.post('/mikrotik/realtime', requireAdminAuth, (req, res) => {
+    if (typeof req.body?.enabled !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        error: 'El campo "enabled" debe ser booleano (true o false).',
+      });
+    }
+    const active = mikrotikManager.setRealtimeMode(req.body.enabled);
+    res.json({
+      success: true,
+      realtime: active,
+      intervalMs: active ? 1000 : null,
+    });
   });
 
   return router;

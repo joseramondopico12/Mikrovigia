@@ -40,7 +40,7 @@ class MikroTikService {
         overviewInterfaces: initialConfig.overviewInterfaces !== undefined
           ? normalizeInterfaceList(initialConfig.overviewInterfaces).slice(0, 20)
           : [],
-        pollIntervalMs: Math.max(2000, Number(initialConfig.pollIntervalMs) || 5000),
+        pollIntervalMs: Math.max(1000, Number(initialConfig.pollIntervalMs) || 5000),
         enabled: initialConfig.enabled !== false,
       };
     } else {
@@ -60,7 +60,7 @@ class MikroTikService {
         wanInterfaces: normalizeInterfaceList(process.env.MIKROTIK_WAN_INTERFACES || 'ether1,pppoe-out1'),
         monitoredInterfaces: normalizeInterfaceList(process.env.MIKROTIK_MONITORED_INTERFACES || ''),
         overviewInterfaces: [],
-        pollIntervalMs: Math.max(2000, Number(process.env.MIKROTIK_POLL_MS) || 5000),
+        pollIntervalMs: Math.max(1000, Number(process.env.MIKROTIK_POLL_MS) || 5000),
         enabled: true,
       };
     }
@@ -117,6 +117,9 @@ class MikroTikService {
     this._pollTick = 0;
     this._lastMediumAt = 0;
     this._lastSlowAt = 0;
+    this._lastHealthAt = 0;
+    this._realtimeMode = false;
+    this._prevIfaceCounters = new Map();
     this._cache = {
       dhcpLeases: [],
       arpTable: [],
@@ -181,6 +184,46 @@ class MikroTikService {
   getMetricsHistory(rangeMs = 15 * 60 * 1000) {
     const cutoff = Date.now() - Math.max(60000, Number(rangeMs) || 15 * 60 * 1000);
     return this._metricsHistory.filter((m) => m.ts >= cutoff);
+  }
+
+  getEffectivePollIntervalMs() {
+    const base = Math.max(1000, Number(this.config.pollIntervalMs) || 5000);
+    return this._realtimeMode ? Math.min(base, 1000) : base;
+  }
+
+  isRealtimeMode() {
+    return this._realtimeMode;
+  }
+
+  setRealtimeMode(enabled) {
+    const next = Boolean(enabled);
+    if (this._realtimeMode === next) return;
+    this._realtimeMode = next;
+    if (!this.config.host || this.config.enabled === false) return;
+    if (this._timer) {
+      clearInterval(this._timer);
+      this._timer = setInterval(() => this.pollOnce(), this.getEffectivePollIntervalMs());
+      if (next) {
+        this.pollOnce();
+      }
+    }
+  }
+
+  _computeDeltaTrafficBps(ifaceName, rxBytes, txBytes, running, disabled, sampleTs) {
+    const prev = this._prevIfaceCounters.get(ifaceName);
+    if (!prev || !running || disabled) {
+      return { rxBps: 0, txBps: 0 };
+    }
+    const dtSec = (sampleTs - prev.ts) / 1000;
+    if (dtSec < 0.2 || dtSec > 60) {
+      return { rxBps: 0, txBps: 0 };
+    }
+    const rxDelta = rxBytes >= prev.rxBytes ? (rxBytes - prev.rxBytes) : 0;
+    const txDelta = txBytes >= prev.txBytes ? (txBytes - prev.txBytes) : 0;
+    return {
+      rxBps: Math.round((rxDelta * 8) / dtSec),
+      txBps: Math.round((txDelta * 8) / dtSec),
+    };
   }
 
   _closeClient() {
@@ -346,7 +389,7 @@ class MikroTikService {
       this.config.overviewInterfaces = normalizeInterfaceList(newCfg.overviewInterfaces).slice(0, 20);
     }
     if (newCfg.pollIntervalMs !== undefined) {
-      this.config.pollIntervalMs = Math.max(2000, Number(newCfg.pollIntervalMs) || 5000);
+      this.config.pollIntervalMs = Math.max(1000, Number(newCfg.pollIntervalMs) || 5000);
     }
 
     if (connChanged) {
@@ -354,6 +397,8 @@ class MikroTikService {
       this._pollTick = 0;
       this._lastMediumAt = 0;
       this._lastSlowAt = 0;
+      this._lastHealthAt = 0;
+      this._prevIfaceCounters.clear();
       this._seenLogIds.clear();
       this._seenLogOrder = [];
       this._logsSeeded = false;
@@ -434,7 +479,7 @@ class MikroTikService {
       this._startDelayTimer = null;
       if (!this.config.host || this.config.enabled === false) return;
       this.pollOnce();
-      this._timer = setInterval(() => this.pollOnce(), this.config.pollIntervalMs);
+      this._timer = setInterval(() => this.pollOnce(), this.getEffectivePollIntervalMs());
     };
     const delay = Number(initialDelayMs) || 0;
     if (delay > 0) {
@@ -481,6 +526,8 @@ class MikroTikService {
     this._pollTick = 0;
     this._lastMediumAt = 0;
     this._lastSlowAt = 0;
+    this._lastHealthAt = 0;
+    this._prevIfaceCounters = new Map();
     return client;
   }
 
@@ -816,6 +863,7 @@ class MikroTikService {
         client.getFirewallConnections().catch(() => []),
         client.getLogs().catch(() => []),
       ]);
+      const ifaceSampleTs = Date.now();
 
       if (!system && rawInterfaces.length === 0 && !client.connected) {
         throw new Error('Lost connection to RouterOS API');
@@ -890,6 +938,12 @@ class MikroTikService {
         this._cache.ipPools = ipPools;
         this._cache.dnsCache = dnsCache;
         this._lastSlowAt = nowMs;
+        this._lastHealthAt = nowMs;
+      }
+
+      if (!runSlow && this._realtimeMode && (nowMs - this._lastHealthAt >= 10000)) {
+        this._cache.health = await client.getSystemHealth().catch(() => this._cache.health);
+        this._lastHealthAt = nowMs;
       }
 
       const routerIdentity = this._cache.routerIdentity || system?.['board-name'] || 'MikroTik';
@@ -970,33 +1024,54 @@ class MikroTikService {
       const monitoredSet = new Set(this.config.monitoredInterfaces);
       const overviewSet = new Set(this.config.overviewInterfaces || []);
 
-      // Monitor real-time bps for up to 12 running monitored/overview interfaces
-      const runningIfaces = rawInterfaces
-        .filter((i) => i.running === 'true' && i.disabled !== 'true' && (!hasMonitoredFilter || monitoredSet.has(i.name) || overviewSet.has(i.name)))
-        .slice(0, 12);
+      const useDeltaTraffic = this._realtimeMode || this.getEffectivePollIntervalMs() < 2000;
       const trafficMap = new Map();
-      for (const iface of runningIfaces) {
-        try {
-          const t = await client.getInterfaceTraffic(iface.name);
-          if (t) trafficMap.set(iface.name, t);
-        } catch (_) {}
+      if (!useDeltaTraffic) {
+        // Monitor real-time bps for up to 12 running monitored/overview interfaces
+        const runningIfaces = rawInterfaces
+          .filter((i) => i.running === 'true' && i.disabled !== 'true' && (!hasMonitoredFilter || monitoredSet.has(i.name) || overviewSet.has(i.name)))
+          .slice(0, 12);
+        for (const iface of runningIfaces) {
+          try {
+            const t = await client.getInterfaceTraffic(iface.name);
+            if (t) trafficMap.set(iface.name, t);
+          } catch (_) {}
+        }
       }
 
+      const nextIfaceCounters = new Map();
       const interfaces = rawInterfaces.map((iface) => {
-        const t = trafficMap.get(iface.name) || {};
+        const rxBytes = Number(iface['rx-byte']) || 0;
+        const txBytes = Number(iface['tx-byte']) || 0;
+        const running = iface.running === 'true';
+        const disabled = iface.disabled === 'true';
+        nextIfaceCounters.set(iface.name, { rxBytes, txBytes, ts: ifaceSampleTs });
+
+        let rxBps = 0;
+        let txBps = 0;
+        if (useDeltaTraffic) {
+          const deltaRates = this._computeDeltaTrafficBps(iface.name, rxBytes, txBytes, running, disabled, ifaceSampleTs);
+          rxBps = deltaRates.rxBps;
+          txBps = deltaRates.txBps;
+        } else {
+          const t = trafficMap.get(iface.name) || {};
+          rxBps = Number(t['rx-bits-per-second']) || 0;
+          txBps = Number(t['tx-bits-per-second']) || 0;
+        }
+
         return {
           name: iface.name,
           type: iface.type || '',
-          running: iface.running === 'true',
-          disabled: iface.disabled === 'true',
+          running,
+          disabled,
           isWan: this.config.wanInterfaces.includes(iface.name),
           monitored: !hasMonitoredFilter || monitoredSet.has(iface.name),
-          rxBytes: Number(iface['rx-byte']) || 0,
-          txBytes: Number(iface['tx-byte']) || 0,
+          rxBytes,
+          txBytes,
           rxPackets: Number(iface['rx-packet']) || 0,
           txPackets: Number(iface['tx-packet']) || 0,
-          rxBps: Number(t['rx-bits-per-second']) || 0,
-          txBps: Number(t['tx-bits-per-second']) || 0,
+          rxBps,
+          txBps,
           rxErrors: Number(iface['rx-error']) || 0,
           txErrors: Number(iface['tx-error']) || 0,
           rxDrops: Number(iface['rx-drop']) || 0,
@@ -1006,6 +1081,9 @@ class MikroTikService {
           comment: iface.comment || '',
         };
       });
+      if (rawInterfaces.length > 0) {
+        this._prevIfaceCounters = nextIfaceCounters;
+      }
 
       const connections = rawConnections.map((c) => {
         const src = splitIpPort(c['src-address']);
@@ -1169,7 +1247,7 @@ class MikroTikService {
         interfaces: ifaceSampleMap,
       };
       this._metricsHistory.push(metricsSample);
-      if (this._metricsHistory.length > 360) {
+      if (this._metricsHistory.length > 900) {
         this._metricsHistory.shift();
       }
       if (this._onMetricsSample && (nowMs - this._lastMetricsPersistAt >= 30000)) {

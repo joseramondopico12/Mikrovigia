@@ -192,3 +192,59 @@ test('mikrotik-routes persiste overviewInterfaces sin reintroducir password y va
   const updated = listJson.routers.find((r) => r.id === router.id);
   assert.deepEqual(updated.overviewInterfaces, ['ether1', 'wg0']);
 });
+
+test('mikrotik-routes controla modo tiempo real 1s y acepta pollIntervalMs=1000 rechazando 500', async (t) => {
+  const { ctx, baseUrl, cookiePair } = await setupServer(t);
+
+  // Estado inicial
+  const getInitial = await fetch(`${baseUrl}/api/mikrotik/realtime`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(getInitial.status, 200);
+  assert.deepEqual(await getInitial.json(), { success: true, realtime: false, intervalMs: null });
+
+  // Rechaza payload no booleano con 400
+  const badRt = await fetch(`${baseUrl}/api/mikrotik/realtime`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ enabled: 'yes' }),
+  });
+  assert.equal(badRt.status, 400);
+
+  // Activa modo tiempo real
+  const enableRt = await fetch(`${baseUrl}/api/mikrotik/realtime`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(enableRt.status, 200);
+  assert.deepEqual(await enableRt.json(), { success: true, realtime: true, intervalMs: 1000 });
+  assert.equal(ctx.mikrotikManager.isRealtimeMode(), true);
+
+  // Desactiva modo tiempo real
+  const disableRt = await fetch(`${baseUrl}/api/mikrotik/realtime`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(disableRt.status, 200);
+  assert.deepEqual(await disableRt.json(), { success: true, realtime: false, intervalMs: null });
+  assert.equal(ctx.mikrotikManager.isRealtimeMode(), false);
+
+  // pollIntervalMs: 500 -> 400, 1000 -> 201
+  const lowPoll = await fetch(`${baseUrl}/api/mikrotik/routers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ host: '192.168.88.2', pollIntervalMs: 500, enabled: false }),
+  });
+  assert.equal(lowPoll.status, 400);
+
+  const valid1sPoll = await fetch(`${baseUrl}/api/mikrotik/routers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ name: 'RT-Router', host: '192.168.88.2', pollIntervalMs: 1000, enabled: false }),
+  });
+  assert.equal(valid1sPoll.status, 201);
+  const created = await valid1sPoll.json();
+  assert.equal(created.router.pollIntervalMs, 1000);
+});

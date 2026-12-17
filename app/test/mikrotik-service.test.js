@@ -178,3 +178,57 @@ test('MikroTikService activa useTls=true (puerto 8729) por defecto cuando se omi
   assert.equal(svc.config.port, 8729);
   svc.stopPolling();
 });
+
+test('MikroTikService soporta modo tiempo real temporal a 1s sin mutar pollIntervalMs', () => {
+  const svc = new MikroTikService({ id: 'rt-1', host: '192.168.88.1', pollIntervalMs: 5000, enabled: false });
+  assert.equal(svc.isRealtimeMode(), false);
+  assert.equal(svc.getEffectivePollIntervalMs(), 5000);
+
+  svc.setRealtimeMode(true);
+  assert.equal(svc.isRealtimeMode(), true);
+  assert.equal(svc.getEffectivePollIntervalMs(), 1000);
+  assert.equal(svc.config.pollIntervalMs, 5000);
+
+  svc.setRealtimeMode(false);
+  assert.equal(svc.isRealtimeMode(), false);
+  assert.equal(svc.getEffectivePollIntervalMs(), 5000);
+
+  const fastSvc = new MikroTikService({ id: 'rt-2', host: '192.168.88.1', pollIntervalMs: 1000, enabled: false });
+  assert.equal(fastSvc.config.pollIntervalMs, 1000);
+  assert.equal(fastSvc.getEffectivePollIntervalMs(), 1000);
+
+  svc.stopPolling();
+  fastSvc.stopPolling();
+});
+
+test('MikroTikService _computeDeltaTrafficBps calcula bps por delta y maneja reinicios/interfaces caidas', () => {
+  const svc = new MikroTikService({ id: 'delta-1', host: '', enabled: false });
+  const t0 = 1000000;
+
+  assert.deepEqual(svc._computeDeltaTrafficBps('ether1', 1000, 500, true, false, t0), { rxBps: 0, txBps: 0 });
+
+  svc._prevIfaceCounters.set('ether1', { rxBytes: 10000, txBytes: 5000, ts: t0 });
+  const t1 = t0 + 1000; // 1 segundo despues: +125000 bytes Rx = 1 Mbps, +25000 bytes Tx = 200 kbps
+  assert.deepEqual(
+    svc._computeDeltaTrafficBps('ether1', 135000, 30000, true, false, t1),
+    { rxBps: 1000000, txBps: 200000 }
+  );
+
+  // Reinicio de contador (valor actual < anterior) -> 0
+  assert.deepEqual(
+    svc._computeDeltaTrafficBps('ether1', 500, 100, true, false, t1),
+    { rxBps: 0, txBps: 0 }
+  );
+
+  // Interfaz caida o deshabilitada -> 0
+  assert.deepEqual(
+    svc._computeDeltaTrafficBps('ether1', 135000, 30000, false, false, t1),
+    { rxBps: 0, txBps: 0 }
+  );
+  assert.deepEqual(
+    svc._computeDeltaTrafficBps('ether1', 135000, 30000, true, true, t1),
+    { rxBps: 0, txBps: 0 }
+  );
+
+  svc.stopPolling();
+});

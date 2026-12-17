@@ -180,3 +180,27 @@ test('MikroTikManager getRouterSummary expone recursos, IP WAN, sensores e inter
   assert.equal('macAddress' in summary.interfaces[0], false);
   mgr.stopAll();
 });
+
+test('MikroTikManager propaga setRealtimeMode a routers existentes y nuevos', () => {
+  const mgr = new MikroTikManager();
+  const r1 = mgr.upsertRouter('r1', { name: 'R1', host: '', enabled: false });
+  assert.equal(mgr.isRealtimeMode(), false);
+  assert.equal(r1.isRealtimeMode(), false);
+
+  mgr.setRealtimeMode(true);
+  assert.equal(mgr.isRealtimeMode(), true);
+  assert.equal(r1.isRealtimeMode(), true);
+  assert.equal(r1.getEffectivePollIntervalMs(), 1000);
+
+  const r2 = mgr.upsertRouter('r2', { name: 'R2', host: '', enabled: false });
+  assert.equal(r2.isRealtimeMode(), true);
+  assert.equal(r2.getEffectivePollIntervalMs(), 1000);
+
+  mgr.setRealtimeMode(false);
+  assert.equal(mgr.isRealtimeMode(), false);
+  assert.equal(r1.isRealtimeMode(), false);
+  assert.equal(r2.isRealtimeMode(), false);
+  assert.equal(r1.getEffectivePollIntervalMs(), 5000);
+
+  mgr.stopAll();
+});

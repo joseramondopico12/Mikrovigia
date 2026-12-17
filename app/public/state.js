@@ -5,6 +5,7 @@ export const sharedState = {
   routersList: [],
   mikrotikSnapshot: null,
   deviceTrafficMap: new Map(),
+  refreshIntervalMs: 5000,
 };
 
 export const bridge = {
@@ -25,6 +26,7 @@ export const bridge = {
   onVisualizationsUpdate: null,
   onMikroTikFleet: null,
   onMikroTikUpdate: null,
+  onRefreshIntervalChanged: null,
   renderFleetOverviewTab: null,
   switchTab: null,
   getActiveRouterId: () => sharedState.activeRouterId,

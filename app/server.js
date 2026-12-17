@@ -318,6 +318,17 @@ function createApp(options = {}) {
     ws.sessionToken = token;
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
+    ws.on('close', () => {
+      let hasOpenClients = false;
+      wss.clients.forEach((client) => {
+        if (client !== ws && client.readyState === WebSocket.OPEN) {
+          hasOpenClients = true;
+        }
+      });
+      if (!hasOpenClients && mikrotikManager.isRealtimeMode()) {
+        mikrotikManager.setRealtimeMode(false);
+      }
+    });
   });
 
   function broadcastWs(payloadObj) {

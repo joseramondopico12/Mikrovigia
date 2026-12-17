@@ -74,6 +74,20 @@ class MikroTikManager {
     this._onFleetChange = null;
     this._onConfigAutoUpdate = null;
     this._onCriticalEvent = null;
+    this._realtimeMode = false;
+  }
+
+  isRealtimeMode() {
+    return this._realtimeMode;
+  }
+
+  setRealtimeMode(enabled) {
+    const next = Boolean(enabled);
+    this._realtimeMode = next;
+    for (const svc of this.services.values()) {
+      svc.setRealtimeMode(next);
+    }
+    return next;
   }
 
   static generateId() {
@@ -140,6 +154,7 @@ class MikroTikManager {
         const id = String(doc.id || doc._id || MikroTikManager.generateId()).trim();
         const svc = new MikroTikService({ ...doc, id });
         this._wireServiceCallbacks(svc);
+        if (this._realtimeMode) svc.setRealtimeMode(true);
         this.services.set(id, svc);
         if (svc.config.host && svc.config.enabled !== false) {
           svc.startPolling(index * 600);
@@ -150,6 +165,7 @@ class MikroTikManager {
     } else if (envFallback && envFallback.host) {
       const svc = new MikroTikService({ ...envFallback, id: 'default' });
       this._wireServiceCallbacks(svc);
+      if (this._realtimeMode) svc.setRealtimeMode(true);
       this.services.set('default', svc);
       if (svc.config.enabled !== false) {
         svc.startPolling(0);
@@ -271,6 +287,7 @@ class MikroTikManager {
 
     const svc = new MikroTikService({ ...cfg, id: cleanId });
     this._wireServiceCallbacks(svc);
+    if (this._realtimeMode) svc.setRealtimeMode(true);
     this.services.set(cleanId, svc);
     if (svc.config.enabled === false) {
       svc.state.status = 'paused';

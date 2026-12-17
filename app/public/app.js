@@ -66,9 +66,20 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!ALLOWED_REFRESH_INTERVALS.includes(refreshIntervalMs)) {
     refreshIntervalMs = 5000;
   }
+  sharedState.refreshIntervalMs = refreshIntervalMs;
   let refreshTimer = null;
   let refreshRafId = null;
   let geoRefreshTimer = null;
+  async function syncRealtimePolling(enabled) {
+    if (!isAuthenticated) return;
+    try {
+      await apiFetch('/api/mikrotik/realtime', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: Boolean(enabled) }),
+      });
+    } catch (_) {}
+  }
   function scheduleRefresh() {
     if (refreshIntervalMs === 0) {
       if (refreshRafId === null) {
@@ -92,6 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshIntervalSelect.addEventListener('change', (e) => {
       const nextVal = parseInt(e.target.value, 10);
       refreshIntervalMs = ALLOWED_REFRESH_INTERVALS.includes(nextVal) ? nextVal : 5000;
+      sharedState.refreshIntervalMs = refreshIntervalMs;
       localStorage.setItem('mikrovigia_refresh_interval_ms', String(refreshIntervalMs));
       if (refreshTimer) {
         clearTimeout(refreshTimer);
@@ -100,6 +112,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (refreshRafId !== null) {
         cancelAnimationFrame(refreshRafId);
         refreshRafId = null;
+      }
+      syncRealtimePolling(refreshIntervalMs === 0);
+      if (typeof bridge.onRefreshIntervalChanged === 'function') {
+        bridge.onRefreshIntervalChanged(refreshIntervalMs);
       }
       refreshAllViews(true);
     });
@@ -411,6 +427,9 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (bridge.refreshApiSnapshot) {
       bridge.refreshApiSnapshot();
     }
+    if (refreshIntervalMs === 0) {
+      syncRealtimePolling(true);
+    }
     connectWebSocket();
   }
 
@@ -509,6 +528,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     ws.onopen = () => {
       updateConnectionBadge(true, 'En Vivo (WS)');
+      if (refreshIntervalMs === 0) {
+        syncRealtimePolling(true);
+      }
     };
 
     ws.onmessage = (evt) => {

@@ -61,7 +61,7 @@
         <div class="refresh-rate-control" title="Intervalo de refresco de la interfaz">
           <span class="refresh-rate-label">↻</span>
           <select id="refreshIntervalSelect" class="refresh-rate-select" aria-label="Tiempo de refresco">
-            <option value="0">⚡ Tiempo real</option>
+            <option value="0">⚡ Tiempo real (1s)</option>
             <option value="5000" selected>5 seg</option>
             <option value="300000">5 min</option>
             <option value="600000">10 min</option>
@@ -1194,7 +1194,7 @@
                 <input type="text" id="cfgWan" placeholder="ether1,pppoe-out1" />
               </label>
               <label>Sincronización (seg)
-                <input type="number" id="cfgPollInterval" min="2" max="3600" value="5" required />
+                <input type="number" id="cfgPollInterval" min="1" max="3600" value="5" required />
               </label>
             </div>
             <div class="api-form-grid">

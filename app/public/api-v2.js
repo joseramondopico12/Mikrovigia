@@ -49,6 +49,9 @@ export function initApiV2() {
   let defaultRouterId = 'default';
   let activeRouterId = localStorage.getItem('mikrovigia_active_router') || '';
   let lastFleetRefreshAt = 0;
+  let lastUiSnapshotRenderAt = 0;
+  let pendingSnapshot = null;
+  const lastRouterMergeAt = new Map();
   let fleetSearchQuery = '';
   let fleetStatusFilter = 'all';
   let fleetModalRouterId = null;
@@ -1063,7 +1066,7 @@ export function initApiV2() {
         document.getElementById('cfgUser').value = cfg.user || 'mikrovigia';
         document.getElementById('cfgPassword').value = '';
         document.getElementById('cfgWan').value = (cfg.wanInterfaces || []).join(',');
-        document.getElementById('cfgPollInterval').value = Math.max(2, Math.round((cfg.pollIntervalMs || 5000) / 1000));
+        document.getElementById('cfgPollInterval').value = Math.max(1, Math.round((cfg.pollIntervalMs || 5000) / 1000));
         document.getElementById('cfgEnabled').value = String(cfg.enabled !== false);
         if (routersList.some((r) => r.id === (cfg.id || targetId))) {
           btnDeleteRouter?.classList.remove('hidden');
@@ -1347,7 +1350,7 @@ export function initApiV2() {
           user: document.getElementById('cfgUser').value,
           password: document.getElementById('cfgPassword').value,
           wanInterfaces: document.getElementById('cfgWan').value,
-          pollIntervalMs: Math.max(2, Number(document.getElementById('cfgPollInterval').value) || 5) * 1000,
+          pollIntervalMs: Math.max(1, Number(document.getElementById('cfgPollInterval').value) || 5) * 1000,
           enabled: document.getElementById('cfgEnabled').value === 'true',
         };
         if (rid) {
@@ -1457,23 +1460,55 @@ export function initApiV2() {
     bridge.onMikroTikUpdate = (snap) => {
       if (!snap) return;
       const cur = getActiveRouterId();
+      const rawInterval = Number(sharedState.refreshIntervalMs);
+      const uiInterval = Number.isFinite(rawInterval) ? rawInterval : 5000;
+      const now = Date.now();
+
       if (cur === 'all') {
-        mergeSnapshotIntoRouterList(snap);
-        const now = Date.now();
-        if (now - lastFleetRefreshAt >= 3000) {
+        if (uiInterval <= 5000 || lastUiSnapshotRenderAt === 0 || now - lastUiSnapshotRenderAt >= uiInterval) {
+          lastUiSnapshotRenderAt = now;
+          mergeSnapshotIntoRouterList(snap);
+        }
+        const fleetMinMs = uiInterval === 0 ? 1000 : Math.max(3000, uiInterval);
+        if (now - lastFleetRefreshAt >= fleetMinMs) {
           lastFleetRefreshAt = now;
           lastWsSnapshotAt = now;
           refreshSnapshot();
         }
         return;
       }
+
       if (!snap.routerId || snap.routerId === cur) {
-        lastWsSnapshotAt = Date.now();
-        renderSnapshot(snap);
+        lastWsSnapshotAt = now;
+        if (uiInterval <= 5000 || lastUiSnapshotRenderAt === 0 || now - lastUiSnapshotRenderAt >= uiInterval) {
+          lastUiSnapshotRenderAt = now;
+          pendingSnapshot = null;
+          renderSnapshot(snap);
+        } else {
+          pendingSnapshot = snap;
+        }
       } else {
-        // Actualizar tarjeta de flota y Vista General en tiempo real sin pisar el snapshot activo
-        mergeSnapshotIntoRouterList(snap);
+        const prevPeerAt = lastRouterMergeAt.get(snap.routerId) || 0;
+        if (uiInterval <= 5000 || prevPeerAt === 0 || now - prevPeerAt >= uiInterval) {
+          // Actualizar tarjeta de flota y Vista General sin pisar el snapshot activo
+          lastRouterMergeAt.set(snap.routerId, now);
+          mergeSnapshotIntoRouterList(snap);
+        }
       }
+    };
+
+    bridge.onRefreshIntervalChanged = () => {
+      lastUiSnapshotRenderAt = 0;
+      lastFleetRefreshAt = 0;
+      lastRouterMergeAt.clear();
+      if (pendingSnapshot) {
+        const snap = pendingSnapshot;
+        pendingSnapshot = null;
+        renderSnapshot(snap);
+      } else if (lastSnapshot) {
+        renderSnapshot(lastSnapshot);
+      }
+      renderFleetOverviewTab();
     };
     let apiV2Started = false;
     let apiV2Timer = null;
@@ -1511,6 +1546,9 @@ export function initApiV2() {
       lastWsSnapshotAt = 0;
       lastDeviceTrafficFetchAt = 0;
       lastFleetRefreshAt = 0;
+      lastUiSnapshotRenderAt = 0;
+      pendingSnapshot = null;
+      lastRouterMergeAt.clear();
       sharedState.mikrotikSnapshot = null;
       sharedState.routersList = [];
       sharedState.deviceTrafficMap.clear();
