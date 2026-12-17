@@ -136,3 +136,82 @@ export function applyDynamicWidths(root = document) {
     el.style.width = `${pct}%`;
   });
 }
+
+export async function copyToClipboard(text, successMessage = 'Copiado al portapapeles.') {
+  const value = String(text ?? '');
+  try {
+    if (!navigator?.clipboard?.writeText) {
+      throw new Error('Portapapeles no disponible en este contexto.');
+    }
+    await navigator.clipboard.writeText(value);
+    if (successMessage) showToast(successMessage, 'success');
+    return true;
+  } catch (err) {
+    showToast(`No se pudo copiar al portapapeles: ${err?.message || 'permiso denegado'}`, 'error');
+    return false;
+  }
+}
+
+export function showConfirmModal({
+  title = 'Confirmar acción',
+  message = '',
+  confirmLabel = 'Confirmar',
+  cancelLabel = 'Cancelar',
+  danger = true,
+} = {}) {
+  if (typeof document === 'undefined') return Promise.resolve(false);
+  const modal = document.getElementById('confirmModal');
+  const titleEl = document.getElementById('confirmModalTitle');
+  const msgEl = document.getElementById('confirmModalMessage');
+  const okBtn = document.getElementById('btnConfirmOk');
+  const cancelBtn = document.getElementById('btnConfirmCancel');
+  const closeBtn = document.getElementById('btnConfirmClose');
+  if (!modal || !okBtn || !cancelBtn) return Promise.resolve(false);
+
+  if (titleEl) titleEl.textContent = title;
+  if (msgEl) msgEl.textContent = message;
+  okBtn.textContent = confirmLabel;
+  cancelBtn.textContent = cancelLabel;
+  okBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const prevFocus = document.activeElement;
+
+    const cleanup = (result) => {
+      if (settled) return;
+      settled = true;
+      modal.classList.remove('active');
+      okBtn.removeEventListener('click', onConfirm);
+      cancelBtn.removeEventListener('click', onCancel);
+      closeBtn?.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (prevFocus && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus(); } catch (_) {}
+      }
+      resolve(result);
+    };
+
+    const onConfirm = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    const onBackdrop = (e) => {
+      if (e.target === modal) cleanup(false);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        cleanup(false);
+      }
+    };
+
+    okBtn.addEventListener('click', onConfirm);
+    cancelBtn.addEventListener('click', onCancel);
+    closeBtn?.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKeyDown, true);
+    modal.classList.add('active');
+    okBtn.focus();
+  });
+}

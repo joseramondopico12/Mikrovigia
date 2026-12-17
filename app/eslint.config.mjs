@@ -10,7 +10,6 @@ const browserGlobals = {
   WebSocket: 'readonly',
   clearInterval: 'readonly',
   clearTimeout: 'readonly',
-  confirm: 'readonly',
   console: 'readonly',
   document: 'readonly',
   fetch: 'readonly',
@@ -61,6 +60,7 @@ export default [
     rules: {
       'no-undef': 'error',
       'no-redeclare': 'error',
+      'no-restricted-globals': ['error', 'confirm', 'alert', 'prompt'],
     },
   },
   {
@@ -73,6 +73,7 @@ export default [
     rules: {
       'no-undef': 'error',
       'no-redeclare': 'error',
+      'no-restricted-globals': ['error', 'confirm', 'alert', 'prompt'],
     },
   },
 ];

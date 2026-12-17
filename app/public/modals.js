@@ -2,6 +2,8 @@ import {
   escapeHtml as escapeHtmlSafe,
   apiFetch,
   showToast,
+  copyToClipboard,
+  showConfirmModal,
 } from './utils.js';
 import { bridge } from './state.js';
 
@@ -107,6 +109,9 @@ export function initModals({
   });
   document.getElementById('btnCloseAliasModal')?.addEventListener('click', () => aliasModal.classList.remove('active'));
   document.getElementById('btnCancelAlias')?.addEventListener('click', () => aliasModal.classList.remove('active'));
+  aliasModal?.addEventListener('click', (e) => {
+    if (e.target === aliasModal) aliasModal.classList.remove('active');
+  });
   document.getElementById('btnAddAlias')?.addEventListener('click', () => {
     const p = newAliasPort.value.trim();
     const n = newAliasName.value.trim();
@@ -206,6 +211,9 @@ export function initModals({
     loadHistoryPage(1);
   });
   document.getElementById('btnCloseHistory')?.addEventListener('click', () => historyModal.classList.remove('active'));
+  historyModal?.addEventListener('click', (e) => {
+    if (e.target === historyModal) historyModal.classList.remove('active');
+  });
   document.getElementById('btnHistSearch')?.addEventListener('click', () => loadHistoryPage(1));
   if (btnHistPrev) btnHistPrev.addEventListener('click', () => loadHistoryPage(histPage - 1));
   if (btnHistNext) btnHistNext.addEventListener('click', () => loadHistoryPage(histPage + 1));
@@ -271,22 +279,19 @@ export function initModals({
   if (btnTokensOpen && tokensModal) {
     btnTokensOpen.addEventListener('click', () => {
       if (tokenCreatedBanner) tokenCreatedBanner.classList.add('hidden');
-      tokensModal.classList.remove('hidden');
+      tokensModal.classList.add('active');
       loadApiTokens();
     });
   }
   if (btnCloseTokensModal && tokensModal) {
-    btnCloseTokensModal.addEventListener('click', () => tokensModal.classList.add('hidden'));
+    btnCloseTokensModal.addEventListener('click', () => tokensModal.classList.remove('active'));
   }
-  if (tokensModal) {
-    const backdrop = tokensModal.querySelector('.modal-backdrop');
-    if (backdrop) backdrop.addEventListener('click', () => tokensModal.classList.add('hidden'));
-  }
+  tokensModal?.addEventListener('click', (e) => {
+    if (e.target === tokensModal) tokensModal.classList.remove('active');
+  });
   if (btnCopyNewToken && tokenCreatedValue) {
     btnCopyNewToken.addEventListener('click', () => {
-      navigator.clipboard.writeText(tokenCreatedValue.textContent || '').then(() => {
-        showToast('API Key copiada al portapapeles.', 'success');
-      });
+      copyToClipboard(tokenCreatedValue.textContent || '', 'API Key copiada al portapapeles.');
     });
   }
   if (tokenCreateForm) {
@@ -320,7 +325,14 @@ export function initModals({
       const btn = e.target.closest('.btn-revoke-token');
       if (!btn) return;
       const id = btn.getAttribute('data-token-id');
-      if (!id || !confirm('¿Revocar esta API Key? Dejará de funcionar inmediatamente.')) return;
+      if (!id) return;
+      const ok = await showConfirmModal({
+        title: 'Revocar API Key',
+        message: '¿Revocar esta API Key? Dejará de funcionar inmediatamente.',
+        confirmLabel: 'Revocar',
+        danger: true,
+      });
+      if (!ok) return;
       try {
         const res = await apiFetch(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
         const data = await res.json();

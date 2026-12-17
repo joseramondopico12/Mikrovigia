@@ -5,6 +5,8 @@ import {
   isValidIpv4OrCidr,
   apiFetch,
   showToast,
+  copyToClipboard,
+  showConfirmModal,
   applyDynamicWidths,
   eventBus,
 } from './utils.js';
@@ -365,8 +367,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnLogout) btnLogout.addEventListener('click', () => doLogout(false));
   if (btnLogoutAll) {
-    btnLogoutAll.addEventListener('click', () => {
-      if (confirm('¿Cerrar todas las sesiones activas en todos los navegadores?')) {
+    btnLogoutAll.addEventListener('click', async () => {
+      const ok = await showConfirmModal({
+        title: 'Cerrar todas las sesiones',
+        message: '¿Cerrar todas las sesiones activas en todos los navegadores?',
+        confirmLabel: 'Cerrar sesiones',
+        danger: true,
+      });
+      if (ok) {
         doLogout(true);
       }
     });
@@ -1584,9 +1592,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const copyBtn = e.target.closest('.btn-copy-ip');
     if (copyBtn) {
       e.stopPropagation();
-      navigator.clipboard.writeText(copyBtn.getAttribute('data-ip')).then(() => {
-        copyBtn.textContent = '✅';
-        setTimeout(() => { copyBtn.textContent = '📋'; }, 1400);
+      copyToClipboard(copyBtn.getAttribute('data-ip'), null).then((copied) => {
+        if (copied) {
+          copyBtn.textContent = '✅';
+          setTimeout(() => { copyBtn.textContent = '📋'; }, 1400);
+        }
       });
       return;
     }
@@ -1600,9 +1610,11 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       const cmd = `/ip firewall address-list add list=blacklist address=${ip} comment="MikroVigia-Block"`;
-      navigator.clipboard.writeText(cmd).then(() => {
-        mkBtn.textContent = '✅';
-        setTimeout(() => { mkBtn.textContent = '🛡️'; }, 1400);
+      copyToClipboard(cmd, null).then((copied) => {
+        if (copied) {
+          mkBtn.textContent = '✅';
+          setTimeout(() => { mkBtn.textContent = '🛡️'; }, 1400);
+        }
       });
       return;
     }
@@ -2060,9 +2072,11 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
   });
 
   btnCopyScript.addEventListener('click', () => {
-    navigator.clipboard.writeText(scriptSnippet.textContent).then(() => {
-      btnCopyScript.textContent = '¡Copiado!';
-      setTimeout(() => { btnCopyScript.textContent = 'Copiar Comandos'; }, 1800);
+    copyToClipboard(scriptSnippet.textContent, null).then((copied) => {
+      if (copied) {
+        btnCopyScript.textContent = '¡Copiado!';
+        setTimeout(() => { btnCopyScript.textContent = 'Copiar Comandos'; }, 1800);
+      }
     });
   });
 
@@ -2116,7 +2130,13 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
   });
 
   btnClearLogs.addEventListener('click', async () => {
-    if (!confirm('¿Vaciar los logs del panel actual? El histórico en MongoDB se mantiene intacto.')) return;
+    const ok = await showConfirmModal({
+      title: 'Vaciar panel de logs',
+      message: '¿Vaciar los logs del panel actual? El histórico en MongoDB se mantiene intacto.',
+      confirmLabel: 'Vaciar panel',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all';
       const res = await apiFetch('/api/logs/clear', {

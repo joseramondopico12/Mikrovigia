@@ -4,6 +4,7 @@ import {
   formatBps,
   apiFetch as baseApiFetch,
   showToast,
+  showConfirmModal,
   applyDynamicWidths,
 } from './utils.js';
 import { sharedState, bridge } from './state.js';
@@ -790,7 +791,7 @@ export function initApiV2() {
         }
       }
       await populateRouterForm(target);
-      modal?.classList.remove('hidden');
+      modal?.classList.add('active');
     }
 
     document.getElementById('routerSelector')?.addEventListener('change', (e) => {
@@ -823,9 +824,11 @@ export function initApiV2() {
     document.getElementById('btnFleetAddRouter')?.addEventListener('click', () => openApiConfigModal('__new__'));
     document.getElementById('btnNewRouter')?.addEventListener('click', () => populateRouterForm('__new__'));
 
-    document.getElementById('btnApiConfigClose')?.addEventListener('click', () => modal?.classList.add('hidden'));
-    document.getElementById('btnApiConfigCloseIcon')?.addEventListener('click', () => modal?.classList.add('hidden'));
-    modal?.querySelector('.modal-backdrop')?.addEventListener('click', () => modal?.classList.add('hidden'));
+    document.getElementById('btnApiConfigClose')?.addEventListener('click', () => modal?.classList.remove('active'));
+    document.getElementById('btnApiConfigCloseIcon')?.addEventListener('click', () => modal?.classList.remove('active'));
+    modal?.addEventListener('click', (e) => {
+      if (e.target === modal) modal.classList.remove('active');
+    });
 
     document.getElementById('btnApiTest')?.addEventListener('click', async () => {
       if (feedback) feedback.textContent = 'Probando conexión...';
@@ -859,7 +862,13 @@ export function initApiV2() {
       const rid = document.getElementById('cfgRouterId')?.value || '';
       if (!rid) return;
       const label = document.getElementById('cfgName')?.value || document.getElementById('cfgHost')?.value || rid;
-      if (!confirm(`¿Eliminar el router "${label}" de MikroVigia?`)) return;
+      const ok = await showConfirmModal({
+        title: 'Eliminar router MikroTik',
+        message: `¿Eliminar el router "${label}" de MikroVigia?`,
+        confirmLabel: 'Eliminar',
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await apiFetch(`/api/mikrotik/routers/${encodeURIComponent(rid)}`, { method: 'DELETE' });
         await loadRouters();
@@ -904,7 +913,7 @@ export function initApiV2() {
         resetTlsFingerprintPending = false;
         localStorage.setItem('mikrovigia_active_router', activeRouterId);
         await loadRouters();
-        modal?.classList.add('hidden');
+        modal?.classList.remove('active');
         setTimeout(() => {
           refreshSnapshot();
           if (typeof bridge.onActiveRouterChanged === 'function') bridge.onActiveRouterChanged(activeRouterId);
@@ -1169,7 +1178,13 @@ export function initApiV2() {
       const msg = scope === 'all'
         ? '¿Vaciar TODOS los contadores históricos y de 24h?'
         : '¿Reiniciar los contadores de las últimas 24h? (El total histórico se conservará)';
-      if (!confirm(msg)) return;
+      const ok = await showConfirmModal({
+        title: 'Reiniciar contadores de tráfico',
+        message: msg,
+        confirmLabel: 'Reiniciar',
+        danger: true,
+      });
+      if (!ok) return;
       try {
         const rid = typeof bridge.getActiveRouterId === 'function' ? bridge.getActiveRouterId() : 'default';
         const res = await baseApiFetch('/api/mikrotik/device-traffic/reset', {

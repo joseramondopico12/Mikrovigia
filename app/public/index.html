@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v2.2 — Centro de Monitorización MikroTik API</title>
+  <title>MikroVigia v2.4 — Centro de Monitorización MikroTik API</title>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css"/>
   <script src="vendor/leaflet/leaflet.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -39,7 +39,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v2.1</span></h1>
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">v2.4</span></h1>
           <p class="subtitle">Equipos, Tráfico, Radar y Logs vía API MikroTik</p>
         </div>
       </div>
@@ -55,7 +55,7 @@
           <select id="routerSelector" class="router-select" aria-label="Seleccionar router MikroTik">
             <option value="default">API: Sin configurar</option>
           </select>
-          <button type="button" class="router-manage-btn" id="btnManageRouters" title="Gestionar routers MikroTik (añadir, editar, TLS)">⚙️</button>
+          <button type="button" class="router-manage-btn" id="btnManageRouters" title="Gestionar routers MikroTik (añadir, editar, TLS)" aria-label="Gestionar routers MikroTik">⚙️</button>
         </div>
 
         <div class="refresh-rate-control" title="Intervalo de refresco de la interfaz">
@@ -133,10 +133,10 @@
       <div class="welcome-card" id="welcomeCard">
         <div class="welcome-top">
           <div>
-            <h3>👋 Bienvenido a MikroVigia v2.1 — Conecta tu MikroTik por API</h3>
+            <h3>👋 Bienvenido a MikroVigia v2.4 — Conecta tu MikroTik por API</h3>
             <p>Observa equipos conectados, tráfico por interfaz en tiempo real, conexiones activas, bloqueos del firewall y salud del router sin necesidad de Syslog ni scripts externos.</p>
           </div>
-          <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida">&times;</button>
+          <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida" aria-label="Ocultar guía de bienvenida">&times;</button>
         </div>
         <div class="welcome-steps">
           <div class="welcome-step">
@@ -346,7 +346,7 @@
               <span class="radar-legend-item"><span class="legend-dot crit"></span>Critico</span>
               <span class="radar-legend-item"><span class="legend-dot warn"></span>Firewall Drop / Blacklist</span>
               <span class="radar-counter-pill" id="radarThreatCount">0 IPs externas</span>
-              <select id="radarArcTtl" class="radar-ttl-select" title="Duracion de las lineas activas">
+              <select id="radarArcTtl" class="radar-ttl-select" title="Duracion de las lineas activas" aria-label="Duración de arcos en el radar">
                 <option value="5">⏱ 5 min</option>
                 <option value="10" selected>⏱ 10 min</option>
                 <option value="15">⏱ 15 min</option>
@@ -432,7 +432,7 @@
         </div>
         <div class="device-sort-wrap">
           <label for="deviceSortSelect">Ordenar:</label>
-          <select id="deviceSortSelect" class="time-select">
+          <select id="deviceSortSelect" class="time-select" aria-label="Ordenar equipos por">
             <option value="traffic">Mayor tráfico 24h</option>
             <option value="recent">Visto recientemente</option>
             <option value="ip">Dirección IP</option>
@@ -591,13 +591,13 @@
             </div>
             <div class="live-conn-filters">
               <input type="text" id="liveConnSearch" class="form-input" placeholder="Filtrar IP, alias o puerto...">
-              <select id="liveConnDir" class="time-select">
+              <select id="liveConnDir" class="time-select" aria-label="Filtrar conexiones por dirección">
                 <option value="all">Todas las direcciones</option>
                 <option value="outbound">⬆️ Saliente</option>
                 <option value="inbound">⬇️ Entrante</option>
                 <option value="lateral">↔️ Lateral</option>
               </select>
-              <select id="liveConnProto" class="time-select">
+              <select id="liveConnProto" class="time-select" aria-label="Filtrar conexiones por protocolo">
                 <option value="all">Todos los protocolos</option>
                 <option value="tcp">TCP</option>
                 <option value="udp">UDP</option>
@@ -675,7 +675,7 @@
               <div class="muted mv-text-sm mv-mt-2">Serie temporal de velocidad en tiempo real e histórico guardado</div>
             </div>
             <div class="iface-history-controls">
-              <select id="ifaceChartSelect" class="time-select">
+              <select id="ifaceChartSelect" class="time-select" aria-label="Seleccionar interfaz para gráfica">
                 <option value="all">Todas las interfaces (Rx / Tx)</option>
               </select>
               <div class="iface-range-pills" id="ifaceChartRanges">
@@ -998,7 +998,7 @@
         </div>
 
         <div class="time-filter">
-          <select id="timeRangeSelect" class="time-select">
+          <select id="timeRangeSelect" class="time-select" aria-label="Filtrar logs por rango de tiempo">
             <option value="all">🕒 Todo el panel</option>
             <option value="15">Últimos 15 min</option>
             <option value="60">Última 1 hora</option>
@@ -1053,12 +1053,12 @@
     </section>
 
     <footer class="footer">
-      <span>MikroVigia v2.3 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
+      <span>MikroVigia v2.4 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
     </footer>
   </div>
 
   <!-- Modal Gestionar Routers MikroTik (Multi-Router) -->
-  <div id="apiConfigModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Gestionar Routers MikroTik">
+  <div id="apiConfigModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Gestionar Routers MikroTik">
     <div class="modal-content modal-routers">
       <div class="modal-header mv-mb-12">
         <h3>🔌 Gestor de Routers MikroTik</h3>
@@ -1091,7 +1091,7 @@
                 <input type="number" id="cfgPort" value="8729" required />
               </label>
               <label>Usar TLS (8729)
-                <select id="cfgTls">
+                <select id="cfgTls" aria-label="Usar TLS para API RouterOS">
                   <option value="true" selected>Sí (8729 · Recomendado)</option>
                   <option value="false">No (8728 · Sin cifrar)</option>
                 </select>
@@ -1102,7 +1102,7 @@
             </div>
             <div class="api-form-grid">
               <label>Verificación TLS
-                <select id="cfgTlsVerifyMode">
+                <select id="cfgTlsVerifyMode" aria-label="Modo de verificación TLS">
                   <option value="tofu" selected>TOFU (Aprender huella en 1ª conexión)</option>
                   <option value="pin">Pinning estricto (Exigir huella SHA-256)</option>
                   <option value="strict">CA Pública / Sistema (Strict)</option>
@@ -1112,7 +1112,7 @@
               <label>Huella TLS SHA-256
                 <div class="tls-fp-row">
                   <input type="text" id="cfgTlsFingerprint" placeholder="Aprendida automáticamente (TOFU)" class="tls-fp-input" />
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnResetTlsFingerprint" title="Olvidar huella TLS guardada">🔄</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnResetTlsFingerprint" title="Olvidar huella TLS guardada" aria-label="Olvidar huella TLS guardada">🔄</button>
                 </div>
               </label>
             </div>
@@ -1140,7 +1140,7 @@
             </div>
             <div class="api-form-grid">
               <label>Estado del polling
-                <select id="cfgEnabled">
+                <select id="cfgEnabled" aria-label="Estado del polling del router">
                   <option value="true">Activo</option>
                   <option value="false">Pausado</option>
                 </select>
@@ -1151,10 +1151,14 @@
               <summary class="cfg-help-summary">📖 ¿Qué tengo que configurar en MikroTik?</summary>
               <div class="cfg-help-box">
                 <p class="cfg-help-intro">Ejecuta estos comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu MikroTik (cambia <code>IP_SERVIDOR</code> por la IP donde corre MikroVigia):</p>
-                <pre id="cfgHelpSnippet" class="cfg-help-pre">/ip service enable api
-/ip service set api port=8728 address=IP_SERVIDOR/32
+                <pre id="cfgHelpSnippet" class="cfg-help-pre">/certificate add name=mikrovigia-ca common-name=mikrovigia-ca days-valid=3650 key-usage=key-cert-sign,crl-sign
+/certificate sign mikrovigia-ca
+/certificate add name=mikrovigia-api common-name=mikrotik-api subject-alt-name=IP:IP_DEL_ROUTER days-valid=3650 key-usage=tls-server
+/certificate sign mikrovigia-api ca=mikrovigia-ca
+/ip service enable api-ssl
+/ip service set api-ssl port=8729 certificate=mikrovigia-api tls-version=only-1.2 address=IP_SERVIDOR/32
 /user group add name=mikrovigia policy=read,api
-/user add name=mikrovigia group=mikrovigia password="TU_PASSWORD"</pre>
+/user add name=mikrovigia group=mikrovigia address=IP_SERVIDOR/32 password="TU_PASSWORD"</pre>
               </div>
             </details>
             <div class="api-form-actions mv-flex-wrap">
@@ -1174,7 +1178,7 @@
   <div class="side-panel" id="sidePanel" role="dialog" aria-modal="true" aria-labelledby="sidePanelTitle">
     <div class="side-panel-header">
       <div class="side-panel-title" id="sidePanelTitle">Detalles del Evento</div>
-      <button type="button" class="close-btn" id="btnCloseSidePanel">&times;</button>
+      <button type="button" class="close-btn" id="btnCloseSidePanel" aria-label="Cerrar panel lateral">&times;</button>
     </div>
     <div class="side-panel-body" id="sidePanelBody"></div>
   </div>
@@ -1184,7 +1188,7 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3>📖 Configuración de la API en MikroTik RouterOS</h3>
-        <button type="button" class="close-btn" id="btnCloseModal">&times;</button>
+        <button type="button" class="close-btn" id="btnCloseModal" aria-label="Cerrar guía">&times;</button>
       </div>
       <div class="modal-body">
         <p>Elige el modo de conexión y pega los comandos en la terminal de <strong>WinBox</strong> o <strong>SSH</strong> de tu router MikroTik:</p>
@@ -1212,7 +1216,7 @@
     <div class="modal-card modal-card-sm">
       <div class="modal-header">
         <h3>⚙️ Ajustes y Ubicación del Radar</h3>
-        <button type="button" class="close-btn" id="btnCloseSettings">&times;</button>
+        <button type="button" class="close-btn" id="btnCloseSettings" aria-label="Cerrar ajustes">&times;</button>
       </div>
       <div class="modal-body">
         <div class="settings-form">
@@ -1243,7 +1247,7 @@
     <div class="modal-card modal-card-md">
       <div class="modal-header">
         <h3>🏷️ Alias de Puertos</h3>
-        <button type="button" class="close-btn" id="btnCloseAliasModal">&times;</button>
+        <button type="button" class="close-btn" id="btnCloseAliasModal" aria-label="Cerrar alias">&times;</button>
       </div>
       <div class="modal-body">
         <p>Asocia nombres claros a los puertos de red para leer las gráficas y flujos en lenguaje humano.</p>
@@ -1277,7 +1281,7 @@
     <div class="modal-card history-modal-card">
       <div class="modal-header">
         <h3>🕰️ Buscador Histórico (MongoDB — 90 días)</h3>
-        <button type="button" class="close-btn" id="btnCloseHistory">&times;</button>
+        <button type="button" class="close-btn" id="btnCloseHistory" aria-label="Cerrar histórico">&times;</button>
       </div>
       <div class="modal-body history-modal-body">
         <div class="history-filters">
@@ -1328,8 +1332,7 @@
   </div>
 
   <!-- Modal de API Keys (Tokens) -->
-  <div id="tokensModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Gestión de API Keys">
-    <div class="modal-backdrop"></div>
+  <div id="tokensModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Gestión de API Keys">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <h3>🔑 API Keys (Tokens de Integración)</h3>
@@ -1378,6 +1381,23 @@
               <tr class="empty-row"><td colspan="5">Cargando tokens...</td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de Confirmación Accesible -->
+  <div class="modal-overlay confirm-modal-overlay" id="confirmModal" role="alertdialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalMessage">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="confirmModalTitle">Confirmar acción</h3>
+        <button type="button" class="close-btn" id="btnConfirmClose" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage" class="confirm-modal-message"></p>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnConfirmCancel">Cancelar</button>
+          <button type="button" class="btn btn-danger" id="btnConfirmOk">Confirmar</button>
         </div>
       </div>
     </div>

@@ -3220,6 +3220,12 @@ body {
 
 .modal-card-sm { max-width: 460px; }
 .modal-card-md { max-width: 520px; }
+.confirm-modal-overlay { z-index: 3200; }
+.confirm-modal-message {
+  margin: 0;
+  color: var(--text-main);
+  line-height: 1.5;
+}
 .input-w-130 { width: 130px; }
 .input-max-190 { max-width: 190px; }
 

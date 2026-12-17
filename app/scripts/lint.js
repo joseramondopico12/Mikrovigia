@@ -53,6 +53,10 @@ for (const file of files) {
       errors += 1;
       console.error(`[LINT] Invalid window.lookupMacVendor reference found in ${rel}`);
     }
+    if (/\b(?:window\.)?(?:confirm|alert|prompt)\s*\(/.test(content)) {
+      errors += 1;
+      console.error(`[LINT] Native blocking dialog (confirm/alert/prompt) found in ${rel}`);
+    }
     if (/\bstyle\s*=\s*["'`]/.test(content)) {
       errors += 1;
       console.error(`[LINT] Inline style attribute violates strict CSP in ${rel}`);
