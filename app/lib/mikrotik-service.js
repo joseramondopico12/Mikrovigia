@@ -257,6 +257,7 @@ class MikroTikService {
       nextHost,
       nextPort,
       nextUser,
+      hasNewPassword,
     } = this._validateAndResolveConfigPatch(
       newCfg,
       'Por seguridad, debes introducir de nuevo la contrasena al cambiar host, puerto, usuario, certificado CA o degradar el modo TLS.'

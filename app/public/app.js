@@ -67,6 +67,7 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshIntervalMs = 5000;
   }
   let refreshTimer = null;
+  let geoRefreshTimer = null;
   function scheduleRefresh() {
     if (!refreshTimer) {
       refreshTimer = setTimeout(() => {
@@ -1487,8 +1488,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     updateTopAttackers();
   }
-
-  let geoRefreshTimer = null;
 
   function updateTopAttackers() {
     const attackers = {};
