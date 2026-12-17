@@ -15,7 +15,7 @@ services:
     image: mikrovigia_proxy:2.5.0
     container_name: mikrovigia-proxy
     user: "1000:1000"
-    restart: unless-stopped
+    restart: always
     read_only: true
     tmpfs:
       - /tmp:size=32m,noexec,nosuid
@@ -59,7 +59,7 @@ services:
       dockerfile: Dockerfile
     image: mikrovigia_ui:2.5.0
     container_name: mikrovigia-ui
-    restart: unless-stopped
+    restart: always
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
@@ -104,6 +104,7 @@ services:
       - ALLOW_NO_ORIGIN_WS=${ALLOW_NO_ORIGIN_WS:-false}
       - TRUST_PROXY=${TRUST_PROXY:-loopback, linklocal, uniquelocal}
       - TZ=${TZ:-Europe/Madrid}
+      - METRICS_ARCHIVE_DAYS=${METRICS_ARCHIVE_DAYS:-180}
     volumes:
       - mikrovigia_data:/app/data
       # Descomenta la siguiente linea (y define HOST_PROC=/host/proc en .env) para leer CPU/RAM reales del host Linux:
@@ -131,7 +132,7 @@ services:
     image: mongo:6.0.19@sha256:c35c7d7d3701bce52963da0d0c75d555fb88e65fe39f67a28d03dd826dc8417a
     container_name: mikrovigia-db
     user: "999:999"
-    restart: unless-stopped
+    restart: always
     security_opt:
       - no-new-privileges:true
     cap_drop:

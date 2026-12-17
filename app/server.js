@@ -567,6 +567,7 @@ function createApp(options = {}) {
     collections,
     mikrotikManager,
     metricsArchive,
+    archiveRetentionDays,
     ensure24hWindow,
     stopTimers: () => {
       authCtx.stopTimers();
@@ -595,7 +596,7 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  const { server, wss, authCtx, collections, mikrotikManager, stopTimers } = ctx;
+  const { server, wss, authCtx, collections, mikrotikManager, archiveRetentionDays, stopTimers } = ctx;
   const ENV_USE_TLS = String(process.env.MIKROTIK_TLS || 'true').toLowerCase() === 'true';
   const ENV_FALLBACK_ROUTER = process.env.MIKROTIK_HOST
     ? {
