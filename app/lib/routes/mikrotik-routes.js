@@ -6,6 +6,7 @@ const { validateMikroTikTarget, asQueryString, auditLog } = require('../security
 const {
   createRateLimiter,
   redactSnapshotForStatsScope,
+  redactDeviceTrafficForStatsScope,
   sanitizeNetworkError,
 } = require('../middleware/auth');
 
@@ -412,7 +413,11 @@ function createMikroTikRouter({
         };
       });
 
-      res.json({ success: true, range, routerId, windowStart, devices });
+      const payload = redactDeviceTrafficForStatsScope(
+        { success: true, range, routerId, windowStart, devices },
+        req.auth
+      );
+      res.json(payload);
     } catch (_) {
       res.status(500).json({ success: false, error: 'Error al consultar trafico por equipo.' });
     }

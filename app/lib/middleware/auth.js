@@ -77,11 +77,32 @@ function getRequiredScopeForRequest(req) {
   return 'admin';
 }
 
+function hasNetworkScope(auth) {
+  if (!auth || auth.type !== 'api_key') return true;
+  return Array.isArray(auth.scopes) && auth.scopes.includes('read:network');
+}
+
 function redactSnapshotForStatsScope(snap, auth) {
-  if (!snap || !auth || auth.type !== 'api_key') return snap;
-  if (Array.isArray(auth.scopes) && auth.scopes.includes('read:network')) return snap;
+  if (!snap || hasNetworkScope(auth)) return snap;
+  const rawSummary = snap.summary && typeof snap.summary === 'object' ? snap.summary : null;
+  const redactedSummary = rawSummary
+    ? {
+        ...rawSummary,
+        topTalkers: [],
+        topDestinations: [],
+      }
+    : snap.summary;
+  const redactedInterfaces = Array.isArray(snap.interfaces)
+    ? snap.interfaces.map((iface) => ({ ...iface, macAddress: '' }))
+    : [];
+  const blacklistTotal = snap.blacklist?.total || 0;
+
   return {
     ...snap,
+    devices: [],
+    interfaces: redactedInterfaces,
+    blacklist: { total: blacklistTotal, items: [] },
+    summary: redactedSummary,
     connections: [],
     wireguardPeers: [],
     wirelessClients: [],
@@ -92,6 +113,16 @@ function redactSnapshotForStatsScope(snap, auth) {
     ipsecPeers: [],
     eoipTunnels: [],
     routes: [],
+  };
+}
+
+function redactDeviceTrafficForStatsScope(payload, auth) {
+  if (!payload || hasNetworkScope(auth)) return payload;
+  return {
+    ...payload,
+    devices: [],
+    totalDevices: Array.isArray(payload.devices) ? payload.devices.length : 0,
+    redacted: true,
   };
 }
 
@@ -493,6 +524,7 @@ module.exports = {
   hashApiKey,
   extractApiKey,
   redactSnapshotForStatsScope,
+  redactDeviceTrafficForStatsScope,
   sanitizeNetworkError,
   createRateLimiter,
   createAuthContext,
