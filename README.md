@@ -10,31 +10,31 @@ Permite desplegar en minutos un panel completo con Docker Compose en redes domé
 
 ---
 
-## Versiones disponibles: v2 (API) vs OVPN Client vs v1 (Syslog)
+## Versiones disponibles: v3 (API + IA) vs v2 (API) vs OVPN Client vs v1 (Syslog)
 
-MikroVigia ofrece tres ediciones públicas del mismo proyecto según el escenario de monitorización y conexión que necesites:
+MikroVigia ofrece cuatro ediciones públicas del mismo proyecto según el escenario de monitorización y conexión que necesites:
 
-| Característica | **v2.5 — Edición API RouterOS** *(actual · rama `main`)* | **OVPN Client v1.0.0 — Edición OpenVPN + AD** *(rama [`OVPN_Client`](https://github.com/joseramondopico12/MikroVigia/tree/OVPN_Client) · [Release `ovpn-client-v1.0.0`](https://github.com/joseramondopico12/MikroVigia/releases/tag/ovpn-client-v1.0.0))* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
-| :--- | :--- | :--- | :--- |
-| **Método de conexión** | **API binaria RouterOS** (`8729` TLS / `8728`) | **API binaria RouterOS** (`8729` TLS / `8728`) | **Receptor Syslog** (UDP `5140`) + reglas/scripts en el router |
-| **Configuración en MikroTik** | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Mínima: activar `api-ssl`/`api` con usuario `read,api` (+ logs `ovpn,ppp` opcionales) | Requiere reglas de logging/firewall y/o scripts hacia el servidor |
-| **Datos y funciones clave** | Inventario en vivo (DHCP + ARP), tráfico por interfaz (`bps`) y por equipo, conexiones activas, Netwatch, WireGuard, **túneles EoIP**, address-lists y `/log/print` | Monitorización dedicada de túneles **OpenVPN** (server + client), comparativa **En Línea vs Fuera de Línea**, auditoría de **última conexión**, flota multi-router y exportación CSV | Ingesta y análisis de eventos Syslog en tiempo real, radar GeoIP, bloqueos de firewall, concesiones DHCP y alertas por logs |
-| **Control de acceso y autenticación** | Contraseña local admin + API Keys con scopes | **Active Directory (LDAP/LDAPS)** + RBAC por grupos (equipos y columnas visibles, modo *Solo Estado* por defecto) + admin local + API Keys | Contraseña / acceso estándar |
-| **Seguridad y acceso web** | Caddy HTTPS (`8443`), cifrado AES-256-GCM en MongoDB, TOFU/pinning TLS | Caddy HTTPS (`8443`), cifrado AES-256-GCM (routers y Bind DN AD), TOFU/pinning TLS | Acceso HTTP/Docker estándar |
-| **Cómo descargarla** | `git clone https://github.com/joseramondopico12/MikroVigia.git` | `git clone -b OVPN_Client https://github.com/joseramondopico12/MikroVigia.git` | `git clone -b v1 https://github.com/joseramondopico12/MikroVigia.git` |
+| Característica | **v3.0 — Edición API + Informes IA** *(actual · rama `v3`)* | **v2.5 — Edición API RouterOS** *(rama [`main`](https://github.com/joseramondopico12/MikroVigia/tree/main))* | **OVPN Client v1.0.0 — Edición OpenVPN + AD** *(rama [`OVPN_Client`](https://github.com/joseramondopico12/MikroVigia/tree/OVPN_Client) · [Release `ovpn-client-v1.0.0`](https://github.com/joseramondopico12/MikroVigia/releases/tag/ovpn-client-v1.0.0))* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
+| :--- | :--- | :--- | :--- | :--- |
+| **Método de conexión** | **API binaria RouterOS** (`8729` TLS / `8728`) | **API binaria RouterOS** (`8729` TLS / `8728`) | **API binaria RouterOS** (`8729` TLS / `8728`) | **Receptor Syslog** (UDP `5140`) + reglas/scripts en el router |
+| **Configuración en MikroTik** | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Mínima: activar `api-ssl`/`api` con usuario `read,api` (+ logs `ovpn,ppp` opcionales) | Requiere reglas de logging/firewall y/o scripts hacia el servidor |
+| **Datos y funciones clave** | Todo lo de v2.5 + **Asistente IA (Fase 1 · solo lectura)** con informes diarios/semanales (Gemini, OpenAI, Claude, Ollama local), prompt personalizado y anonimización reversible | Inventario en vivo (DHCP + ARP), tráfico por interfaz (`bps`) y por equipo, modo *Tiempo real (1s)*, histórico compacto 6 meses, Netwatch, WireGuard, **túneles EoIP**, address-lists y `/log/print` | Monitorización dedicada de túneles **OpenVPN** (server + client), comparativa **En Línea vs Fuera de Línea**, auditoría de **última conexión**, flota multi-router y exportación CSV | Ingesta y análisis de eventos Syslog en tiempo real, radar GeoIP, bloqueos de firewall, concesiones DHCP y alertas por logs |
+| **Control de acceso y autenticación** | Contraseña local admin + API Keys con scopes | Contraseña local admin + API Keys con scopes | **Active Directory (LDAP/LDAPS)** + RBAC por grupos (equipos y columnas visibles, modo *Solo Estado* por defecto) + admin local + API Keys | Contraseña / acceso estándar |
+| **Seguridad y acceso web** | Caddy HTTPS (`8443`), cifrado AES-256-GCM (routers + API Key IA), TOFU/pinning TLS, anti-SSRF IA y anonimización | Caddy HTTPS (`8443`), cifrado AES-256-GCM en MongoDB, TOFU/pinning TLS | Caddy HTTPS (`8443`), cifrado AES-256-GCM (routers y Bind DN AD), TOFU/pinning TLS | Acceso HTTP/Docker estándar |
+| **Cómo descargarla** | `git clone -b v3 https://github.com/joseramondopico12/MikroVigia.git` | `git clone https://github.com/joseramondopico12/MikroVigia.git` | `git clone -b OVPN_Client https://github.com/joseramondopico12/MikroVigia.git` | `git clone -b v1 https://github.com/joseramondopico12/MikroVigia.git` |
 
 ---
 
 ## Características y Arquitectura Actual
 
-- **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, túneles EoIP, address-lists, colas, rutas, pools y `/log/print`.
-- **Gestión Multi-Router y Vista General (Panel NOC):** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales, la vista agregada de flota (`Flota`) o la pestaña dedicada **Vista General** para supervisar simultáneamente en tiempo real recursos (CPU/RAM/Disco), IP WAN, sensores, consumo de las interfaces elegidas y accesos al histórico compacto de 6 meses.
+- **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) con soporte de **modo Tiempo real (1s)** por delta de bytes y botón manual de actualización, leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, túneles EoIP, address-lists, colas, rutas, pools y `/log/print`.
+- **Gestión Multi-Router y Vista General (Panel NOC):** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales, la vista agregada de flota (`Flota`) o la pestaña dedicada **Vista General** para supervisar simultáneamente en tiempo real recursos (CPU/RAM/Disco), IP WAN, sensores, consumo de las interfaces elegidas y accesos al **histórico compacto de 6 meses** (bloques de 15 min, configurable con `METRICS_ARCHIVE_DAYS`).
 - **Navegación unificada en 6 pestañas:** *Resumen & Radar*, *Vista General*, *Equipos de la Red*, *Tráfico & Interfaces*, *Logs & Sistema* e *Informes IA*.
-- **Informes IA (Fase 1 — Solo Lectura):** Analiza telemetría de flota, logs, Netwatch, WireGuard, EoIP y métricas históricas usando cualquier proveedor OpenAI-compatible (**Google Gemini**, **OpenAI**, **Ollama 100% local** o endpoints personalizados), con **anonimización reversible** de IPs/MACs/nombres, programación diaria/semanal, histórico en MongoDB (`ai_reports`, TTL 180d) y entrega opcional por Webhook (`AI-REPORT`).
+- **Informes IA (Fase 1 — Solo Lectura):** Analiza telemetría de flota, logs, Netwatch, WireGuard, EoIP y métricas históricas con selector dual **API (Nube)** vs **Local**: soporta **Google Gemini**, **OpenAI / ChatGPT**, **Anthropic Claude** (API nativa `/v1/messages`), APIs externas OpenAI-compatible (**Groq / OpenRouter**) y servidores locales (**Ollama**, **LM Studio**, **llama.cpp**, **vLLM**). Incluye **prompt personalizado** (`AI_CUSTOM_PROMPT` / editable en la UI hasta 2000 caracteres), **anonimización reversible** de IPs/MACs/nombres, programación diaria/semanal, histórico en MongoDB (`ai_reports`, TTL 180d) y entrega opcional por Webhook (`AI-REPORT`).
 - **Webhooks salientes con firma HMAC-SHA256:** Notificaciones automáticas ante eventos críticos (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`, `AI-REPORT`) con protección anti-SSRF estricta (bloqueo de RFC1918/Docker/loopback, DNS pinning contra TOCTOU y bloqueo de redirecciones), cooldown y endpoint de prueba `POST /api/webhooks/test`.
 - **API Keys con scopes granulares:** Emisión y revocación de tokens (`read:stats`, `read:logs`, `read:settings`, `read:network`) para integraciones externas y consulta de salud profunda en `GET /api/health/deep`.
 - **Reverse Proxy HTTPS integrado:** Caddy (`mikrovigia-proxy`) con TLS local en el puerto `8443` y redirección automática desde HTTP (`8080`).
-- **Persistencia resiliente en MongoDB (TTL 90d):** Historial de tráfico por equipo, logs históricos, caché GeoIP (7d), métricas (48h), sesiones y bloqueos de login con reconexión automática al arranque mediante *backoff* exponencial.
+- **Persistencia resiliente en MongoDB:** Historial de tráfico por equipo, logs históricos (TTL 90d), caché GeoIP (7d), métricas recientes (48h), **archivo compacto 15m (180d)**, informes IA (`ai_reports`, 180d), sesiones y bloqueos de login con reconexión automática al arranque mediante *backoff* exponencial.
 
 ---
 
@@ -43,7 +43,8 @@ MikroVigia ofrece tres ediciones públicas del mismo proyecto según el escenari
 ```mermaid
 flowchart LR
     MK["Router MikroTik"] <-->|"RouterOS API (8728 / 8729 TLS)"| UI["mikrovigia-ui (Node.js)"]
-    UI --> DB[("mikrovigia-db (MongoDB TTL 90d)")]
+    UI --> DB[("mikrovigia-db (MongoDB)")]
+    UI -.->|"API Cloud (HTTPS) o Local"| AI["Proveedor IA / mikrovigia-ollama"]
     CLIENT["Navegador"] -->|"HTTPS :8443 (HTTP :8080 redir)"| PROXY["mikrovigia-proxy (Caddy)"]
     PROXY --> UI
 ```
@@ -51,12 +52,13 @@ flowchart LR
 | Servicio | Imagen | Puerto Host | Descripción |
 | :--- | :--- | :---: | :--- |
 | `mikrovigia-proxy` | `caddy:2.8.4-alpine` | `8443` (HTTPS), `8080` (HTTP) | Reverse proxy TLS local y redirección HTTPS |
-| `mikrovigia-ui` | Node.js 20 Alpine | *Solo red interna* | Motor de polling API MikroTik, WebSockets e interfaz web |
-| `mikrovigia-db` | `mongo:6.0.19` | *Solo red interna* | Persistencia histórica (TTL 90d), tráfico por equipo y caché GeoIP (7d) |
+| `mikrovigia-ui` | Node.js 20 Alpine | *Solo red interna* | Motor de polling API MikroTik, WebSockets, informes IA e interfaz web |
+| `mikrovigia-db` | `mongo:6.0.19` | *Solo red interna* | Persistencia histórica (logs 90d, archivo compacto 180d, informes IA 180d), tráfico y caché GeoIP (7d) |
+| `ollama` *(opcional · perfil `local-ai`)* | `ollama/ollama:latest` | *Solo red interna* | Motor IA 100% local acotado a `4 GB` RAM / `2 CPUs` (`OLLAMA_KEEP_ALIVE=2m`) |
 
 ---
 
-## Manual de Uso: Las 5 Pestañas
+## Manual de Uso: Las 6 Pestañas
 
 ### 1. Resumen & Radar
 ![Radar GeoIP MikroVigia](docs/img/mikrovigia_radar.svg)
@@ -67,7 +69,7 @@ flowchart LR
 ### 2. Vista General (Panel NOC Multi-Router)
 - **Supervisión simultánea en tiempo real:** Muestra una tarjeta por cada router MikroTik configurado con actualización instantánea vía WebSocket sin tener que cambiar de equipo.
 - **Recursos, IP WAN y sensores por equipo:** Barras de CPU, RAM y Disco, IP WAN pública con copia rápida, modelo, versión de RouterOS, uptime y sensores de `/system/health`.
-- **Selector independiente de interfaces:** Permite elegir por cada tarjeta exactamente qué interfaces monitorizar en la vista general (velocidades `↓ Rx / ↑ Tx` en vivo y totales acumulados), además de fijar routers favoritos (`⭐`) y filtrar por estado.
+- **Selector independiente de interfaces e histórico:** Permite elegir por cada tarjeta exactamente qué interfaces monitorizar en la vista general (velocidades `↓ Rx / ↑ Tx` en vivo y totales acumulados), fijar routers favoritos (`⭐`), filtrar por estado y abrir el **visor histórico compacto (6 meses)**.
 
 ### 3. Equipos de la Red
 ![Equipos y Flujos MikroVigia](docs/img/mikrovigia_devices_flows.svg)
@@ -77,19 +79,22 @@ flowchart LR
 ### 4. Tráfico & Interfaces
 - **Análisis WAN vs LAN en tiempo real:** Clasificación por dirección del tráfico (*Entrante / Saliente / Lateral*).
 - **Consumo acumulado por equipo:** Estadísticas persistidas en MongoDB (24h / Histórico).
-- **Tráfico por interfaz (`bps`):** Selector de interfaces monitorizadas e historial de caídas **UP/DOWN**.
+- **Tráfico por interfaz (`bps`):** Selector de interfaces monitorizadas, historial de caídas **UP/DOWN** y consulta del histórico compacto de 6 meses.
 - **Distribución de protocolos y mapa de calor 24h:** Identificación visual de picos de actividad.
 
 ### 5. Logs & Sistema
-- **Streaming en tiempo real:** Lectura de `/log/print` vía WebSockets con selector de intervalo de refresco (incluido modo *Tiempo real*).
+- **Streaming en tiempo real:** Lectura de `/log/print` vía WebSockets con selector de intervalo de refresco (incluido modo *Tiempo real 1s* y botón manual de actualización).
 - **Gráficas y filtros avanzados:** Actividad por severidad/tópico, puertos bloqueados, buscador histórico en MongoDB (retención 90 días) y **exportación CSV** protegida.
 - **Estado del host:** Métricas de la VM o contenedor donde se ejecuta MikroVigia.
 
-### 5. Informes IA (Fase 1 · Solo Lectura)
-- **Selector dual API vs Local:** Cambia desde la propia pestaña *Informes IA* entre **Modo API** (**Google Gemini**, **OpenAI** o API OpenAI-compatible — 0 RAM extra en tu VM) y **Modo Local** (**Ollama**, **LM Studio**, **llama.cpp** en la VM o en otro equipo de tu LAN).
-- **Optimizado para VM sin GPU (16 GB RAM compartida):** El perfil opcional de Docker `local-ai` (`docker compose --profile local-ai up -d`) levanta `ollama` acotado a `4 GB` RAM / `2 CPUs` con `OLLAMA_KEEP_ALIVE=2m` para descargar el modelo ligero (`qwen2.5:3b`) de memoria en cuanto termina cada informe, y amplía el timeout a `180s`.
-- **Privacidad y seguridad:** Mantiene intacto el usuario `read,api` en MikroTik (sin ejecución de comandos), valida endpoints contra SSRF, cifra la API Key en disco con AES-256-GCM y permite anonimizar IPs, MACs y alias antes de enviar la telemetría.
-- **Informes diarios y semanales:** Programa generación automática diaria (24h) o semanal (7d) con deduplicación al reiniciar, consulta el visor estructurado (puntuación de salud, hallazgos, recomendaciones y descarga `.md`) y activa la entrega automática a `WEBHOOK_URL` (base extensible a Email/Telegram).
+### 6. Asistente IA: Informes (Fase 1) + Propuestas Human-in-the-Loop (Fase 2 · v3.1)
+- **Fase 1 (Solo Lectura):** Selector dual **API (Nube)** (**Google Gemini**, **OpenAI / ChatGPT**, **Anthropic Claude**, Groq/OpenRouter) vs **Local** (**Ollama**, **LM Studio**, **llama.cpp**, **vLLM**), presets actualizados, **Prompt personalizado**, anonimización reversible e informes diarios/semanales con entrega por webhook (`AI-REPORT`).
+- **Fase 2 (*Human-in-the-Loop* · v3.1):**
+  - **Catálogo cerrado de acciones tipadas:** La IA nunca escribe comandos RouterOS libres; solo propone acciones validadas (`block_ip_temp`, `unblock_ip_temp`, `disconnect_ppp_session`, `toggle_interface`, `flush_dns_cache`) persistidas en MongoDB (`ai_decisions`).
+  - **Guardrails deterministas anti-lockout:** Bloqueo estricto contra IPs privadas/LAN/RFC1918, host del router, IP WAN, `AI_PHASE2_PROTECTED_IPS`, interfaces WAN y bridges.
+  - **Bandeja de aprobación y Dry-Run:** Revisa diagnóstico, evidencias, vista previa RouterOS y plan de *rollback*; simula con **Dry-Run** sin tocar el router; aprueba y ejecuta, rechaza con motivo (calibración) o revierte con **Rollback**.
+  - **Credenciales de escritura separadas y Kill Switch:** El polling mantiene intacto el usuario `read,api`; ejecutar acciones aprobadas exige configurar por router una credencial dedicada cifrada con **AES-256-GCM** y desactivar el **Kill Switch global** (`AI_AUTONOMY_MODE=off|suggest`).
+  - **Notificaciones por webhook (`AI-PROPOSAL`):** Avisa automáticamente al crearse nuevas propuestas pendientes (manuales o por eventos críticos como `MGMT-DENIED`).
 
 ---
 
@@ -119,6 +124,13 @@ Copy-Item .env.example .env
 
 ```bash
 docker compose up -d --build
+```
+
+*(Opcional — para levantar además **Ollama local** en la misma VM con límites de CPU/RAM):*
+
+```bash
+docker compose --profile local-ai up -d --build
+docker exec -it mikrovigia-ollama ollama pull qwen2.5:3b
 ```
 
 ### 3. Acceder al panel
@@ -183,7 +195,7 @@ Ejecuta estos comandos en la terminal de **WinBox** o **SSH**, sustituyendo `IP_
 | `MIKROTIK_POLL_MS` | `5000` | Intervalo base de polling en milisegundos (`2000..3600000`) |
 | `GEOIP_EXTERNAL_ENABLED` | `true` | Consultas GeoIP externas a `get.geojs.io` (`false` = solo caché local) |
 | `WEBHOOK_URL` | *(vacío)* | URL destino pública para webhooks de eventos críticos (bloquea IPs privadas/Docker) |
-| `WEBHOOK_EVENTS` | *(vacío)* | Eventos a notificar (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`) |
+| `WEBHOOK_EVENTS` | *(vacío)* | Eventos a notificar (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`, `AI-REPORT`) |
 | `WEBHOOK_SECRET` | *(vacío)* | Secreto opcional para firma HMAC-SHA256 (`X-MikroVigia-Signature`) |
 | `CORS_ALLOWED_ORIGINS` | *(vacío)* | Orígenes CORS adicionales separados por comas |
 | `ALLOW_NO_ORIGIN_WS` | `false` | Permite conexiones WebSocket sin cabecera `Origin` (solo CLI/tests) |
@@ -191,7 +203,32 @@ Ejecuta estos comandos en la terminal de **WinBox** o **SSH**, sustituyendo `IP_
 | `HOST_PROC` | *(vacío)* | Ruta alternativa a `/proc` del host para métricas reales de la VM (ej. `/host/proc`) |
 | `MIKROVIGIA_HOME_LAT` / `LNG` | `40.4168` / `-3.7038` | Coordenadas base del radar GeoIP (aceptadas también como `HOME_LAT` / `HOME_LNG`) |
 | `MIKROVIGIA_HOME_LABEL` | `Mi Router` | Etiqueta del punto base en el radar (aceptada también como `HOME_LABEL`) |
+| `METRICS_ARCHIVE_DAYS` | `180` | Retención en días del histórico compacto (bloques de 15 min) en MongoDB |
 | `TZ` | `Europe/Madrid` | Zona horaria de los contenedores |
+
+### Variables del Asistente IA (`.env`, opcionales — también configurables en la UI)
+
+| Variable | Por defecto | Descripción |
+| :--- | :--- | :--- |
+| `AI_ENABLED` | `false` | Activa el módulo de informes IA |
+| `AI_CONNECTION_MODE` | `api` | Modo de conexión: `api` (nube, 0 RAM extra) o `local` (Ollama / LM Studio en VM o LAN) |
+| `AI_PROVIDER` | `gemini` | Proveedor: `gemini`, `openai`, `anthropic`, `custom` (modo `api`) o `ollama`, `local_custom` (modo `local`) |
+| `AI_BASE_URL` | *(vacío)* | URL base del proveedor (vacío = usa la URL por defecto del proveedor seleccionado) |
+| `AI_API_KEY` | *(vacío)* | API Key (requerida en Gemini/OpenAI/Anthropic; opcional en modo local) |
+| `AI_MODEL` | *(vacío)* | Modelo a utilizar (vacío = `gemini-3.5-flash-lite`, `gpt-4.1-mini`, `claude-haiku-5-5` o `qwen2.5:3b` según proveedor) |
+| `AI_CUSTOM_PROMPT` | *(vacío)* | Instrucciones personalizadas opcionales para enfocar el análisis (máx. 2000 caracteres) |
+| `AI_REDACT_SENSITIVE` | `true` | Anonimiza de forma reversible IPs, MACs y nombres/alias antes de enviar telemetría |
+| `AI_ALLOW_LOCAL_ENDPOINT` | `false` | Permite endpoints IA en red local / Docker (se habilita automáticamente en modo `local`) |
+| `AI_TIMEOUT_MS` | `90000` / `180000` | Timeout de petición IA en ms (`15000..300000`; por defecto `90s` en API y `180s` en Local) |
+| `AI_REPORT_SCHEDULE` | `off` | Programación automática: `off`, `daily`, `weekly` o `both` |
+| `AI_REPORT_HOUR` | `8` | Hora del día (`0..23`) para informes programados |
+| `AI_REPORT_DAY_OF_WEEK` | `1` | Día de la semana para el informe semanal (`0`=Domingo, `1`=Lunes … `6`=Sábado) |
+| `AI_REPORT_ROUTER_ID` | `all` | Ámbito por defecto: `all` (toda la flota) o ID de un router concreto |
+| `AI_REPORT_DELIVER_WEBHOOK` | `false` | Envía automáticamente cada informe generado a `WEBHOOK_URL` (evento `AI-REPORT`) |
+| `AI_AUTONOMY_MODE` | `off` | **Kill Switch Fase 2:** `off` (solo lectura) o `suggest` (*Human-in-the-Loop*, propuestas con aprobación) |
+| `AI_PHASE2_AUTO_PROPOSE_EVENTS` | `false` | Genera propuestas automáticas ante eventos críticos (ej. `MGMT-DENIED` desde IP pública) |
+| `AI_PHASE2_PROPOSAL_TTL_HOURS` | `24` | Caducidad en horas (`1..168`) de las propuestas pendientes |
+| `AI_PHASE2_PROTECTED_IPS` | *(vacío)* | Lista adicional de IPs protegidas anti-lockout (separadas por comas) |
 
 ---
 
@@ -226,9 +263,10 @@ node server.js
 
 ---
 
-## Seguridad implementada (v2.5)
+## Seguridad implementada (v3.0)
 
 - **Permisos mínimos en RouterOS:** Usuario dedicado de solo lectura (`policy=read,api`) y restricción de IP origen tanto en `/ip service` como en `/user`.
+- **Seguridad del módulo IA (Fase 1 · Solo Lectura):** Operación estrictamente pasiva sin ejecución de comandos en RouterOS; cifrado **AES-256-GCM** en disco de la API Key de IA (AAD `ai_provider_key`); validación anti-SSRF con resolución DNS y bloqueo de metadatos cloud (`169.254.169.254`, IPv6 link-local/multicast) y HTTPS obligatorio en proveedores cloud; anonimización reversible de IPs, MACs y nombres/alias antes de enviar telemetría; y defensas contra *prompt injection* tratando logs y nombres de dispositivos como datos no confiables.
 - **Cifrado de credenciales en reposo:** Las contraseñas de routers MikroTik se cifran en MongoDB con **AES-256-GCM** usando `MIKROVIGIA_ENCRYPTION_KEY` (AAD ligada al `routerId`) y protección contra reenvío de claves guardadas al cambiar destino o desactivar TLS.
 - **Cifrado en tránsito y pinning TLS estricto:** Reverse proxy Caddy con TLS local en `:8443`, validación de cabecera `Host` en redirección HTTP `:8080`, `Strict-Transport-Security` y `MIKROVIGIA_ALLOWED_HOSTS`; conexión API-SSL (`8729`, TLS 1.2+) por defecto hacia MikroTik con rechazo en TOFU inicial ante certificados caducados o con mismatch de host (salvo pinning explícito o `MIKROTIK_TLS_TOFU_ALLOW_WARNINGS=true`).
 - **Autenticación, CSRF estricto, rate-limiting LRU y sesiones WebSocket:** Hash con `scrypt` + `crypto.timingSafeEqual`, bloqueo temporal contra fuerza bruta en `/api/login`, evicción TTL/LRU y persistencia en MongoDB para fallos de API Key y lockouts, límite de sesiones activas, validación estricta de `Origin`/`Sec-Fetch-Site`/`Referer` en peticiones mutadoras por cookie, `trust proxy` limitado a subredes internas y revocación inmediata de sockets WebSocket.
@@ -247,6 +285,10 @@ docker compose ps
 
 # Ver logs de la interfaz web
 docker compose logs -f mikrovigia-ui
+
+# Arrancar incluyendo Ollama local (perfil local-ai) y descargar modelo ligero
+docker compose --profile local-ai up -d
+docker exec -it mikrovigia-ollama ollama pull qwen2.5:3b
 
 # Detener los servicios conservando datos
 docker compose down

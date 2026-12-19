@@ -589,6 +589,14 @@ document.addEventListener('DOMContentLoaded', () => {
           if (bridge.onAiReportCreated) bridge.onAiReportCreated(msg.report);
           return;
         }
+        if (msg.type === 'ai_decision_updated') {
+          if (bridge.onAiDecisionUpdated) bridge.onAiDecisionUpdated(msg.decision);
+          return;
+        }
+        if (msg.type === 'ai_phase2_config') {
+          if (bridge.onAiPhase2ConfigUpdated) bridge.onAiPhase2ConfigUpdated(msg.config);
+          return;
+        }
         if (msg.type === 'sys_clear_panel') {
           const clearedRid = msg.routerId || 'all';
           if (clearedRid === 'all') {

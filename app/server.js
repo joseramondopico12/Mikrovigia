@@ -20,6 +20,7 @@ const {
 } = require('./lib/security');
 const { createWebhookNotifier } = require('./lib/webhook-notifier');
 const { createAiReportService } = require('./lib/ai-report-service');
+const { createAiDecisionService } = require('./lib/ai-decision-service');
 const { createAuthContext } = require('./lib/middleware/auth');
 const { createAuthRouter } = require('./lib/routes/auth-routes');
 const { createSystemRouter } = require('./lib/routes/system-routes');
@@ -110,6 +111,7 @@ function createApp(options = {}) {
     authSessions: options.authSessionsCollection || null,
     loginLockouts: options.loginLockoutsCollection || null,
     aiReports: options.aiReportsCollection || null,
+    aiDecisions: options.aiDecisionsCollection || null,
     apiKeyFailures: options.apiKeyFailuresCollection || null,
   };
 
@@ -510,14 +512,6 @@ function createApp(options = {}) {
     }
   });
 
-  if (typeof mikrotikManager.setOnCriticalEvent === 'function') {
-    mikrotikManager.setOnCriticalEvent((event) => {
-      if (webhookNotifier.isEnabled()) {
-        webhookNotifier.notify(event).catch(() => {});
-      }
-    });
-  }
-
   const aiReportService = options.aiReportService || createAiReportService({
     env,
     mikrotikManager,
@@ -532,6 +526,30 @@ function createApp(options = {}) {
     broadcastWs,
     ...(options.aiClient ? { aiClient: options.aiClient } : {}),
   });
+
+  const aiDecisionService = options.aiDecisionService || createAiDecisionService({
+    env,
+    mikrotikManager,
+    aiReportService,
+    getAppSettings: () => appSettings,
+    saveSettingsToDisk,
+    getAiDecisionsCollection: () => collections.aiDecisions,
+    webhookNotifier,
+    broadcastWs,
+    ...(options.aiClient ? { aiClient: options.aiClient } : {}),
+    ...(options.apiClientFactory ? { apiClientFactory: options.apiClientFactory } : {}),
+  });
+
+  if (typeof mikrotikManager.setOnCriticalEvent === 'function') {
+    mikrotikManager.setOnCriticalEvent((event) => {
+      if (webhookNotifier.isEnabled()) {
+        webhookNotifier.notify(event).catch(() => {});
+      }
+      aiDecisionService.handleCriticalEvent(event).catch((err) => {
+        console.warn('[AI Phase2] Error procesando evento critico:', err?.message || err);
+      });
+    });
+  }
 
   if (!options.disableAiScheduler) {
     aiReportService.startScheduler();
@@ -585,6 +603,7 @@ function createApp(options = {}) {
   app.use('/api', createAiRouter({
     authCtx,
     aiReportService,
+    aiDecisionService,
   }));
 
   return {
@@ -595,6 +614,7 @@ function createApp(options = {}) {
     collections,
     mikrotikManager,
     aiReportService,
+    aiDecisionService,
     metricsArchive,
     archiveRetentionDays,
     ensure24hWindow,
@@ -668,6 +688,7 @@ if (require.main === module) {
     collections.authSessions = db.collection('auth_sessions');
     collections.loginLockouts = db.collection('login_lockouts');
     collections.aiReports = db.collection('ai_reports');
+    collections.aiDecisions = db.collection('ai_decisions');
     collections.apiKeyFailures = db.collection('api_key_failures');
     console.log('Conectado a MongoDB correctamente.');
 
@@ -689,6 +710,9 @@ if (require.main === module) {
     collections.geoip.createIndex({ ip: 1 }, { unique: true }).catch(() => {});
     collections.aiReports.createIndex({ createdAt: 1 }, { expireAfterSeconds: 15552000 }).catch(() => {});
     collections.aiReports.createIndex({ period: 1, createdAt: -1 }).catch(() => {});
+    collections.aiDecisions.createIndex({ id: 1 }, { unique: true }).catch(() => {});
+    collections.aiDecisions.createIndex({ status: 1, createdAt: -1 }).catch(() => {});
+    collections.aiDecisions.createIndex({ routerId: 1, createdAt: -1 }).catch(() => {});
 
     await authCtx.hydrateFromDb();
 

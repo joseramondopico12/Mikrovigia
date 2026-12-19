@@ -1125,11 +1125,14 @@
         <div class="ai-header-top">
           <div>
             <div class="ai-title-row">
-              <h3 class="mv-m-0">🤖 Informes Inteligentes (IA)</h3>
-              <span class="ai-phase-pill">Fase 1 · Solo Lectura</span>
+              <h3 class="mv-m-0">🤖 Asistente IA y Propuestas</h3>
+              <span class="ai-phase-pill" id="aiPhasePill">Fase 2 · Kill Switch OFF</span>
+              <button type="button" class="btn btn-sm ai-killswitch-btn" id="aiKillSwitchBtn" title="Interruptor global de Fase 2 (off / suggest)">
+                🛑 Kill Switch: OFF
+              </button>
             </div>
             <p class="muted mv-text-sm mv-mt-4" id="aiStatusSubtitle">
-              Analiza logs, flota y métricas en modo solo lectura para generar informes diarios o semanales sin tocar tu MikroTik.
+              Fase 1 genera informes en solo lectura. Fase 2 (Human-in-the-Loop) propone acciones seguras con simulación Dry-Run y aprobación explícita.
             </p>
             <div class="ai-status-meta mv-mt-6" id="aiStatusMeta">
               <span class="ai-meta-chip" id="aiMetaProvider">Proveedor: Sin configurar</span>
@@ -1151,6 +1154,15 @@
           </div>
         </div>
         <div id="aiActionFeedback" class="ai-feedback hidden" role="status"></div>
+        <div class="ai-subtabs mv-mt-10" id="aiSubtabs" role="tablist" aria-label="Vistas del módulo IA">
+          <button type="button" class="ai-subtab-btn active" data-ai-subtab="reports" role="tab" aria-selected="true">
+            📚 Informes IA (Fase 1 · Solo Lectura)
+          </button>
+          <button type="button" class="ai-subtab-btn" data-ai-subtab="decisions" role="tab" aria-selected="false">
+            🛡️ Bandeja de Propuestas (Fase 2)
+            <span class="tab-badge hidden" id="aiPendingBadge">0</span>
+          </button>
+        </div>
       </div>
 
       <!-- Panel de Configuracion IA (plegable) -->
@@ -1289,8 +1301,8 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
         <div id="aiConfigFeedback" class="ai-feedback hidden" role="status"></div>
       </div>
 
-      <!-- Grid principal: Lista de informes + Detalle -->
-      <div class="ai-reports-grid">
+      <!-- Grid principal: Lista de informes + Detalle (Fase 1) -->
+      <div class="ai-reports-grid" id="aiPhase1Section">
         <div class="panel-card ai-list-card">
           <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
             <h4 class="mv-m-0">📚 Historial de Informes</h4>
@@ -1307,6 +1319,111 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
 
         <div class="panel-card ai-detail-card" id="aiReportDetail">
           <div class="empty-placeholder">Selecciona un informe de la lista para ver el diagnóstico completo, hallazgos y recomendaciones de solo lectura.</div>
+        </div>
+      </div>
+
+      <!-- Seccion Fase 2: Bandeja de Propuestas Human-in-the-Loop -->
+      <div id="aiPhase2Section" class="hidden">
+        <div class="panel-card ai-p2-toolbar-card">
+          <div class="ai-p2-toolbar">
+            <select id="aiProposeRouter" class="time-select" aria-label="Router a analizar para propuestas Fase 2"></select>
+            <input type="text" id="aiProposeFocus" class="form-input ai-p2-focus-input" maxlength="800" placeholder="Enfoque opcional (ej. revisa intentos fallidos SSH/WinBox, túneles PPP colgados o DNS)..." />
+            <button type="button" class="btn btn-primary" id="btnAiProposeNow">🔍 Analizar y Proponer</button>
+            <button type="button" class="btn btn-secondary" id="btnAiTogglePhase2Config">🔐 Escritura y Guardrails</button>
+          </div>
+          <div class="ai-calibration-bar mv-mt-8" id="aiCalibrationBar">
+            <span class="ai-meta-chip" id="aiCalPending">Pendientes: 0</span>
+            <span class="ai-meta-chip" id="aiCalExecuted">Ejecutadas: 0</span>
+            <span class="ai-meta-chip" id="aiCalRejected">Rechazadas: 0</span>
+            <span class="ai-meta-chip" id="aiCalRate">Tasa aprobación: --</span>
+          </div>
+          <div id="aiPhase2Feedback" class="ai-feedback hidden" role="status"></div>
+        </div>
+
+        <!-- Panel de configuracion Fase 2 (plegable) -->
+        <div class="panel-card ai-config-panel hidden" id="aiPhase2ConfigPanel">
+          <div class="mv-flex-between mv-gap-10 mv-flex-wrap mv-mb-10">
+            <div>
+              <h4 class="mv-m-0">🔐 Guardrails y Credenciales de Escritura Separadas (Fase 2)</h4>
+              <span class="muted mv-text-sm">El polling sigue usando tu usuario <code>read,api</code>. Las acciones aprobadas requieren un usuario dedicado con permisos mínimos.</span>
+            </div>
+          </div>
+
+          <form id="aiPhase2ConfigForm" class="ai-config-grid">
+            <div class="ai-field">
+              <label for="aiP2AutonomyMode">Kill Switch / Modo Fase 2</label>
+              <select id="aiP2AutonomyMode" class="form-input">
+                <option value="off">🛑 OFF (Kill Switch — solo lectura)</option>
+                <option value="suggest">🛡️ SUGGEST (Human-in-the-Loop — proponer y aprobar)</option>
+              </select>
+            </div>
+
+            <div class="ai-field">
+              <label for="aiP2TtlHours">Caducidad de propuestas (horas)</label>
+              <input type="number" id="aiP2TtlHours" class="form-input" min="1" max="168" value="24" />
+            </div>
+
+            <div class="ai-field ai-field-wide">
+              <label for="aiP2ProtectedIps">IPs protegidas anti-lockout (separadas por comas)</label>
+              <input type="text" id="aiP2ProtectedIps" class="form-input" placeholder="Ej.: 203.0.113.10, 198.51.100.25 (las LAN/RFC1918, host y WAN ya están protegidas)" />
+            </div>
+
+            <div class="ai-field ai-field-checks">
+              <label class="iface-toggle-label">
+                <input type="checkbox" id="aiP2AutoEvents" />
+                <span>Generar propuesta automática ante eventos críticos (ej. <code>MGMT-DENIED</code> desde IP pública)</span>
+              </label>
+            </div>
+
+            <div class="ai-config-actions">
+              <button type="submit" class="btn btn-primary" id="btnAiSavePhase2Config">💾 Guardar Guardrails</button>
+            </div>
+          </form>
+
+          <hr class="ai-divider" />
+
+          <form id="aiWriteCredForm" class="ai-config-grid">
+            <div class="ai-field">
+              <label for="aiWriteCredRouter">Router destino</label>
+              <select id="aiWriteCredRouter" class="form-input"></select>
+            </div>
+            <div class="ai-field">
+              <label for="aiWriteCredUser">Usuario RouterOS de escritura</label>
+              <input type="text" id="aiWriteCredUser" class="form-input" placeholder="mikrovigia-ops" autocomplete="off" />
+            </div>
+            <div class="ai-field">
+              <label for="aiWriteCredPass">Contraseña (cifrada AES-256-GCM)</label>
+              <input type="password" id="aiWriteCredPass" class="form-input" placeholder="Contraseña del usuario dedicado" autocomplete="new-password" />
+            </div>
+            <div class="ai-config-actions">
+              <button type="submit" class="btn btn-primary" id="btnAiSaveWriteCred">🔑 Guardar Credencial</button>
+              <button type="button" class="btn btn-secondary" id="btnAiClearWriteCred">🗑️ Borrar</button>
+            </div>
+          </form>
+          <div id="aiWriteCredStatusList" class="ai-write-cred-list mv-mt-8"></div>
+          <div id="aiPhase2ConfigFeedback" class="ai-feedback hidden" role="status"></div>
+        </div>
+
+        <!-- Split view: Lista de propuestas + Detalle -->
+        <div class="ai-reports-grid">
+          <div class="panel-card ai-list-card">
+            <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
+              <h4 class="mv-m-0">🛡️ Propuestas de Acción</h4>
+              <div class="ai-period-tabs" id="aiDecisionStatusFilter">
+                <button type="button" class="chip active" data-status="pending">Pendientes</button>
+                <button type="button" class="chip" data-status="executed">Ejecutadas</button>
+                <button type="button" class="chip" data-status="rejected">Rechazadas</button>
+                <button type="button" class="chip" data-status="all">Todas</button>
+              </div>
+            </div>
+            <div id="aiDecisionsList" class="ai-reports-list">
+              <div class="empty-placeholder">No hay propuestas pendientes. Activa Fase 2 (Sugerir) y pulsa "Analizar y Proponer".</div>
+            </div>
+          </div>
+
+          <div class="panel-card ai-detail-card" id="aiDecisionDetail">
+            <div class="empty-placeholder">Selecciona una propuesta para revisar el diagnóstico, los guardrails anti-lockout, simular en Dry-Run, aprobar o rechazar.</div>
+          </div>
         </div>
       </div>
     </section>

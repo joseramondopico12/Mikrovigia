@@ -4328,6 +4328,153 @@ body {
   border-color: var(--primary-blue);
 }
 
+/* FASE 2: HUMAN-IN-THE-LOOP */
+.ai-phase-pill.ai-phase-active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.ai-killswitch-btn {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 99px;
+  cursor: pointer;
+}
+
+.ai-killswitch-btn.ai-ks-off {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.ai-killswitch-btn.ai-ks-on {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}
+
+.ai-subtabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border-card);
+  padding-top: 10px;
+}
+
+.ai-subtab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border-card);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.ai-subtab-btn:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-main);
+}
+
+.ai-subtab-btn.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: var(--border-neon);
+  color: var(--text-main);
+}
+
+.ai-p2-toolbar-card {
+  margin-bottom: 14px;
+}
+
+.ai-p2-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ai-p2-focus-input {
+  flex: 1 1 280px;
+  min-width: 200px;
+}
+
+.ai-calibration-bar,
+.ai-write-cred-list {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-cred-ok {
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #6ee7b7;
+}
+
+.ai-divider {
+  border: 0;
+  border-top: 1px solid var(--border-card);
+  margin: 14px 0;
+}
+
+.ai-sev-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.ai-status-muted {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.ai-status-info {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+}
+
+.ai-detail-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-detail-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-card);
+}
+
+.ai-detail-section h4 {
+  margin: 0 0 6px 0;
+  font-size: 0.88rem;
+}
+
+.ai-evidence-list,
+.ai-guardrails-list {
+  margin: 6px 0 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.84rem;
+}
+
+.ai-guardrails-list {
+  list-style: none;
+  padding-left: 0;
+}
+
 @media (max-width: 960px) {
   .ai-reports-grid {
     grid-template-columns: 1fr;

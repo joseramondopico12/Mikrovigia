@@ -1,5 +1,6 @@
 import { apiFetch, escapeHtml, showToast } from './utils.js';
 import { sharedState, bridge } from './state.js';
+import { initAiPhase2 } from './ai-phase2.js';
 
 const SCHEDULE_LABELS = {
   off: 'Desactivada (manual)',
@@ -624,12 +625,17 @@ export function initAiReports() {
     renderReportsList();
   });
 
+  const phase2Ctrl = initAiPhase2();
+
   bridge.onAiTabActivated = () => {
     populateRouterSelects();
+    if (phase2Ctrl) phase2Ctrl.populatePhase2Routers();
     if (!loadedOnce) {
       loadAll();
+      if (phase2Ctrl) phase2Ctrl.loadDecisions();
     } else {
       loadConfig();
+      if (phase2Ctrl) phase2Ctrl.loadDecisions();
     }
   };
 

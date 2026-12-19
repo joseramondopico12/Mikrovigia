@@ -1060,8 +1060,26 @@ function createAiReportService({
     }
   }
 
+  function getRuntimeClientConfig() {
+    const cfg = ensureConfigState();
+    return {
+      enabled: cfg.enabled,
+      connectionMode: cfg.connectionMode,
+      provider: cfg.provider,
+      baseUrl: cfg.baseUrl,
+      model: cfg.model,
+      apiKey: resolveApiKey(cfg),
+      redactSensitive: cfg.redactSensitive,
+      allowLocal: cfg.allowLocal,
+      timeoutMs: cfg.timeoutMs,
+      deliverWebhook: cfg.deliverWebhook,
+      customPrompt: cfg.customPrompt,
+    };
+  }
+
   return {
     getPublicConfig,
+    getRuntimeClientConfig,
     getHealthSummary,
     updateConfig,
     testConnection,

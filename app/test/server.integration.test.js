@@ -305,6 +305,44 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   });
   assert.equal(aiDelRes.status, 200);
 
+  // 8d. AI Fase 2 endpoints: Kill Switch, scope enforcement, config, list decisions
+  const p2ReadOnlyPost = await fetch(`${baseUrl}/api/ai/phase2/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-API-Key': rawApiKey },
+    body: JSON.stringify({ autonomyMode: 'suggest' }),
+  });
+  assert.equal(p2ReadOnlyPost.status, 403);
+
+  const p2AutoRejected = await fetch(`${baseUrl}/api/ai/phase2/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ autonomyMode: 'auto' }),
+  });
+  assert.equal(p2AutoRejected.status, 400);
+
+  const p2EnableRes = await fetch(`${baseUrl}/api/ai/phase2/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({
+      autonomyMode: 'suggest',
+      proposalTtlHours: 12,
+      protectedIps: '203.0.113.10',
+    }),
+  });
+  assert.equal(p2EnableRes.status, 200);
+  const p2EnableJson = await p2EnableRes.json();
+  assert.equal(p2EnableJson.config.autonomyMode, 'suggest');
+  assert.equal(p2EnableJson.config.killSwitchEngaged, false);
+  assert.deepEqual(p2EnableJson.config.protectedIps, ['203.0.113.10']);
+
+  const p2ListRes = await fetch(`${baseUrl}/api/ai/decisions`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(p2ListRes.status, 200);
+  const p2ListJson = await p2ListRes.json();
+  assert.equal(Array.isArray(p2ListJson.decisions), true);
+  assert.equal(p2ListJson.phase2.autonomyMode, 'suggest');
+
   // 9. WebSocket rejects unauthenticated, accepts valid cookie, and wraps logs in { type: 'log', data }
   await new Promise((resolve) => {
     const wsBad = new WebSocket(`ws://127.0.0.1:${port}/ws/logs`);
