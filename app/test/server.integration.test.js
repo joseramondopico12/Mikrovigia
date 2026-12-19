@@ -299,6 +299,20 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   });
   assert.equal(aiGetRes.status, 200);
 
+  const aiPdfRes = await fetch(`${baseUrl}/api/ai/reports/${encodeURIComponent(aiGenJson.report.id)}/pdf`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(aiPdfRes.status, 200);
+  assert.match(aiPdfRes.headers.get('content-type') || '', /application\/pdf/);
+  assert.match(aiPdfRes.headers.get('content-disposition') || '', /\.pdf"/);
+  const aiPdfBytes = Buffer.from(await aiPdfRes.arrayBuffer());
+  assert.ok(aiPdfBytes.toString('latin1').startsWith('%PDF-1.4\n'));
+
+  const aiPdfMissingRes = await fetch(`${baseUrl}/api/ai/reports/nonexistent_id/pdf`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(aiPdfMissingRes.status, 404);
+
   const aiDelRes = await fetch(`${baseUrl}/api/ai/reports/${encodeURIComponent(aiGenJson.report.id)}`, {
     method: 'DELETE',
     headers: { Cookie: cookiePair, Origin: baseUrl },

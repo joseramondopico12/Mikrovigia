@@ -1247,10 +1247,24 @@
             </select>
           </div>
 
+          <div class="ai-field">
+            <label for="aiCfgRetentionDays">Eliminar informes antiguos</label>
+            <select id="aiCfgRetentionDays" class="form-input">
+              <option value="7">Tras 7 días</option>
+              <option value="15">Tras 15 días</option>
+              <option value="30" selected>Tras 30 días</option>
+              <option value="60">Tras 60 días</option>
+              <option value="90">Tras 90 días</option>
+              <option value="180">Tras 180 días</option>
+              <option value="365">Tras 1 año</option>
+              <option value="0">No eliminar automáticamente</option>
+            </select>
+          </div>
+
           <div class="ai-field ai-field-full">
-            <label for="aiCfgCustomPrompt">Prompt personalizado / Qué debe revisar la IA <span class="muted">(opcional · máx. 2000 caracteres)</span></label>
-            <textarea id="aiCfgCustomPrompt" class="form-input ai-custom-prompt-input" rows="3" maxlength="2000" placeholder="Ej.: Revisa especialmente picos de CPU > 50%, túneles WireGuard/EoIP caídos, top talkers de la LAN y bloqueos en puertos SSH/WinBox. Destaca si aparece algún dispositivo nuevo o tráfico inusual."></textarea>
-            <span class="muted mv-text-xs">Se aplica a los informes manuales y programados manteniendo el modo solo lectura y la anonimización si está activa.</span>
+            <label for="aiCfgCustomPrompt">Prompt de análisis IA <span class="muted">(define exactamente qué revisar y cómo redactar el informe · máx. 4000 caracteres)</span></label>
+            <textarea id="aiCfgCustomPrompt" class="form-input ai-custom-prompt-input" rows="6" maxlength="4000" placeholder="Define aquí los bloques, criterios, umbrales y estilo que debe seguir la IA al redactar el informe."></textarea>
+            <span class="muted mv-text-xs">La IA seguirá exclusivamente las instrucciones que definas aquí (manteniendo siempre modo solo lectura, anonimización si está activa y el formato JSON interno).</span>
           </div>
 
           <div class="ai-field ai-field-checks">

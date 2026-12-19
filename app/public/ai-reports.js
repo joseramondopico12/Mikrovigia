@@ -58,6 +58,7 @@ export function initAiReports() {
   const aiCfgHour = document.getElementById('aiCfgHour');
   const aiCfgDayOfWeek = document.getElementById('aiCfgDayOfWeek');
   const aiCfgTargetRouter = document.getElementById('aiCfgTargetRouter');
+  const aiCfgRetentionDays = document.getElementById('aiCfgRetentionDays');
   const aiCfgCustomPrompt = document.getElementById('aiCfgCustomPrompt');
   const aiCfgRedact = document.getElementById('aiCfgRedact');
   const aiCfgAllowLocal = document.getElementById('aiCfgAllowLocal');
@@ -245,6 +246,16 @@ export function initAiReports() {
     if (aiCfgTargetRouter && Array.from(aiCfgTargetRouter.options).some((o) => o.value === cfg.targetRouterId)) {
       aiCfgTargetRouter.value = cfg.targetRouterId || 'all';
     }
+    if (aiCfgRetentionDays) {
+      const retVal = String(cfg.retentionDays ?? 30);
+      if (!Array.from(aiCfgRetentionDays.options).some((o) => o.value === retVal)) {
+        const opt = document.createElement('option');
+        opt.value = retVal;
+        opt.textContent = retVal === '0' ? 'No eliminar automáticamente' : `Tras ${retVal} días`;
+        aiCfgRetentionDays.appendChild(opt);
+      }
+      aiCfgRetentionDays.value = retVal;
+    }
     if (aiCfgCustomPrompt) aiCfgCustomPrompt.value = cfg.customPrompt || '';
     if (aiCfgRedact) aiCfgRedact.checked = Boolean(cfg.redactSensitive);
     if (aiCfgAllowLocal) aiCfgAllowLocal.checked = Boolean(cfg.allowLocal);
@@ -356,6 +367,7 @@ export function initAiReports() {
           <div class="muted mv-text-xs">Generado: ${escapeHtml(formatDateTime(rep.createdAt))} · Latencia: ${escapeHtml(String(rep.latencyMs || 0))} ms</div>
         </div>
         <div class="ai-detail-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="btnAiDownloadPdf">📄 Descargar PDF</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btnAiCopyMd">📋 Copiar MD</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btnAiDownloadMd">📥 .md</button>
           <button type="button" class="btn btn-secondary btn-sm text-danger" id="btnAiDeleteReport">🗑️</button>
@@ -391,9 +403,44 @@ export function initAiReports() {
       </details>
     `;
 
+    const btnDownloadPdf = document.getElementById('btnAiDownloadPdf');
     const btnCopyMd = document.getElementById('btnAiCopyMd');
     const btnDownloadMd = document.getElementById('btnAiDownloadMd');
     const btnDelete = document.getElementById('btnAiDeleteReport');
+
+    if (btnDownloadPdf) {
+      btnDownloadPdf.addEventListener('click', async () => {
+        const prevLabel = btnDownloadPdf.textContent;
+        btnDownloadPdf.disabled = true;
+        btnDownloadPdf.textContent = '⏳ Generando PDF...';
+        try {
+          const res = await apiFetch(`/api/ai/reports/${encodeURIComponent(rep.id)}/pdf`);
+          if (!res.ok) {
+            let errMsg = `HTTP ${res.status}`;
+            try {
+              const errData = await res.json();
+              if (errData?.error) errMsg = errData.error;
+            } catch (_) {}
+            throw new Error(errMsg);
+          }
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `mikrovigia-informe-${rep.period || 'daily'}-${rep.id || 'ai'}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast('Informe PDF descargado.', 'success');
+        } catch (err) {
+          showToast(`Error descargando PDF: ${err.message}`, 'error');
+        } finally {
+          btnDownloadPdf.disabled = false;
+          btnDownloadPdf.textContent = prevLabel;
+        }
+      });
+    }
 
     if (btnCopyMd) {
       btnCopyMd.addEventListener('click', () => {
@@ -483,6 +530,7 @@ export function initAiReports() {
       scheduleHour: Number.parseInt(aiCfgHour?.value || '8', 10),
       scheduleDayOfWeek: Number.parseInt(aiCfgDayOfWeek?.value || '1', 10),
       targetRouterId: aiCfgTargetRouter?.value || 'all',
+      retentionDays: Number.parseInt(aiCfgRetentionDays?.value ?? '30', 10),
       deliverWebhook: Boolean(aiCfgDeliverWebhook?.checked),
       customPrompt: aiCfgCustomPrompt?.value.trim() || '',
     };
@@ -559,6 +607,7 @@ export function initAiReports() {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
         syncFormFromConfig(data.config);
+        await loadReports();
         showFeedback(aiConfigFeedback, 'Configuración IA guardada correctamente.');
         showToast('Configuración IA guardada.', 'success');
       } catch (err) {

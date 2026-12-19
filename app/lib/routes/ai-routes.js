@@ -3,6 +3,7 @@
 const express = require('express');
 const { asQueryString, auditLog } = require('../security');
 const { createRateLimiter } = require('../middleware/auth');
+const { generateAiReportPdf, buildSafePdfFilename } = require('../report-pdf');
 
 function createAiRouter({ authCtx, aiReportService }) {
   const router = express.Router();
@@ -60,6 +61,28 @@ function createAiRouter({ authCtx, aiReportService }) {
     }
   });
 
+  router.get('/ai/reports/:id/pdf', async (req, res) => {
+    try {
+      const id = asQueryString(req.params.id, 64);
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'ID de informe invalido.' });
+      }
+      const report = await aiReportService.getReportById(id);
+      if (!report) {
+        return res.status(404).json({ success: false, error: 'Informe IA no encontrado.' });
+      }
+      const pdfBuffer = generateAiReportPdf(report);
+      const filename = buildSafePdfFilename(report);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Length', String(pdfBuffer.length));
+      return res.status(200).send(pdfBuffer);
+    } catch (err) {
+      return res.status(500).json({ success: false, error: 'Error generando el PDF del informe IA.' });
+    }
+  });
+
   router.get('/ai/reports/:id', async (req, res) => {
     try {
       const id = asQueryString(req.params.id, 64);
@@ -82,7 +105,7 @@ function createAiRouter({ authCtx, aiReportService }) {
       const period = body.period === 'weekly' ? 'weekly' : 'daily';
       const routerId = asQueryString(body.routerId, 64) || undefined;
       const deliver = body.deliverWebhook !== undefined ? Boolean(body.deliverWebhook) : undefined;
-      const customPrompt = typeof body.customPrompt === 'string' ? body.customPrompt.slice(0, 2000) : undefined;
+      const customPrompt = typeof body.customPrompt === 'string' ? body.customPrompt.slice(0, 4000) : undefined;
 
       const report = await aiReportService.generateReport({
         period,

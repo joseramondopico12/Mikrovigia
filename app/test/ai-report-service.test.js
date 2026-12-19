@@ -27,7 +27,10 @@ function createMockDependencies() {
         uptime: '4d 12h',
         cpuLoad: 18,
         memUsedPct: 42,
+        diskUsedPct: 37,
+        health: [{ name: 'temperature', value: '44', type: 'C' }],
         wanIp: '198.51.100.77',
+        wanChangesCount: 2,
         devicesCount: 12,
         interfacesUp: 4,
         interfacesDown: 0,
@@ -39,7 +42,7 @@ function createMockDependencies() {
       summary: { totalConnections: 34, internetBytes: 1024000, internalBytes: 512000, topTalkers: [] },
       blacklist: { total: 3, items: [] },
       netwatch: [{ host: '1.1.1.1', status: 'down', comment: 'DNS Cloudflare', since: '10m' }],
-      wireguardPeers: [{ name: 'peer-movil' }],
+      wireguardPeers: [{ name: 'peer-movil', interface: 'wg0', disabled: false, lastHandshake: '2m10s', handshakeSeconds: 130 }],
       eoipTunnels: [],
       pppActive: [],
       interfaceEvents: [],
@@ -84,6 +87,19 @@ function createMockDependencies() {
         return { deletedCount: 1 };
       }
       return { deletedCount: 0 };
+    },
+    deleteMany: async (query) => {
+      const cutoff = query?.createdAt?.$lt ? new Date(query.createdAt.$lt).getTime() : null;
+      if (!Number.isFinite(cutoff)) return { deletedCount: 0 };
+      let deletedCount = 0;
+      for (let i = insertedReports.length - 1; i >= 0; i -= 1) {
+        const ts = new Date(insertedReports[i].createdAt).getTime();
+        if (Number.isFinite(ts) && ts < cutoff) {
+          insertedReports.splice(i, 1);
+          deletedCount += 1;
+        }
+      }
+      return { deletedCount };
     },
   };
 
@@ -224,7 +240,10 @@ test('aiReportService encrypts API key, redacts telemetry before AI call, restor
 
   const report = await svc.generateReport({ period: 'daily', trigger: 'manual' });
   assert.equal(capturedPrompts.length, 1);
-  assert.ok(capturedPrompts[0][1].content.includes('Instrucciones adicionales del administrador'));
+  assert.ok(!capturedPrompts[0][0].content.includes('Estado de Flota'), 'System prompt must not hardcode report sections');
+  assert.ok(capturedPrompts[0][1].content.includes('Instrucciones del administrador'));
+  assert.ok(capturedPrompts[0][1].content.includes('"diskUsedPct":37'));
+  assert.ok(capturedPrompts[0][1].content.includes('"handshakeSeconds":130'));
   assert.ok(!capturedPrompts[0][1].content.includes('192.168.88.10'), 'Custom prompt IPs must also be redacted');
   assert.ok(!capturedPrompts[0][1].content.includes('RouterSedeCentral'), 'Custom prompt router names must also be redacted');
   assert.equal(report.healthScore, 76);
@@ -305,4 +324,206 @@ test('aiReportService scheduler triggers daily and weekly once per period withou
   assert.equal(thirdRun.length, 1);
   assert.equal(thirdRun[0].period, 'daily');
   assert.equal(calls, 3);
+});
+
+test('aiReportService purges old reports according to retentionDays setting', async () => {
+  const deps = createMockDependencies();
+  const nowMs = Date.now();
+  const daysAgo = (d) => new Date(nowMs - d * 86400000);
+
+  deps.insertedReports.push(
+    { _id: 'rep_40d', id: 'rep_40d', period: 'daily', createdAt: daysAgo(40) },
+    { _id: 'rep_20d', id: 'rep_20d', period: 'daily', createdAt: daysAgo(20) },
+    { _id: 'rep_10d', id: 'rep_10d', period: 'daily', createdAt: daysAgo(10) },
+    { _id: 'rep_3d', id: 'rep_3d', period: 'daily', createdAt: daysAgo(3) }
+  );
+
+  const svc = createAiReportService({
+    env: {},
+    mikrotikManager: deps.mockManager,
+    getAppSettings: () => deps.appSettings,
+    saveSettingsToDisk: deps.saveSettingsToDisk,
+    inMemoryLogs: deps.inMemoryLogs,
+    getAiReportsCollection: () => deps.mockAiReportsCol,
+  });
+
+  // Default retention is 30 days
+  assert.equal(svc.getPublicConfig().retentionDays, 30);
+
+  // Invalid retentionDays is rejected
+  await assert.rejects(
+    () => svc.updateConfig({ retentionDays: -5 }),
+    /retencion/i
+  );
+
+  // Retention 0 disables automatic purging
+  await svc.updateConfig({ retentionDays: 0 });
+  const noPurge = await svc.purgeExpiredReports(new Date(nowMs), { force: true });
+  assert.equal(noPurge.deletedCount, 0);
+  assert.equal(deps.insertedReports.length, 4);
+
+  // Updating retentionDays to 15 purges 40d and 20d reports immediately
+  await svc.updateConfig({ retentionDays: 15 });
+  assert.deepEqual(deps.insertedReports.map((r) => r.id), ['rep_10d', 'rep_3d']);
+
+  // Updating retentionDays to 7 purges 10d report immediately, keeping 3d report
+  await svc.updateConfig({ retentionDays: 7 });
+  assert.deepEqual(deps.insertedReports.map((r) => r.id), ['rep_3d']);
+
+  // Adding another expired report later is cleaned up by purgeExpiredReports
+  deps.insertedReports.push({ _id: 'rep_9d', id: 'rep_9d', period: 'daily', createdAt: daysAgo(9) });
+  const manualPurge = await svc.purgeExpiredReports(new Date(nowMs), { force: true });
+  assert.equal(manualPurge.deletedCount, 1);
+  assert.deepEqual(deps.insertedReports.map((r) => r.id), ['rep_3d']);
+});
+
+test('aiReportService enriches topDevices with alias/host/WAN-LAN, tracks logs truncation, and includes previousReport', async () => {
+  const deps = createMockDependencies();
+  const capturedPayloads = [];
+
+  // Override snapshot with richer devices (including comment and another device without alias)
+  deps.mockManager.getSnapshot = () => ({
+    routerId: 'r_main',
+    devices: [
+      { ip: '192.168.88.10', mac: 'AA:BB:CC:DD:EE:01', hostname: 'nas-principal', comment: 'Backup diario' },
+      { ip: '192.168.88.25', mac: 'AA:BB:CC:DD:EE:02', hostname: 'pc-oficina', comment: 'Estacion trabajo' },
+    ],
+    summary: { totalConnections: 50, internetBytes: 2048000, internalBytes: 1024000, topTalkers: [] },
+    blacklist: { total: 4, items: [] },
+    netwatch: [],
+    wireguardPeers: [{ name: 'peer-movil', interface: 'wg0', disabled: false, lastHandshake: '2m10s', handshakeSeconds: 130 }],
+    eoipTunnels: [],
+    pppActive: [],
+    interfaceEvents: [],
+    recentMetrics: [{ cpuLoad: 22, memUsedPct: 44, wanRxBps: 6000000, wanTxBps: 1500000 }],
+  });
+
+  // Simulate production deviceTraffic docs (no mac/host stored in MongoDB, only ip + byte counters)
+  const mockDeviceTrafficCol = {
+    find: () => ({
+      sort: () => ({
+        limit: () => ({
+          toArray: async () => [
+            {
+              _id: 'r_main::192.168.88.10',
+              routerId: 'r_main',
+              ip: '192.168.88.10',
+              bytes24h: 85566489600,
+              wanBytes24h: 3758096384,
+              lanBytes24h: 81808393216,
+              bytesTotal: 150000000000,
+            },
+            {
+              _id: 'r_main::192.168.88.25',
+              routerId: 'r_main',
+              ip: '192.168.88.25',
+              bytes24h: 1200000000,
+              wanBytes24h: 900000000,
+              lanBytes24h: 300000000,
+              bytesTotal: 5000000000,
+            },
+          ],
+        }),
+      }),
+    }),
+  };
+
+  // Simulate 1500 sampled logs out of 2450 total in MongoDB
+  const manyLogs = Array.from({ length: 1500 }, (_, i) => ({
+    type: i % 3 === 0 ? 'FIREWALL-BLOCK' : 'INFO',
+    sourceRouterId: 'r_main',
+    sourceRouterName: 'RouterSedeCentral',
+    srcIp: '203.0.113.99',
+    dstPort: '443',
+    message: `event ${i}`,
+    createdAt: new Date(),
+  }));
+  const mockLogsCol = {
+    find: () => ({
+      sort: () => ({
+        limit: () => ({
+          toArray: async () => manyLogs,
+        }),
+      }),
+    }),
+    countDocuments: async () => 2450,
+  };
+
+  const mockAiClient = {
+    chatCompletion: async ({ messages }) => {
+      capturedPayloads.push(messages);
+      return {
+        ok: true,
+        model: 'qwen2.5:7b',
+        latencyMs: 90,
+        content: JSON.stringify({
+          healthScore: 91,
+          severity: 'ok',
+          headline: 'Estado estable',
+          executiveSummary: 'Todo correcto.',
+          findings: [],
+          recommendations: [],
+          markdownReport: '# OK',
+        }),
+      };
+    },
+  };
+
+  const svc = createAiReportService({
+    env: {},
+    mikrotikManager: deps.mockManager,
+    getAppSettings: () => deps.appSettings,
+    saveSettingsToDisk: deps.saveSettingsToDisk,
+    getLogsCollection: () => mockLogsCol,
+    getDeviceTrafficCollection: () => mockDeviceTrafficCol,
+    getAiReportsCollection: () => deps.mockAiReportsCol,
+    aiClient: mockAiClient,
+  });
+
+  await svc.updateConfig({
+    enabled: true,
+    provider: 'ollama',
+    baseUrl: 'http://ollama:11434/v1',
+    model: 'qwen2.5:7b',
+    allowLocal: true,
+    redactSensitive: false,
+  });
+
+  // First report: no previousReport yet
+  const first = await svc.generateReport({ period: 'daily', routerId: 'r_main', trigger: 'manual' });
+  assert.equal(first.telemetrySummary.totalEvents, 2450);
+  assert.equal(first.telemetrySummary.logsTruncated, true);
+  assert.equal(first.telemetrySummary.wanIp, '198.51.100.77');
+  assert.equal(first.telemetrySummary.topDeviceBytes24h, 85566489600);
+
+  const firstTelemetryStr = capturedPayloads[0][1].content;
+  const firstTelemetry = JSON.parse(firstTelemetryStr.split('Telemetria JSON:\n')[1]);
+  assert.equal(firstTelemetry.previousReport, null);
+  assert.equal(firstTelemetry.logsWindow.totalEvents, 1500);
+  assert.equal(firstTelemetry.logsWindow.totalEventsInWindow, 2450);
+  assert.equal(firstTelemetry.logsWindow.logsTruncated, true);
+  assert.equal(firstTelemetry.topDevices.length, 2);
+  assert.equal(firstTelemetry.topDevices[0].mac, 'AA:BB:CC:DD:EE:01');
+  assert.equal(firstTelemetry.topDevices[0].host, 'nas-principal');
+  assert.equal(firstTelemetry.topDevices[0].comment, 'Backup diario');
+  assert.equal(firstTelemetry.topDevices[0].alias, 'ServidorNAS');
+  assert.equal(firstTelemetry.topDevices[0].displayName, 'ServidorNAS');
+  assert.equal(firstTelemetry.topDevices[0].wanBytes24h, 3758096384);
+  assert.equal(firstTelemetry.topDevices[0].lanBytes24h, 81808393216);
+  assert.equal(firstTelemetry.topDevices[1].displayName, 'pc-oficina');
+
+  // Second report with redactSensitive enabled: previousReport must be populated and hostnames/IPs redacted
+  await svc.updateConfig({ redactSensitive: true });
+  await svc.generateReport({ period: 'daily', routerId: 'r_main', trigger: 'manual' });
+
+  const secondTelemetryStr = capturedPayloads[1][1].content;
+  assert.ok(!secondTelemetryStr.includes('nas-principal'), 'Device hostname must be redacted');
+  assert.ok(!secondTelemetryStr.includes('pc-oficina'), 'Second device hostname must be redacted');
+  assert.ok(!secondTelemetryStr.includes('198.51.100.77'), 'WAN IP including previousReport.wanIp must be redacted');
+  const secondTelemetry = JSON.parse(secondTelemetryStr.split('Telemetria JSON:\n')[1]);
+  assert.ok(secondTelemetry.previousReport, 'Second report must include previousReport');
+  assert.equal(secondTelemetry.previousReport.id, first.id);
+  assert.equal(secondTelemetry.previousReport.healthScore, 91);
+  assert.equal(secondTelemetry.previousReport.topDeviceBytes24h, 85566489600);
+  assert.match(secondTelemetry.previousReport.wanIp, /^PUB_IP_\d+$/);
 });
