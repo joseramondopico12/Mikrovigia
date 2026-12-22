@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v3.0 — Centro de Monitorización MikroTik API + IA</title>
+  <title>MikroVigia v3.1.1 — Centro de Monitorización MikroTik API + IA</title>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css"/>
   <script src="vendor/leaflet/leaflet.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -39,7 +39,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v3.0</span></h1>
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">v3.1.1</span></h1>
           <p class="subtitle">Equipos, Tráfico, Radar y Logs vía API MikroTik</p>
         </div>
       </div>
@@ -144,7 +144,7 @@
       <div class="welcome-card" id="welcomeCard">
         <div class="welcome-top">
           <div>
-            <h3>👋 Bienvenido a MikroVigia v2.5 — Conecta tu MikroTik por API</h3>
+            <h3>👋 Bienvenido a MikroVigia v3.1.1 — Conecta tu MikroTik por API</h3>
             <p>Observa equipos conectados, tráfico por interfaz en tiempo real, conexiones activas, bloqueos del firewall y salud del router sin necesidad de Syslog ni scripts externos.</p>
           </div>
           <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida" aria-label="Ocultar guía de bienvenida">&times;</button>
@@ -386,10 +386,10 @@
               </h4>
               <span class="top-ips-window-badge">API + Logs</span>
             </div>
-            <div class="ip-filter-tabs" id="ipScopeTabs" role="tablist">
-              <button type="button" class="ip-tab active" data-ip-scope="all">Todas <span class="ip-tab-count" id="ipCountAll">0</span></button>
-              <button type="button" class="ip-tab" data-ip-scope="external">🌍 Externas <span class="ip-tab-count" id="ipCountExt">0</span></button>
-              <button type="button" class="ip-tab" data-ip-scope="internal">🏠 Internas <span class="ip-tab-count" id="ipCountInt">0</span></button>
+            <div class="ip-filter-tabs" id="ipScopeTabs" role="tablist" aria-label="Filtrar IPs bloqueadas por ámbito">
+              <button type="button" class="ip-tab active" data-ip-scope="all" role="tab" aria-selected="true">Todas <span class="ip-tab-count" id="ipCountAll">0</span></button>
+              <button type="button" class="ip-tab" data-ip-scope="external" role="tab" aria-selected="false">🌍 Externas <span class="ip-tab-count" id="ipCountExt">0</span></button>
+              <button type="button" class="ip-tab" data-ip-scope="internal" role="tab" aria-selected="false">🏠 Internas <span class="ip-tab-count" id="ipCountInt">0</span></button>
             </div>
           </div>
           <div class="chart-body top-ips-body" id="topAttackersBody">
@@ -437,11 +437,11 @@
 
       <div class="devices-controls-bar">
         <div class="device-filter-chips" id="fleetFilterChips" role="tablist" aria-label="Filtrar routers por estado">
-          <button type="button" class="chip active" data-fleet-filter="all">Todos</button>
-          <button type="button" class="chip" data-fleet-filter="online">🟢 Online</button>
-          <button type="button" class="chip" data-fleet-filter="error">🔴 Error</button>
-          <button type="button" class="chip" data-fleet-filter="paused">⏸️ Pausados</button>
-          <button type="button" class="chip" data-fleet-filter="pinned">⭐ Fijados</button>
+          <button type="button" class="chip active" data-fleet-filter="all" role="tab" aria-selected="true">Todos</button>
+          <button type="button" class="chip" data-fleet-filter="online" role="tab" aria-selected="false">🟢 Online</button>
+          <button type="button" class="chip" data-fleet-filter="error" role="tab" aria-selected="false">🔴 Error</button>
+          <button type="button" class="chip" data-fleet-filter="paused" role="tab" aria-selected="false">⏸️ Pausados</button>
+          <button type="button" class="chip" data-fleet-filter="pinned" role="tab" aria-selected="false">⭐ Fijados</button>
         </div>
       </div>
 
@@ -487,13 +487,13 @@
       </div>
 
       <div class="devices-controls-bar">
-        <div class="device-filter-chips" id="deviceFilterChips" role="tablist">
-          <button type="button" class="chip active" data-dev-filter="all">Todos</button>
-          <button type="button" class="chip" data-dev-filter="online">🟢 Online</button>
-          <button type="button" class="chip" data-dev-filter="blocked">🛡️ Con bloqueos</button>
-          <button type="button" class="chip" data-dev-filter="dhcp">📡 DHCP</button>
-          <button type="button" class="chip" data-dev-filter="arp">🔗 ARP</button>
-          <button type="button" class="chip" data-dev-filter="wifi">📶 Wi-Fi</button>
+        <div class="device-filter-chips" id="deviceFilterChips" role="tablist" aria-label="Filtrar equipos por estado">
+          <button type="button" class="chip active" data-dev-filter="all" role="tab" aria-selected="true">Todos</button>
+          <button type="button" class="chip" data-dev-filter="online" role="tab" aria-selected="false">🟢 Online</button>
+          <button type="button" class="chip" data-dev-filter="blocked" role="tab" aria-selected="false">🛡️ Con bloqueos</button>
+          <button type="button" class="chip" data-dev-filter="dhcp" role="tab" aria-selected="false">📡 DHCP</button>
+          <button type="button" class="chip" data-dev-filter="arp" role="tab" aria-selected="false">🔗 ARP</button>
+          <button type="button" class="chip" data-dev-filter="wifi" role="tab" aria-selected="false">📶 Wi-Fi</button>
         </div>
         <div class="device-sort-wrap">
           <label for="deviceSortSelect">Ordenar:</label>
@@ -1326,7 +1326,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
     </section>
 
     <footer class="footer">
-      <span>MikroVigia v3.0 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
+      <span>MikroVigia v3.1.1 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
     </footer>
   </div>
 

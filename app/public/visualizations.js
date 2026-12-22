@@ -73,12 +73,12 @@ export function initVisualizations() {
     }
   }
 
-  function drawMiniSparkline(canvasId, values, options) {
+  function drawMiniSparkline(canvasId, values, options, legacyFillTop) {
     const canvas = document.getElementById(canvasId);
     if (!canvas || !canvas.getContext) return;
 
     const opts = typeof options === 'string'
-      ? { strokeColor: options, fillTop: arguments[3] || 'rgba(56,189,248,0.16)' }
+      ? { strokeColor: options, fillTop: legacyFillTop || 'rgba(56,189,248,0.16)' }
       : (options || {});
     const strokeColor = opts.strokeColor || '#00f2fe';
     const minCeiling = Number(opts.minCeiling) > 0 ? Number(opts.minCeiling) : 1;

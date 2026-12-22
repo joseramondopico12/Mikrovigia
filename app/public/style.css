@@ -401,6 +401,10 @@ body {
   color: #fb7185;
 }
 
+.is-danger-val {
+  color: #ef4444;
+}
+
 .dropdown-divider {
   height: 1px;
   background: var(--border-card);

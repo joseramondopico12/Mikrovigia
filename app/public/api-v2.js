@@ -608,7 +608,7 @@ export function initApiV2() {
       }
       if (elDown) {
         elDown.textContent = String(downIfaces.length);
-        elDown.style.color = downIfaces.length > 0 ? '#ef4444' : '';
+        elDown.classList.toggle('is-danger-val', downIfaces.length > 0);
       }
       if (elDownWan) elDownWan.textContent = `${downWanCount} WAN afectadas`;
       if (elTotBps) elTotBps.textContent = formatBps(totalRxBps + totalTxBps);
@@ -1215,8 +1215,12 @@ export function initApiV2() {
     document.getElementById('fleetFilterChips')?.addEventListener('click', (e) => {
       const btn = e.target.closest('.chip[data-fleet-filter]');
       if (!btn) return;
-      document.querySelectorAll('#fleetFilterChips .chip').forEach((c) => c.classList.remove('active'));
+      document.querySelectorAll('#fleetFilterChips .chip').forEach((c) => {
+        c.classList.remove('active');
+        c.setAttribute('aria-selected', 'false');
+      });
       btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
       fleetStatusFilter = btn.getAttribute('data-fleet-filter') || 'all';
       renderFleetOverviewTab();
     });

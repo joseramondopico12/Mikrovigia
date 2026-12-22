@@ -1,4 +1,4 @@
-import { apiFetch, escapeHtml, showToast } from './utils.js';
+import { apiFetch, escapeHtml, showToast, showConfirmModal } from './utils.js';
 import { sharedState, bridge } from './state.js';
 
 const SCHEDULE_LABELS = {
@@ -76,6 +76,7 @@ export function initAiReports() {
 
   let currentConfig = null;
   let reportsCache = [];
+  const reportDetailCache = new Map();
   let selectedReportId = null;
   let activePeriodFilter = 'all';
   let activeMode = 'api';
@@ -301,7 +302,43 @@ export function initAiReports() {
     }).join('');
 
     const selected = reportsCache.find((r) => r.id === selectedReportId) || filtered[0];
-    renderReportDetail(selected);
+    loadAndRenderReportDetail(selected);
+  }
+
+  async function loadAndRenderReportDetail(summaryRep) {
+    if (!summaryRep) {
+      renderReportDetail(null);
+      return;
+    }
+    const id = summaryRep.id;
+    const cached = reportDetailCache.get(id);
+    if (cached) {
+      renderReportDetail(cached);
+      return;
+    }
+    if (typeof summaryRep.markdownReport === 'string') {
+      reportDetailCache.set(id, summaryRep);
+      renderReportDetail(summaryRep);
+      return;
+    }
+
+    aiReportDetail.innerHTML = '<div class="empty-placeholder">Cargando detalle completo del informe IA...</div>';
+    try {
+      const res = await apiFetch(`/api/ai/reports/${encodeURIComponent(id)}`);
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.report) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      reportDetailCache.set(id, data.report);
+      if (selectedReportId === id) {
+        renderReportDetail(data.report);
+      }
+    } catch (err) {
+      if (selectedReportId === id) {
+        renderReportDetail(summaryRep);
+      }
+      showToast(`No se pudo cargar el detalle del informe IA: ${err.message}`, 'error');
+    }
   }
 
   function renderReportDetail(rep) {
@@ -468,7 +505,13 @@ export function initAiReports() {
 
     if (btnDelete) {
       btnDelete.addEventListener('click', async () => {
-        if (!confirm('¿Eliminar este informe IA del historial?')) return;
+        const confirmed = await showConfirmModal({
+          title: 'Eliminar informe IA',
+          message: '¿Eliminar este informe IA del historial? Esta acción no se puede deshacer.',
+          confirmLabel: 'Eliminar',
+          danger: true,
+        });
+        if (!confirmed) return;
         try {
           const res = await apiFetch(`/api/ai/reports/${encodeURIComponent(rep.id)}`, { method: 'DELETE' });
           const data = await res.json();
@@ -476,6 +519,7 @@ export function initAiReports() {
             throw new Error(data.error || `HTTP ${res.status}`);
           }
           reportsCache = reportsCache.filter((r) => r.id !== rep.id);
+          reportDetailCache.delete(rep.id);
           if (selectedReportId === rep.id) selectedReportId = null;
           renderReportsList();
           showToast('Informe eliminado.', 'success');
@@ -490,21 +534,27 @@ export function initAiReports() {
     try {
       const res = await apiFetch('/api/ai/config');
       const data = await res.json();
-      if (res.ok && data.success && data.config) {
-        syncFormFromConfig(data.config);
+      if (!res.ok || !data.success || !data.config) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
       }
-    } catch (_) {}
+      syncFormFromConfig(data.config);
+    } catch (err) {
+      showToast(`Error cargando configuración IA: ${err.message}`, 'error');
+    }
   }
 
   async function loadReports() {
     try {
       const res = await apiFetch('/api/ai/reports?limit=30');
       const data = await res.json();
-      if (res.ok && data.success && Array.isArray(data.reports)) {
-        reportsCache = data.reports;
-        renderReportsList();
+      if (!res.ok || !data.success || !Array.isArray(data.reports)) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
       }
-    } catch (_) {}
+      reportsCache = data.reports;
+      renderReportsList();
+    } catch (err) {
+      showToast(`Error cargando informes IA: ${err.message}`, 'error');
+    }
   }
 
   async function loadAll() {
@@ -636,6 +686,7 @@ export function initAiReports() {
         if (!res.ok || !data.success || !data.report) {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
+        reportDetailCache.set(data.report.id, data.report);
         reportsCache.unshift(data.report);
         selectedReportId = data.report.id;
         renderReportsList();

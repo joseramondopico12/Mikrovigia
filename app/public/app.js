@@ -25,9 +25,11 @@ document.addEventListener('DOMContentLoaded', () => {
   let logsStore = [];
   const seenLogIds = new Set();
 
-  function isLogInActiveScope(log) {
+  function isLogInActiveScope(log, targetRid = null) {
     if (!log) return false;
-    const rid = bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all';
+    const rid = targetRid !== null
+      ? targetRid
+      : (bridge.getActiveRouterId ? bridge.getActiveRouterId() : 'all');
     if (!rid || rid === 'all') return true;
     if (log.sourceRouterId) return log.sourceRouterId === rid;
     const routers = bridge.getRoutersList ? bridge.getRoutersList() : [];
@@ -596,7 +598,7 @@ document.addEventListener('DOMContentLoaded', () => {
             seenLogIds.clear();
             clearRadarMarkers();
           } else {
-            logsStore = logsStore.filter((l) => (l.sourceRouterId || 'default') !== clearedRid);
+            logsStore = logsStore.filter((l) => !isLogInActiveScope(l, clearedRid));
             seenLogIds.clear();
             for (const l of logsStore) {
               if (l.id) seenLogIds.add(l.id);
@@ -1184,8 +1186,12 @@ document.addEventListener('DOMContentLoaded', () => {
     deviceFilterChipsEl.addEventListener('click', (e) => {
       const btn = e.target.closest('.chip[data-dev-filter]');
       if (!btn) return;
-      deviceFilterChipsEl.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      deviceFilterChipsEl.querySelectorAll('.chip').forEach((c) => {
+        c.classList.remove('active');
+        c.setAttribute('aria-selected', 'false');
+      });
       btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
       deviceFilterChip = btn.getAttribute('data-dev-filter') || 'all';
       renderDevicesTab();
     });
@@ -1721,8 +1727,12 @@ document.addEventListener('DOMContentLoaded', () => {
     ipScopeTabs.addEventListener('click', (e) => {
       const btn = e.target.closest('.ip-tab');
       if (!btn) return;
-      ipScopeTabs.querySelectorAll('.ip-tab').forEach(b => b.classList.remove('active'));
+      ipScopeTabs.querySelectorAll('.ip-tab').forEach((b) => {
+        b.classList.remove('active');
+        b.setAttribute('aria-selected', 'false');
+      });
       btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
       currentIpScope = btn.getAttribute('data-ip-scope');
       updateTopAttackers();
     });
