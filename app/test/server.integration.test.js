@@ -94,6 +94,9 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
 
   const seededRouter = ctx.mikrotikManager.upsertRouter('r1', { name: 'Lab', host: '', enabled: false });
   seededRouter.state.status = 'connected';
+  seededRouter.state.system = { 'board-name': 'RB5009', 'cpu-load': '12' };
+  seededRouter.state.wanIp = '198.51.100.77';
+  seededRouter.state.netwatch = [{ host: '1.1.1.1', status: 'up' }];
   seededRouter.state.devices = [{ ip: '192.168.88.10', mac: 'AA:BB:CC:11:22:33', hostname: 'PC-Lab' }];
   seededRouter.state.interfaces = [{ name: 'ether1', macAddress: 'D4:CA:6D:00:00:01', rxBps: 1000, txBps: 500 }];
   seededRouter.state.blacklist = { total: 1, items: [{ list: 'bl', address: '203.0.113.5' }] };
@@ -233,6 +236,31 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   });
   assert.equal(forbiddenScopeRes.status, 403);
 
+  // 7b. /api/telemetry redacts wanIp and netwatch for read:stats-only API key (SEC-01)
+  const statsTelemetryRes = await fetch(`${baseUrl}/api/telemetry`, {
+    headers: { 'X-API-Key': rawApiKey },
+  });
+  assert.equal(statsTelemetryRes.status, 200);
+  const statsTelemetryJson = await statsTelemetryRes.json();
+  assert.equal(statsTelemetryJson.routers.length, 1);
+  assert.equal(statsTelemetryJson.routers[0].wanIp, null);
+  assert.deepEqual(statsTelemetryJson.routers[0].netwatch, []);
+
+  // 7c. POST /api/devices/alias validates routerId format and existence (SEC-06)
+  const badAliasRouterRes = await fetch(`${baseUrl}/api/devices/alias`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ key: '192.168.88.10', name: 'PC', routerId: 'bad::id' }),
+  });
+  assert.equal(badAliasRouterRes.status, 400);
+
+  const missingAliasRouterRes = await fetch(`${baseUrl}/api/devices/alias`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ key: '192.168.88.10', name: 'PC', routerId: 'nonexistent-router' }),
+  });
+  assert.equal(missingAliasRouterRes.status, 400);
+
   // 8. POST /api/logs/clear accepts routerId
   const clearRes = await fetch(`${baseUrl}/api/logs/clear`, {
     method: 'POST',
@@ -287,17 +315,33 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   const aiGenJson = await aiGenRes.json();
   assert.equal(aiGenJson.report.healthScore, 91);
 
-  const aiListRes = await fetch(`${baseUrl}/api/ai/reports`, {
+  // SEC-01: read:stats-only API key cannot access /api/ai/reports* (requires read:network)
+  const aiListForbiddenRes = await fetch(`${baseUrl}/api/ai/reports`, {
     headers: { 'X-API-Key': rawApiKey },
+  });
+  assert.equal(aiListForbiddenRes.status, 403);
+
+  // Invalid limit query returns HTTP 400
+  const aiBadLimitRes = await fetch(`${baseUrl}/api/ai/reports?limit=abc`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(aiBadLimitRes.status, 400);
+
+  // Session cookie lists summary-only reports (omitting markdownReport)
+  const aiListRes = await fetch(`${baseUrl}/api/ai/reports`, {
+    headers: { Cookie: cookiePair },
   });
   assert.equal(aiListRes.status, 200);
   const aiListJson = await aiListRes.json();
   assert.equal(aiListJson.reports.length, 1);
+  assert.equal(aiListJson.reports[0].markdownReport, undefined);
 
   const aiGetRes = await fetch(`${baseUrl}/api/ai/reports/${encodeURIComponent(aiGenJson.report.id)}`, {
     headers: { Cookie: cookiePair },
   });
   assert.equal(aiGetRes.status, 200);
+  const aiGetJson = await aiGetRes.json();
+  assert.ok(typeof aiGetJson.report.markdownReport === 'string' && aiGetJson.report.markdownReport.length > 0);
 
   const aiPdfRes = await fetch(`${baseUrl}/api/ai/reports/${encodeURIComponent(aiGenJson.report.id)}/pdf`, {
     headers: { Cookie: cookiePair },

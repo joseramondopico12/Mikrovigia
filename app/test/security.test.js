@@ -144,6 +144,18 @@ test('createTlsAskValidator bloquea 0.0.0.0/multicast y respeta MIKROVIGIA_ALLOW
   assert.equal(strictValidator('192.168.88.10'), false);
   assert.equal(strictValidator('172.19.0.3', '::ffff:172.19.0.3'), true);
   assert.equal(strictValidator('172.19.0.4', '::ffff:172.19.0.3'), false);
+
+  // TTL expiration frees dynamic slots (SEC-04)
+  let fakeNow = 1000000;
+  const ttlValidator = createTlsAskValidator({
+    maxDynamicHosts: 1,
+    dynamicTtlMs: 60000,
+    nowFn: () => fakeNow,
+  });
+  assert.equal(ttlValidator('192.168.88.10'), true);
+  assert.equal(ttlValidator('192.168.88.11'), false);
+  fakeNow += 61000;
+  assert.equal(ttlValidator('192.168.88.11'), true);
 });
 
 test('createAdminPasswordVerifier valida con scrypt tanto password plano como ADMIN_PASSWORD_HASH', () => {

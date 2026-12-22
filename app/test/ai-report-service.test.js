@@ -527,3 +527,76 @@ test('aiReportService enriches topDevices with alias/host/WAN-LAN, tracks logs t
   assert.equal(secondTelemetry.previousReport.topDeviceBytes24h, 85566489600);
   assert.match(secondTelemetry.previousReport.wanIp, /^PUB_IP_\d+$/);
 });
+
+test('aiReportService normalizes baseUrl (SEC-03), resolves scoped routerId:: aliases, and projects summaryOnly list', async () => {
+  const deps = createMockDependencies();
+  deps.appSettings.deviceAliases = {
+    'r_main::AA:BB:CC:DD:EE:01': { name: 'NAS-Scoped-MAC', icon: 'server' },
+    'r_main::192.168.88.25': { name: 'PC-Scoped-IP', icon: 'pc' },
+  };
+  deps.mockManager.getSnapshot = () => ({
+    routerId: 'r_main',
+    devices: [
+      { ip: '192.168.88.10', mac: 'AA:BB:CC:DD:EE:01', hostname: 'nas-principal' },
+      { ip: '192.168.88.25', mac: '', hostname: 'pc-oficina' },
+    ],
+    summary: {
+      totalConnections: 10,
+      internetBytes: 1000,
+      internalBytes: 500,
+      topTalkers: [
+        { ip: '192.168.88.10', mac: 'AA:BB:CC:DD:EE:01', bytes: 5000 },
+        { ip: '192.168.88.25', bytes: 3000 },
+      ],
+    },
+    blacklist: { total: 0, items: [] },
+    netwatch: [],
+    wireguardPeers: [],
+    eoipTunnels: [],
+    pppActive: [],
+    interfaceEvents: [],
+    recentMetrics: [],
+  });
+
+  const svc = createAiReportService({
+    env: {},
+    mikrotikManager: deps.mockManager,
+    getAppSettings: () => deps.appSettings,
+    saveSettingsToDisk: deps.saveSettingsToDisk,
+    getAiReportsCollection: () => deps.mockAiReportsCol,
+    aiClient: {
+      chatCompletion: async () => ({
+        ok: true,
+        model: 'qwen2.5:3b',
+        latencyMs: 20,
+        content: JSON.stringify({
+          healthScore: 95,
+          severity: 'ok',
+          headline: 'OK',
+          executiveSummary: 'Todo ok',
+          findings: [],
+          recommendations: [],
+          markdownReport: '# Full Markdown Body',
+        }),
+      }),
+    },
+  });
+
+  const cfg = await svc.updateConfig({
+    enabled: true,
+    provider: 'ollama',
+    baseUrl: 'http://ollama:11434/v1/?token=should-strip',
+    model: 'qwen2.5:3b',
+    allowLocal: true,
+  });
+  assert.equal(cfg.baseUrl, 'http://ollama:11434/v1');
+
+  const { telemetry } = await svc.collectReportTelemetry({ period: 'daily', routerId: 'r_main' });
+  assert.equal(telemetry.topDevices[0].alias, 'NAS-Scoped-MAC');
+  assert.equal(telemetry.topDevices[1].alias, 'PC-Scoped-IP');
+
+  await svc.generateReport({ period: 'daily', routerId: 'r_main' });
+  const summaryList = await svc.listReports({ summaryOnly: true });
+  assert.equal(summaryList.length, 1);
+  assert.equal(summaryList[0].markdownReport, undefined);
+});

@@ -218,3 +218,85 @@ test('createAiClient supports Anthropic Claude Messages API and OpenAI GPT-5 max
   assert.equal(openaiCalls[0].body.max_tokens, undefined);
   assert.equal(openaiCalls[0].body.temperature, undefined);
 });
+
+test('validateAiEndpoint blocks Docker internal services and port 27017 even with allowLocal (SEC-02)', async () => {
+  const dockerLookup = async () => [{ address: '172.18.0.2', family: 4 }];
+
+  for (const blockedUrl of [
+    'http://mikrovigia-db:27017/v1',
+    'http://mikrovigia-ui:8080/v1',
+    'http://mikrovigia-proxy:8443/v1',
+    'http://192.168.88.50:27017/v1',
+  ]) {
+    const res = await validateAiEndpoint(blockedUrl, {
+      provider: 'ollama',
+      allowLocal: true,
+      lookupImpl: dockerLookup,
+    });
+    assert.equal(res.valid, false, `Expected ${blockedUrl} to be blocked`);
+  }
+});
+
+test('createAiClient uses DNS-pinned transport by default and rejects redirects (SEC-02)', async () => {
+  const { EventEmitter } = require('events');
+  let capturedOptions = null;
+
+  const mockTransport = {
+    request: (opts, cb) => {
+      capturedOptions = opts;
+      const req = new EventEmitter();
+      req.end = () => {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        cb(res);
+        res.emit('data', Buffer.from(JSON.stringify({
+          model: 'gemini-3.5-flash-lite',
+          choices: [{ message: { content: 'OK' } }],
+        })));
+        res.emit('end');
+      };
+      req.destroy = () => {};
+      return req;
+    },
+  };
+
+  const client = createAiClient({
+    lookupImpl: async () => [{ address: '142.250.184.10', family: 4 }],
+    transportImpl: mockTransport,
+  });
+
+  const res = await client.chatCompletion({
+    provider: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    apiKey: 'secret-key-123456',
+    model: 'gemini-3.5-flash-lite',
+    messages: [{ role: 'user', content: 'OK' }],
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(capturedOptions.servername, 'generativelanguage.googleapis.com');
+  assert.equal(capturedOptions.rejectUnauthorized, true);
+  let pinnedAddr = null;
+  capturedOptions.lookup('generativelanguage.googleapis.com', {}, (_err, addr) => {
+    pinnedAddr = addr;
+  });
+  assert.equal(pinnedAddr, '142.250.184.10');
+});
+
+test('createPrivacyRedactor redacts and restores IPv6 and internal domains without corrupting timestamps (SEC-05)', () => {
+  const redactor = createPrivacyRedactor();
+  const sample = 'A las 12:34:56 el host nas-01.lan y printer.local (2001:db8::10 y fe80::1) accedieron a router.home.arpa.';
+  const redacted = redactor.redactText(sample);
+
+  assert.ok(redacted.includes('12:34:56'), 'Timestamp HH:MM:SS must not be treated as IPv6');
+  assert.ok(!redacted.includes('2001:db8::10'));
+  assert.ok(!redacted.includes('fe80::1'));
+  assert.ok(!redacted.includes('nas-01.lan'));
+  assert.ok(!redacted.includes('printer.local'));
+  assert.ok(!redacted.includes('router.home.arpa'));
+  assert.ok(redacted.includes('IPV6_1'));
+  assert.ok(redacted.includes('INT_DOMAIN_1'));
+
+  const restored = redactor.restoreText(redacted);
+  assert.equal(restored, sample);
+});
