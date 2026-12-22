@@ -165,7 +165,22 @@ function createSystemRouter({
       return res.status(400).json({ success: false, error: 'Clave de dispositivo invalida (debe ser IPv4 o MAC).' });
     }
     const cleanKey = key.trim().toUpperCase().includes(':') ? key.trim().toUpperCase() : key.trim();
-    const cleanRouterId = typeof routerId === 'string' ? routerId.trim().slice(0, 64) : '';
+    const rawRouterId = routerId !== undefined && routerId !== null ? String(routerId).trim() : '';
+    let cleanRouterId = '';
+    if (rawRouterId) {
+      if (rawRouterId.length > 64 || !/^[a-zA-Z0-9._-]+$/.test(rawRouterId)) {
+        return res.status(400).json({ success: false, error: 'Identificador routerId invalido.' });
+      }
+      if (
+        rawRouterId !== 'default' &&
+        rawRouterId !== 'all' &&
+        mikrotikManager?.services &&
+        !mikrotikManager.services.has(rawRouterId)
+      ) {
+        return res.status(400).json({ success: false, error: `Router "${rawRouterId}" no encontrado.` });
+      }
+      cleanRouterId = rawRouterId;
+    }
     const scopedKey = cleanRouterId && cleanRouterId !== 'all'
       ? `${cleanRouterId}::${cleanKey}`
       : cleanKey;

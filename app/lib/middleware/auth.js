@@ -55,6 +55,9 @@ function getRequiredScopeForRequest(req) {
   if (req.method !== 'GET') return 'admin';
   const reqPath = req.path || '';
   if (reqPath.startsWith('/tokens') || reqPath === '/auth/me') return 'admin';
+  if (reqPath === '/ai/reports' || reqPath.startsWith('/ai/reports/')) {
+    return 'read:network';
+  }
   if (
     reqPath === '/stats' ||
     reqPath === '/telemetry' ||
@@ -65,8 +68,6 @@ function getRequiredScopeForRequest(req) {
     reqPath === '/mikrotik/device-traffic' ||
     reqPath === '/mikrotik/metrics-history' ||
     reqPath === '/mikrotik/archive' ||
-    reqPath === '/ai/reports' ||
-    reqPath.startsWith('/ai/reports/') ||
     reqPath === '/health/deep'
   ) {
     return 'read:stats';
@@ -168,10 +169,17 @@ function evictExpiredOrOldest(map, maxSize, isExpiredFn, now = Date.now()) {
   }
 }
 
-function createRateLimiter({ windowMs = 60000, max = 30, message = 'Demasiadas peticiones. Intentalo mas tarde.' } = {}) {
+function createRateLimiter({
+  windowMs = 60000,
+  max = 30,
+  message = 'Demasiadas peticiones. Intentalo mas tarde.',
+  keyGenerator = null,
+} = {}) {
   const hits = new Map();
   return function rateLimiter(req, res, next) {
-    const key = req.auth?.id || req.ip || req.socket?.remoteAddress || '127.0.0.1';
+    const key = typeof keyGenerator === 'function'
+      ? String(keyGenerator(req) || 'global')
+      : (req.auth?.id || req.ip || req.socket?.remoteAddress || '127.0.0.1');
     const now = Date.now();
     const rec = hits.get(key);
     if (!rec || now - rec.start >= windowMs) {

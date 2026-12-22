@@ -397,14 +397,17 @@ function createAiReportService({
     }
     const nextRetentionDays = rawRetentionDays;
 
+    let normalizedBaseUrl = nextBaseUrl;
     if (nextBaseUrl) {
       const endpointCheck = await validateAiEndpoint(nextBaseUrl, {
         provider: nextProvider,
         allowLocal: nextAllowLocal || preset.allowLocal,
+        allowUnresolvedLocal: true,
       });
       if (!endpointCheck.valid) {
         throw new Error(endpointCheck.reason);
       }
+      normalizedBaseUrl = endpointCheck.baseUrl;
     } else if (nextEnabled) {
       throw new Error('La URL base del proveedor IA es obligatoria para activar la IA.');
     }
@@ -428,7 +431,7 @@ function createAiReportService({
     cfg.enabled = nextEnabled;
     cfg.connectionMode = nextMode;
     cfg.provider = nextProvider;
-    cfg.baseUrl = nextBaseUrl;
+    cfg.baseUrl = normalizedBaseUrl;
     cfg.model = nextModel;
     cfg.redactSensitive = nextRedact;
     cfg.allowLocal = nextAllowLocal;
@@ -543,14 +546,37 @@ function createAiReportService({
     let totalEventsInWindow = null;
     let logsTruncated = false;
 
+    const defaultRouterId = typeof mikrotikManager?.getDefaultRouterId === 'function'
+      ? (mikrotikManager.getDefaultRouterId() || 'default')
+      : 'default';
+
+    const buildRouterScopeMongoFilter = (fieldName, routerIdVal) => {
+      if (!routerIdVal || routerIdVal === 'all') return {};
+      if (routerIdVal === 'default' || routerIdVal === defaultRouterId) {
+        return {
+          $or: [
+            { [fieldName]: routerIdVal },
+            { [fieldName]: { $exists: false } },
+          ],
+        };
+      }
+      return { [fieldName]: routerIdVal };
+    };
+
+    const matchesRouterScope = (docRouterId, routerIdVal) => {
+      if (!routerIdVal || routerIdVal === 'all') return true;
+      if (docRouterId) return docRouterId === routerIdVal;
+      return routerIdVal === 'default' || routerIdVal === defaultRouterId;
+    };
+
     const logsCol = getLogsCollection();
     let logDocs = [];
     if (logsCol && typeof logsCol.find === 'function') {
       try {
-        const query = { createdAt: { $gte: sinceDate } };
-        if (cleanRouterId !== 'all') {
-          query.sourceRouterId = cleanRouterId;
-        }
+        const query = {
+          createdAt: { $gte: sinceDate },
+          ...buildRouterScopeMongoFilter('sourceRouterId', cleanRouterId),
+        };
         logDocs = await logsCol.find(query).sort({ createdAt: -1 }).limit(LOGS_SAMPLE_LIMIT).toArray();
         if (logDocs.length >= LOGS_SAMPLE_LIMIT) {
           logsTruncated = true;
@@ -575,7 +601,7 @@ function createAiReportService({
       const filteredMemLogs = inMemoryLogs.filter((l) => {
         const ts = l.createdAt ? new Date(l.createdAt).getTime() : (l.timestamp ? Date.parse(l.timestamp) : now);
         const inWindow = !Number.isFinite(ts) || ts >= sinceMs;
-        const matchesRouter = cleanRouterId === 'all' || l.sourceRouterId === cleanRouterId;
+        const matchesRouter = matchesRouterScope(l.sourceRouterId, cleanRouterId);
         return inWindow && matchesRouter;
       });
       if (filteredMemLogs.length > LOGS_SAMPLE_LIMIT) {
@@ -627,10 +653,10 @@ function createAiReportService({
     const metricsCol = getMetricsHistoryCollection();
     if (metricsCol && typeof metricsCol.find === 'function') {
       try {
-        const mQuery = { createdAt: { $gte: sinceDate } };
-        if (cleanRouterId !== 'all') {
-          mQuery.routerId = cleanRouterId;
-        }
+        const mQuery = {
+          createdAt: { $gte: sinceDate },
+          ...buildRouterScopeMongoFilter('routerId', cleanRouterId),
+        };
         metricSamples = await metricsCol.find(mQuery).sort({ createdAt: -1 }).limit(1000).toArray();
       } catch (_) {
         metricSamples = [];
@@ -664,11 +690,42 @@ function createAiReportService({
     const deviceAliases = (settings?.deviceAliases && typeof settings.deviceAliases === 'object')
       ? settings.deviceAliases
       : {};
-    const resolveDeviceAlias = (mac) => {
-      if (!mac) return '';
-      const upper = String(mac).trim().toUpperCase();
-      const entry = deviceAliases[upper] || deviceAliases[String(mac).trim()];
-      return entry?.name ? sanitizeUntrustedLogText(entry.name, 48) : '';
+    const resolveDeviceAlias = ({ mac = '', ip = '', routerId: devRouterId = '' } = {}) => {
+      const cleanMac = String(mac || '').trim();
+      const upperMac = cleanMac.toUpperCase();
+      const cleanIp = String(ip || '').trim();
+      const scopeRid = String(devRouterId || (cleanRouterId !== 'all' ? cleanRouterId : '')).trim();
+      const candidates = [];
+
+      if (scopeRid && scopeRid !== 'all') {
+        if (upperMac) candidates.push(`${scopeRid}::${upperMac}`);
+        if (cleanMac && cleanMac !== upperMac) candidates.push(`${scopeRid}::${cleanMac}`);
+        if (cleanIp) candidates.push(`${scopeRid}::${cleanIp}`);
+      }
+      if (upperMac) candidates.push(upperMac);
+      if (cleanMac && cleanMac !== upperMac) candidates.push(cleanMac);
+      if (cleanIp) candidates.push(cleanIp);
+      if (scopeRid !== 'default') {
+        if (upperMac) candidates.push(`default::${upperMac}`);
+        if (cleanIp) candidates.push(`default::${cleanIp}`);
+      }
+
+      for (const k of candidates) {
+        if (deviceAliases[k]?.name) {
+          return sanitizeUntrustedLogText(deviceAliases[k].name, 48);
+        }
+      }
+
+      if (cleanRouterId === 'all' && (upperMac || cleanIp)) {
+        for (const [aliasKey, entry] of Object.entries(deviceAliases)) {
+          if (!entry?.name || !aliasKey.includes('::')) continue;
+          const suffix = aliasKey.split('::').slice(1).join('::');
+          if ((upperMac && suffix.toUpperCase() === upperMac) || (cleanIp && suffix === cleanIp)) {
+            return sanitizeUntrustedLogText(entry.name, 48);
+          }
+        }
+      }
+      return '';
     };
 
     const enrichDeviceInfo = (raw = {}) => {
@@ -677,7 +734,7 @@ function createAiReportService({
       const mac = String(raw.mac || snapDev?.mac || '').trim().toUpperCase();
       const host = sanitizeUntrustedLogText(raw.host || raw.name || snapDev?.host || '', 48);
       const comment = sanitizeUntrustedLogText(raw.comment || snapDev?.comment || '', 48);
-      const alias = resolveDeviceAlias(mac);
+      const alias = resolveDeviceAlias({ mac, ip, routerId: raw.routerId || '' });
       const displayName = alias || host || comment || '';
       if (host) addSensitiveName(host);
       if (comment) addSensitiveName(comment);
@@ -688,10 +745,10 @@ function createAiReportService({
     const trafficCol = getDeviceTrafficCollection();
     if (trafficCol && typeof trafficCol.find === 'function') {
       try {
-        const tQuery = { _id: { $ne: '__meta__' } };
-        if (cleanRouterId !== 'all') {
-          tQuery.routerId = cleanRouterId;
-        }
+        const tQuery = {
+          _id: { $ne: '__meta__' },
+          ...buildRouterScopeMongoFilter('routerId', cleanRouterId),
+        };
         const docs = await trafficCol.find(tQuery).sort({ bytes24h: -1 }).limit(10).toArray();
         topDevices = docs.map((d) => {
           const info = enrichDeviceInfo(d);
@@ -1189,7 +1246,19 @@ function createAiReportService({
     return report;
   }
 
-  async function listReports({ limit = 25, period = 'all' } = {}) {
+  function projectReportSummary(rep) {
+    if (!rep || typeof rep !== 'object') return rep;
+    const {
+      markdownReport: _md,
+      findings: _f,
+      recommendations: _r,
+      executiveSummary: _es,
+      ...summary
+    } = rep;
+    return summary;
+  }
+
+  async function listReports({ limit = 25, period = 'all', summaryOnly = false } = {}) {
     const cleanLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 25));
     const cleanPeriod = period === 'daily' || period === 'weekly' ? period : 'all';
 
@@ -1197,15 +1266,20 @@ function createAiReportService({
     if (col && typeof col.find === 'function') {
       try {
         const query = cleanPeriod === 'all' ? {} : { period: cleanPeriod };
-        return await col.find(query).sort({ createdAt: -1 }).limit(cleanLimit).toArray();
+        const findOpts = summaryOnly
+          ? { projection: { markdownReport: 0, findings: 0, recommendations: 0, executiveSummary: 0 } }
+          : undefined;
+        const docs = await col.find(query, findOpts).sort({ createdAt: -1 }).limit(cleanLimit).toArray();
+        return summaryOnly ? docs.map(projectReportSummary) : docs;
       } catch (_) {
         // Fallback to memory
       }
     }
 
-    return inMemoryReports
+    const memList = inMemoryReports
       .filter((r) => cleanPeriod === 'all' || r.period === cleanPeriod)
       .slice(0, cleanLimit);
+    return summaryOnly ? memList.map(projectReportSummary) : memList;
   }
 
   async function getReportById(id) {

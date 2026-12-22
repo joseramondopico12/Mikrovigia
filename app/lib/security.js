@@ -219,7 +219,13 @@ function createAdminPasswordVerifier({ password, passwordHash } = {}) {
   };
 }
 
-function createTlsAskValidator({ allowedHostsEnv = '', corsOriginsEnv = '', maxDynamicHosts = 32 } = {}) {
+function createTlsAskValidator({
+  allowedHostsEnv = '',
+  corsOriginsEnv = '',
+  maxDynamicHosts = 32,
+  dynamicTtlMs = 24 * 60 * 60 * 1000,
+  nowFn = Date.now,
+} = {}) {
   const explicitHosts = String(allowedHostsEnv || '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
@@ -239,7 +245,7 @@ function createTlsAskValidator({ allowedHostsEnv = '', corsOriginsEnv = '', maxD
       })
   );
 
-  const dynamicApproved = new Set();
+  const dynamicApproved = new Map();
 
   return function isAllowedTlsHost(rawDomain, requesterIp = '') {
     if (typeof rawDomain !== 'string') return false;
@@ -270,9 +276,19 @@ function createTlsAskValidator({ allowedHostsEnv = '', corsOriginsEnv = '', maxD
     const isLanIp = isStrictLanIpv4(domain);
     const isLocalDomain = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(local|lan)$/.test(domain);
     if (isLanIp || isLocalDomain) {
-      if (dynamicApproved.has(domain)) return true;
+      const now = nowFn();
+      for (const [k, ts] of dynamicApproved.entries()) {
+        if (now - ts >= dynamicTtlMs) {
+          dynamicApproved.delete(k);
+        }
+      }
+      if (dynamicApproved.has(domain)) {
+        dynamicApproved.delete(domain);
+        dynamicApproved.set(domain, now);
+        return true;
+      }
       if (dynamicApproved.size >= maxDynamicHosts) return false;
-      dynamicApproved.add(domain);
+      dynamicApproved.set(domain, now);
       return true;
     }
 

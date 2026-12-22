@@ -114,7 +114,7 @@ function createApp(options = {}) {
   };
 
   try {
-    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   } catch (e) {
     console.warn('No se pudo crear DATA_DIR:', e.message);
   }
@@ -138,10 +138,15 @@ function createApp(options = {}) {
 
   function saveSettingsToDisk() {
     try {
-      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       const tmpFile = `${settingsFile}.tmp`;
       fs.writeFileSync(tmpFile, JSON.stringify(appSettings, null, 2), { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmpFile, settingsFile);
+      if (process.platform !== 'win32') {
+        try {
+          fs.chmodSync(settingsFile, 0o600);
+        } catch (_) {}
+      }
     } catch (err) {
       console.error('Error guardando ajustes:', err.message);
     }
@@ -557,6 +562,7 @@ function createApp(options = {}) {
 
   app.use('/api', createLogsRouter({
     authCtx,
+    env,
     appVersion: APP_VERSION,
     inMemoryLogs,
     inMemoryLogKeys,
@@ -687,7 +693,15 @@ if (require.main === module) {
     collections.apiKeyFailures.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 3600 }).catch(() => {});
     collections.geoip.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 604800 }).catch(() => {});
     collections.geoip.createIndex({ ip: 1 }, { unique: true }).catch(() => {});
-    collections.aiReports.createIndex({ createdAt: 1 }, { expireAfterSeconds: 15552000 }).catch(() => {});
+    // Eliminar indice TTL heredado de 180d en ai_reports para delegar la retencion configurable en purgeExpiredReports()
+    collections.aiReports.indexes().then((idxs) => {
+      for (const idx of (Array.isArray(idxs) ? idxs : [])) {
+        if (idx?.name && idx.key?.createdAt === 1 && idx.expireAfterSeconds !== undefined) {
+          collections.aiReports.dropIndex(idx.name).catch(() => {});
+        }
+      }
+    }).catch(() => {});
+    collections.aiReports.createIndex({ createdAt: -1 }).catch(() => {});
     collections.aiReports.createIndex({ period: 1, createdAt: -1 }).catch(() => {});
 
     await authCtx.hydrateFromDb();

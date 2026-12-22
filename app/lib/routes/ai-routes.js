@@ -3,6 +3,7 @@
 const express = require('express');
 const { asQueryString, auditLog } = require('../security');
 const { createRateLimiter } = require('../middleware/auth');
+const { parseBoundedPositiveInt } = require('./logs-routes');
 const { generateAiReportPdf, buildSafePdfFilename } = require('../report-pdf');
 
 function createAiRouter({ authCtx, aiReportService }) {
@@ -52,9 +53,21 @@ function createAiRouter({ authCtx, aiReportService }) {
 
   router.get('/ai/reports', async (req, res) => {
     try {
-      const limit = parseInt(req.query.limit, 10) || 25;
+      const limitCheck = parseBoundedPositiveInt(req.query.limit, {
+        defaultValue: 25,
+        min: 1,
+        max: 100,
+        name: 'limit',
+      });
+      if (!limitCheck.valid) {
+        return res.status(400).json({ success: false, error: limitCheck.error });
+      }
       const period = asQueryString(req.query.period, 16) || 'all';
-      const reports = await aiReportService.listReports({ limit, period });
+      const reports = await aiReportService.listReports({
+        limit: limitCheck.value,
+        period,
+        summaryOnly: true,
+      });
       res.json({ success: true, reports });
     } catch (err) {
       res.status(500).json({ success: false, error: 'Error consultando informes IA.' });

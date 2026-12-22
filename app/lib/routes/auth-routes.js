@@ -3,7 +3,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const { auditLog } = require('../security');
-const { VALID_API_SCOPES, hashApiKey } = require('../middleware/auth');
+const { VALID_API_SCOPES, hashApiKey, createRateLimiter } = require('../middleware/auth');
 
 function createAuthRouter({
   authCtx,
@@ -25,11 +25,18 @@ function createAuthRouter({
     revokeAllSessions,
   } = authCtx;
 
+  const globalLoginLimiter = createRateLimiter({
+    windowMs: 60000,
+    max: 60,
+    message: 'Demasiados intentos de inicio de sesion en el sistema. Intentalo en un minuto.',
+    keyGenerator: () => '__global_login__',
+  });
+
   router.get('/auth/me', requireAdminAuth, (req, res) => {
     res.json({ success: true, authenticated: true });
   });
 
-  router.post('/login', (req, res) => {
+  router.post('/login', globalLoginLimiter, (req, res) => {
     const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
     const limit = checkLoginRateLimit(clientIp);
     if (!limit.allowed) {
