@@ -7,6 +7,7 @@ const dns = require('dns').promises;
 const {
   parseIpv4Octets,
   isPrivateOrReservedIpv4,
+  isStrictLanIpv4,
   isForbiddenIpv6,
   validateResolvedIp,
 } = require('./net-utils');
@@ -365,7 +366,7 @@ function createPrivacyRedactor({ sensitiveNames = [] } = {}) {
 
   function registerIp(ip) {
     if (valueToToken.has(ip)) return valueToToken.get(ip);
-    const tok = isPrivateOrReservedIpv4(ip)
+    const tok = isStrictLanIpv4(ip)
       ? `LAN_IP_${++lanIpSeq}`
       : `PUB_IP_${++pubIpSeq}`;
     valueToToken.set(ip, tok);

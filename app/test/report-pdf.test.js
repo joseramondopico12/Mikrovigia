@@ -91,8 +91,8 @@ test('generateAiReportPdf builds a valid multi-section PDF 1.4 document with Spa
   assert.ok(latin1.includes('MIKROVIGIA'));
   assert.ok(latin1.includes('76/100'));
   assert.ok(latin1.includes('Resumen Ejecutivo'));
-  assert.ok(latin1.includes('Hallazgos (2)'));
-  assert.ok(latin1.includes('Recomendaciones - Solo Lectura (1)'));
+  assert.ok(latin1.includes('Hallazgos \\(2\\)'));
+  assert.ok(latin1.includes('Recomendaciones - Solo Lectura \\(1\\)'));
   assert.ok(latin1.includes('Informe Detallado'));
 });
 
