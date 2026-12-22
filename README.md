@@ -2,7 +2,7 @@
 
 ![MikroVigia Banner](docs/img/mikrovigia_banner.svg)
 
-**MikroVigia v3.0** es un centro visual de monitorización, inventario de equipos, análisis de tráfico, visor de logs e **informes inteligentes con IA (Fase 1 · solo lectura)** diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
+**MikroVigia v3.1.1** es un centro visual de monitorización, inventario de equipos, análisis de tráfico, visor de logs e **informes inteligentes con IA (Fase 1 · solo lectura)** diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
 
 Permite desplegar en minutos un panel completo con Docker Compose en redes domésticas, laboratorios u oficinas, **sin servidores Syslog ni scripts `.rsc` en el router**: basta con habilitar el servicio `api` (o `api-ssl`) con un usuario dedicado de solo lectura (`read,api`).
 
@@ -30,7 +30,7 @@ MikroVigia ofrece tres ediciones públicas del mismo proyecto según el escenari
 - **100% vía API RouterOS (sin Syslog ni scripts `.rsc`):** Polling escalonado sobre conexión persistente (`8729` TLS por defecto con verificación TOFU/pinning, o `8728`) leyendo recursos, interfaces, DHCP, ARP, conexiones, Netwatch, WireGuard, túneles EoIP, address-lists, colas, rutas, pools y `/log/print`.
 - **Gestión Multi-Router y Vista General (Panel NOC):** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales, la vista agregada de flota (`Flota`) o la pestaña dedicada **Vista General** para supervisar simultáneamente en tiempo real recursos (CPU/RAM/Disco), IP WAN, sensores, consumo de las interfaces elegidas y accesos al histórico compacto de 6 meses.
 - **Navegación unificada en 6 pestañas:** *Resumen & Radar*, *Vista General*, *Equipos de la Red*, *Tráfico & Interfaces*, *Logs & Sistema* e *Informes IA*.
-- **Informes IA (Fase 1 — Solo Lectura):** Analiza telemetría de flota, logs, Netwatch, WireGuard, EoIP y métricas históricas usando cualquier proveedor OpenAI-compatible (**Google Gemini**, **OpenAI**, **Ollama 100% local** o endpoints personalizados), con **anonimización reversible** de IPs/MACs/nombres, programación diaria/semanal, histórico en MongoDB (`ai_reports`, TTL 180d) y entrega opcional por Webhook (`AI-REPORT`).
+- **Informes IA (Fase 1 — Solo Lectura):** Analiza telemetría de flota, logs, Netwatch, WireGuard, EoIP y métricas históricas usando cualquier proveedor OpenAI-compatible o Anthropic (**Google Gemini**, **OpenAI**, **Anthropic Claude**, **Ollama 100% local** o endpoints personalizados), con **anonimización reversible** de IPv4/IPv6/MACs/dominios locales/nombres, programación diaria/semanal, histórico en MongoDB (`ai_reports`, retención configurable mediante `AI_REPORT_RETENTION_DAYS`) y entrega opcional por Webhook (`AI-REPORT`).
 - **Webhooks salientes con firma HMAC-SHA256:** Notificaciones automáticas ante eventos críticos (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`, `AI-REPORT`) con protección anti-SSRF estricta (bloqueo de RFC1918/Docker/loopback, DNS pinning contra TOCTOU y bloqueo de redirecciones), cooldown y endpoint de prueba `POST /api/webhooks/test`.
 - **API Keys con scopes granulares:** Emisión y revocación de tokens (`read:stats`, `read:logs`, `read:settings`, `read:network`) para integraciones externas y consulta de salud profunda en `GET /api/health/deep`.
 - **Reverse Proxy HTTPS integrado:** Caddy (`mikrovigia-proxy`) con TLS local en el puerto `8443` y redirección automática desde HTTP (`8080`).
@@ -180,7 +180,7 @@ Ejecuta estos comandos en la terminal de **WinBox** o **SSH**, sustituyendo `IP_
 | `MIKROTIK_PASSWORD` | *(vacío)* | Contraseña del usuario RouterOS |
 | `MIKROTIK_WAN_INTERFACES` | `ether1,pppoe-out1` | Interfaces consideradas WAN |
 | `MIKROTIK_MONITORED_INTERFACES` | *(vacío)* | Lista separada por comas de interfaces a monitorizar (vacío = todas) |
-| `MIKROTIK_POLL_MS` | `5000` | Intervalo base de polling en milisegundos (`2000..3600000`) |
+| `MIKROTIK_POLL_MS` | `5000` | Intervalo base de polling en milisegundos (`1000..3600000`, soporta modo tiempo real 1s) |
 | `GEOIP_EXTERNAL_ENABLED` | `true` | Consultas GeoIP externas a `get.geojs.io` (`false` = solo caché local) |
 | `WEBHOOK_URL` | *(vacío)* | URL destino pública para webhooks de eventos críticos (bloquea IPs privadas/Docker) |
 | `WEBHOOK_EVENTS` | *(vacío)* | Eventos a notificar (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`) |
@@ -192,6 +192,23 @@ Ejecuta estos comandos en la terminal de **WinBox** o **SSH**, sustituyendo `IP_
 | `MIKROVIGIA_HOME_LAT` / `LNG` | `40.4168` / `-3.7038` | Coordenadas base del radar GeoIP (aceptadas también como `HOME_LAT` / `HOME_LNG`) |
 | `MIKROVIGIA_HOME_LABEL` | `Mi Router` | Etiqueta del punto base en el radar (aceptada también como `HOME_LABEL`) |
 | `TZ` | `Europe/Madrid` | Zona horaria de los contenedores |
+| `METRICS_ARCHIVE_DAYS` | `180` | Retención en días del histórico compacto (bloques de 15 min) en MongoDB (`1..365`) |
+| `AI_ENABLED` | `false` | Habilita el módulo de Informes IA (solo lectura) |
+| `AI_CONNECTION_MODE` | `api` | Modo de conexión IA: `api` (nube) o `local` (Ollama / LM Studio) |
+| `AI_PROVIDER` | `gemini` | Proveedor IA (`gemini`, `openai`, `anthropic`, `custom`, `ollama`, `local_custom`) |
+| `AI_BASE_URL` | *(vacío)* | URL base personalizada del proveedor IA (vacío = preset del proveedor) |
+| `AI_API_KEY` | *(vacío)* | Clave API del proveedor IA (requerida en proveedores cloud; opcional en local) |
+| `AI_MODEL` | *(vacío)* | Modelo IA a utilizar (vacío = modelo recomendado del proveedor) |
+| `AI_CUSTOM_PROMPT` | *(vacío)* | Instrucciones personalizadas para el enfoque del informe IA (máx. 4000 caracteres) |
+| `AI_REDACT_SENSITIVE` | `true` | Anonimiza IPv4, IPv6, MACs, dominios internos y nombres antes de enviar a la IA |
+| `AI_ALLOW_LOCAL_ENDPOINT` | `false` | Permite endpoints IA en red local/Docker (se activa automáticamente en modo `local`) |
+| `AI_TIMEOUT_MS` | *(vacío)* | Timeout de petición IA en ms (`15000..300000`; por defecto 90s API / 180s Local) |
+| `AI_REPORT_SCHEDULE` | `off` | Programación automática de informes IA (`off`, `daily`, `weekly`, `both`) |
+| `AI_REPORT_HOUR` | `8` | Hora del día (`0..23`) para informes IA programados |
+| `AI_REPORT_DAY_OF_WEEK` | `1` | Día de la semana (`0=Domingo .. 6=Sábado`) para informe semanal |
+| `AI_REPORT_ROUTER_ID` | `all` | Ámbito por defecto de informes IA (`all` o ID de router) |
+| `AI_REPORT_DELIVER_WEBHOOK` | `false` | Entrega automática de informes IA a `WEBHOOK_URL` (evento `AI-REPORT`) |
+| `AI_REPORT_RETENTION_DAYS` | `30` | Retención de informes IA en días (`0` = sin límite, `1..3650`) |
 
 ---
 
@@ -226,7 +243,7 @@ node server.js
 
 ---
 
-## Seguridad implementada (v2.5)
+## Seguridad implementada (v3.1.1)
 
 - **Permisos mínimos en RouterOS:** Usuario dedicado de solo lectura (`policy=read,api`) y restricción de IP origen tanto en `/ip service` como en `/user`.
 - **Cifrado de credenciales en reposo:** Las contraseñas de routers MikroTik se cifran en MongoDB con **AES-256-GCM** usando `MIKROVIGIA_ENCRYPTION_KEY` (AAD ligada al `routerId`) y protección contra reenvío de claves guardadas al cambiar destino o desactivar TLS.

@@ -12,7 +12,7 @@ services:
     build:
       context: ./proxy
       dockerfile: Dockerfile
-    image: mikrovigia_proxy:3.0.0
+    image: mikrovigia_proxy:3.1.1
     container_name: mikrovigia-proxy
     user: "1000:1000"
     restart: always
@@ -51,13 +51,13 @@ services:
           - proxy
 
   # ---------------------------------------------------------------------------
-  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v3.0.0 - API MikroTik + IA)
+  # 2. INTERFAZ WEB Y MOTOR ANALITICO MIKROVIGIA (v3.1.1 - API MikroTik + IA)
   # ---------------------------------------------------------------------------
   mikrovigia-ui:
     build:
       context: ./app
       dockerfile: Dockerfile
-    image: mikrovigia_ui:3.0.0
+    image: mikrovigia_ui:3.1.1
     container_name: mikrovigia-ui
     restart: always
     read_only: true
@@ -118,6 +118,7 @@ services:
       - AI_REPORT_DAY_OF_WEEK=${AI_REPORT_DAY_OF_WEEK:-1}
       - AI_REPORT_ROUTER_ID=${AI_REPORT_ROUTER_ID:-all}
       - AI_REPORT_DELIVER_WEBHOOK=${AI_REPORT_DELIVER_WEBHOOK:-false}
+      - AI_REPORT_RETENTION_DAYS=${AI_REPORT_RETENTION_DAYS:-30}
       - TZ=${TZ:-Europe/Madrid}
       - METRICS_ARCHIVE_DAYS=${METRICS_ARCHIVE_DAYS:-180}
     volumes:
@@ -180,10 +181,14 @@ services:
   # Arranque bajo demanda: docker compose --profile local-ai up -d
   # ---------------------------------------------------------------------------
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.6.0@sha256:5ff3909f83e01e5a13a0caa8269b484059e841abd9cfe9a86b079b5eae315866
     container_name: mikrovigia-ollama
     profiles: ["local-ai"]
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     mem_limit: 4g
     cpus: 2.0
     environment:
@@ -193,6 +198,13 @@ services:
       - OLLAMA_MAX_LOADED_MODELS=1
     volumes:
       - mikrovigia_ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *default-logging
     networks:
       mikrovigia_backend:
         aliases:

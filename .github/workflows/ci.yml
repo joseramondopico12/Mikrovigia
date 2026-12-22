@@ -5,10 +5,14 @@ on:
     branches:
       - main
       - 'v2.*'
+      - v3
+      - 'v3.*'
   pull_request:
     branches:
       - main
       - 'v2.*'
+      - v3
+      - 'v3.*'
 
 jobs:
   lint-and-test:
