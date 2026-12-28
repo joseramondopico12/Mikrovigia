@@ -256,6 +256,7 @@ test('Phase 2 audit fixes: srcIp MGMT-DENIED, SEC-09 lock, SEC-10 routerId valid
   assert.equal(prop.action.params.ip, '45.33.32.99');
 
   // SEC-11: allow rollback on failed decision when rollbackPlan.actionType is executable
+  let enableAttempts = 0;
   const { service: failSvc } = createMockHarness({
     apiClientFactory: () => ({
       async connect() {},
@@ -263,8 +264,8 @@ test('Phase 2 audit fixes: srcIp MGMT-DENIED, SEC-09 lock, SEC-10 routerId valid
         if (cmd === '/interface/print') return [{ '.id': '*2', name: 'ether2', type: 'ether', disabled: 'false' }];
         if (cmd === '/interface/disable') return [];
         if (cmd === '/interface/enable') {
-          if (!this._failedOnce) {
-            this._failedOnce = true;
+          enableAttempts += 1;
+          if (enableAttempts <= 2) {
             throw new Error('Socket closed during enable');
           }
           return [];
