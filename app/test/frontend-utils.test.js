@@ -56,7 +56,7 @@ test('public/oui-vendors.js identifica fabricantes OUI y MACs aleatorias', async
 test('public/modals.js sanitizeCsvCell previene CSV Formula Injection', async () => {
   const { sanitizeCsvCell } = await loadPublicModule('modals.js');
 
-  assert.equal(sanitizeCsvCell('=CMD("calc")'), '\'=CMD("calc")');
+  assert.equal(sanitizeCsvCell('=CMD("calc")'), '\'=CMD(""calc"")');
   assert.equal(sanitizeCsvCell('+1+1'), '\'+1+1');
   assert.equal(sanitizeCsvCell('-2+3'), '\'-2+3');
   assert.equal(sanitizeCsvCell('@SUM(A1)'), '\'@SUM(A1)');

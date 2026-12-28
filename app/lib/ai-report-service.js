@@ -362,6 +362,7 @@ function createAiReportService({
       const endpointCheck = await validateAiEndpoint(nextBaseUrl, {
         provider: nextProvider,
         allowLocal: nextAllowLocal || preset.allowLocal,
+        allowUnresolvedLocal: true,
       });
       if (!endpointCheck.valid) {
         throw new Error(endpointCheck.reason);

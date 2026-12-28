@@ -320,7 +320,21 @@ test('mikrotik-routes GET /api/mikrotik/archive valida rangos, fusiona bloques y
     updateOne: async () => ({ acknowledged: true }),
   };
 
-  const { ctx, baseUrl, cookiePair } = await setupServer(t, { metricsArchiveCollection: fakeArchiveCol });
+  const storedTokens = [];
+  const fakeApiTokensCol = {
+    insertOne: async (doc) => {
+      storedTokens.push(doc);
+      return { acknowledged: true };
+    },
+    findOne: async (query) => storedTokens.find((d) => d.tokenHash === query?.tokenHash && !d.revoked) || null,
+    updateOne: async () => ({ acknowledged: true }),
+    find: () => ({ sort: () => ({ toArray: async () => storedTokens }) }),
+  };
+
+  const { ctx, baseUrl, cookiePair } = await setupServer(t, {
+    metricsArchiveCollection: fakeArchiveCol,
+    apiTokensCollection: fakeApiTokensCol,
+  });
 
   // Muestra viva en memoria dentro del bloque actual
   await ctx.metricsArchive.ingest({

@@ -6,6 +6,7 @@ const dns = require('dns').promises;
 const {
   parseIpv4Octets,
   isPrivateOrReservedIpv4,
+  isStrictLanIpv4,
   isForbiddenIpv6,
   validateResolvedIp,
 } = require('./net-utils');
@@ -211,6 +212,7 @@ async function validateAiEndpoint(baseUrl, {
   provider = 'gemini',
   allowLocal = false,
   lookupImpl = dns.lookup,
+  allowUnresolvedLocal = false,
 } = {}) {
   const raw = String(baseUrl || '').trim();
   if (!raw) {
@@ -307,6 +309,10 @@ async function validateAiEndpoint(baseUrl, {
       if (!localPermitted) {
         return { valid: false, reason: `Error resolviendo DNS del endpoint IA: ${err.message}` };
       }
+      if (allowUnresolvedLocal) {
+        const normalizedUrl = `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+        return { valid: true, baseUrl: normalizedUrl, resolvedAddress: null, resolvedFamily: null };
+      }
       return { valid: false, reason: `No se pudo resolver el host local "${hostname}": ${err.message}` };
     }
   }
@@ -351,7 +357,7 @@ function createPrivacyRedactor({ sensitiveNames = [] } = {}) {
 
   function registerIp(ip) {
     if (valueToToken.has(ip)) return valueToToken.get(ip);
-    const tok = isPrivateOrReservedIpv4(ip)
+    const tok = isStrictLanIpv4(ip)
       ? `LAN_IP_${++lanIpSeq}`
       : `PUB_IP_${++pubIpSeq}`;
     valueToToken.set(ip, tok);

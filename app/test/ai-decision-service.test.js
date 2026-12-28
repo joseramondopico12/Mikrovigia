@@ -7,7 +7,7 @@ const { createAiDecisionService } = require('../lib/ai-decision-service');
 
 initEncryptionKey({ encryptionKey: 'test-phase2-encryption-key-at-least-32-chars!!' });
 
-function createMockHarness({ aiReplyJson = null, apiCommands = [] } = {}) {
+function createMockHarness({ aiReplyJson = null, apiCommands = [], apiClientFactory: customApiClientFactory = null } = {}) {
   const appSettings = { ai: {} };
   const routerSvc = {
     config: {
@@ -81,7 +81,7 @@ function createMockHarness({ aiReplyJson = null, apiCommands = [] } = {}) {
   };
 
   const usedWriteUsers = [];
-  const apiClientFactory = (_routerCfg, writeCred) => {
+  const defaultApiClientFactory = (_routerCfg, writeCred) => {
     usedWriteUsers.push(writeCred.user);
     return {
       async connect() {},
@@ -106,7 +106,7 @@ function createMockHarness({ aiReplyJson = null, apiCommands = [] } = {}) {
     saveSettingsToDisk: () => {},
     webhookNotifier,
     aiClient,
-    apiClientFactory,
+    apiClientFactory: customApiClientFactory || defaultApiClientFactory,
   });
 
   return { service, appSettings, webhookEvents, usedWriteUsers, apiCommands };
