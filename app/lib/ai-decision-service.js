@@ -23,6 +23,8 @@ const VALID_RISKS = new Set(['low', 'medium', 'high']);
 const MAX_IN_MEMORY_DECISIONS = 100;
 const WRITE_CRED_AAD_PREFIX = 'ai_write_cred:';
 const EVENT_COOLDOWN_MS = 10 * 60 * 1000;
+const ROUTER_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function sanitizeShortText(val, maxLen = 240) {
   return String(val || '')
@@ -52,8 +54,8 @@ function normalizeProtectedIpList(raw) {
   return out;
 }
 
-function createDefaultApiFactory() {
-  return function createRouterApiClient(routerCfg, writeCred) {
+function createDefaultApiFactory(env = process.env) {
+  return function createRouterApiClient(routerCfg, writeCred, svc = null) {
     return new MikroTikAPI({
       host: routerCfg.host,
       port: routerCfg.port,
@@ -64,6 +66,17 @@ function createDefaultApiFactory() {
       tlsVerifyMode: routerCfg.tlsVerifyMode || 'tofu',
       tlsFingerprint: routerCfg.tlsFingerprint || '',
       tlsCaCert: routerCfg.tlsCaCert || '',
+      allowTofuCertWarnings: routerCfg.allowTofuCertWarnings !== undefined
+        ? Boolean(routerCfg.allowTofuCertWarnings)
+        : String(env.MIKROTIK_TLS_TOFU_ALLOW_WARNINGS || 'false').toLowerCase() === 'true',
+      onFingerprintLearned: (fp) => {
+        if (fp && fp !== routerCfg.tlsFingerprint) {
+          routerCfg.tlsFingerprint = fp;
+          if (svc && typeof svc._onConfigAutoUpdate === 'function') {
+            Promise.resolve(svc._onConfigAutoUpdate(svc)).catch(() => {});
+          }
+        }
+      },
     });
   };
 }
@@ -78,10 +91,20 @@ function createAiDecisionService({
   webhookNotifier = null,
   broadcastWs = null,
   aiClient = createAiClient(),
-  apiClientFactory = createDefaultApiFactory(),
+  apiClientFactory = null,
 } = {}) {
+  const resolveApiClient = typeof apiClientFactory === 'function' ? apiClientFactory : createDefaultApiFactory(env);
   const inMemoryDecisions = [];
   const eventCooldownMap = new Map();
+  const activeDecisionLocks = new Set();
+
+  function pruneEventCooldownMap(now = Date.now()) {
+    for (const [key, ts] of eventCooldownMap.entries()) {
+      if (now - ts >= EVENT_COOLDOWN_MS) {
+        eventCooldownMap.delete(key);
+      }
+    }
+  }
 
   function parseEnvBool(val, def) {
     if (val === undefined || val === null || val === '') return def;
@@ -125,7 +148,12 @@ function createAiDecisionService({
   function resolveWriteCredentials(routerId) {
     const p2 = ensurePhase2State();
     const rid = String(routerId || 'default').trim();
-    const entry = p2.writeCredentials[rid];
+    if (!rid || !ROUTER_ID_RE.test(rid) || FORBIDDEN_OBJECT_KEYS.has(rid)) {
+      return null;
+    }
+    const entry = Object.prototype.hasOwnProperty.call(p2.writeCredentials, rid)
+      ? p2.writeCredentials[rid]
+      : null;
     if (!entry || !entry.user || !entry.passwordEncrypted) {
       return null;
     }
@@ -214,20 +242,34 @@ function createAiDecisionService({
 
     // Optional per-router dedicated write credential update
     if (payload.writeCredential && typeof payload.writeCredential === 'object') {
-      const rid = String(payload.writeCredential.routerId || '').trim().slice(0, 64);
-      if (!rid) {
-        throw new Error('routerId requerido para configurar credencial de escritura.');
+      const rid = String(payload.writeCredential.routerId || '').trim();
+      if (!rid || !ROUTER_ID_RE.test(rid) || FORBIDDEN_OBJECT_KEYS.has(rid)) {
+        throw new Error('routerId invalido para configurar credencial de escritura.');
       }
       if (payload.writeCredential.clear === true) {
-        delete p2.writeCredentials[rid];
+        if (Object.prototype.hasOwnProperty.call(p2.writeCredentials, rid)) {
+          delete p2.writeCredentials[rid];
+        }
         auditLog('ai_phase2_write_cred_cleared', { routerId: rid });
       } else {
+        if (mikrotikManager) {
+          const routerExists = typeof mikrotikManager.getService === 'function'
+            ? Boolean(mikrotikManager.getService(rid))
+            : Array.isArray(mikrotikManager.listRouters?.())
+              ? mikrotikManager.listRouters().some((r) => r && r.id === rid)
+              : true;
+          if (!routerExists) {
+            throw new Error(`El router "${rid}" no existe en la flota configurada.`);
+          }
+        }
         const user = sanitizeShortText(payload.writeCredential.user || '', 64);
         const password = typeof payload.writeCredential.password === 'string' ? payload.writeCredential.password : '';
         if (!user) {
           throw new Error('El usuario de escritura RouterOS es obligatorio.');
         }
-        const existing = p2.writeCredentials[rid];
+        const existing = Object.prototype.hasOwnProperty.call(p2.writeCredentials, rid)
+          ? p2.writeCredentials[rid]
+          : null;
         let passwordEncrypted = existing?.passwordEncrypted || '';
         if (password) {
           passwordEncrypted = encryptSecret(password, `${WRITE_CRED_AAD_PREFIX}${rid}`);
@@ -316,18 +358,39 @@ function createAiDecisionService({
 
   async function listDecisions({ status = 'all', routerId = 'all', limit = 50 } = {}) {
     const safeLimit = Math.max(1, Math.min(200, Number.parseInt(limit, 10) || 50));
+    const wantedStatus = (status && status !== 'all' && VALID_STATUSES.has(status)) ? status : null;
+    const nowIso = new Date().toISOString();
     const filter = {};
-    if (status && status !== 'all' && VALID_STATUSES.has(status)) {
-      filter.status = status;
-    }
     if (routerId && routerId !== 'all') {
       filter.routerId = String(routerId).trim();
+    }
+    if (wantedStatus === 'pending') {
+      filter.status = 'pending';
+      filter.$or = [
+        { expiresAt: { $exists: false } },
+        { expiresAt: null },
+        { expiresAt: '' },
+        { expiresAt: { $gte: nowIso } },
+      ];
+    } else if (wantedStatus === 'expired') {
+      filter.$or = [
+        { status: 'expired' },
+        { status: 'pending', expiresAt: { $lt: nowIso, $ne: '' } },
+      ];
+    } else if (wantedStatus) {
+      filter.status = wantedStatus;
     }
 
     let items = [];
     const col = getAiDecisionsCollection();
     if (col) {
       try {
+        if (typeof col.updateMany === 'function') {
+          await col.updateMany(
+            { status: 'pending', expiresAt: { $lt: nowIso, $ne: '' } },
+            { $set: { status: 'expired', updatedAt: nowIso } }
+          ).catch(() => {});
+        }
         const docs = await col
           .find(filter)
           .sort({ createdAt: -1 })
@@ -342,13 +405,13 @@ function createAiDecisionService({
       }
     } else {
       items = inMemoryDecisions
-        .filter((d) => (!filter.status || d.status === filter.status) && (!filter.routerId || d.routerId === filter.routerId))
-        .slice(0, safeLimit)
-        .map((d) => checkExpiration(d));
+        .map((d) => checkExpiration(d))
+        .filter((d) => (!wantedStatus || d.status === wantedStatus) && (!filter.routerId || d.routerId === filter.routerId))
+        .slice(0, safeLimit);
     }
 
-    if (filter.status) {
-      items = items.filter((d) => d.status === filter.status);
+    if (wantedStatus) {
+      items = items.filter((d) => d.status === wantedStatus);
     }
     return items;
   }
@@ -682,11 +745,15 @@ function createAiDecisionService({
     if (p2.autonomyMode !== 'suggest' || !p2.autoProposeOnCriticalEvents) return null;
     if (!event || typeof event !== 'object') return null;
 
+    const now = Date.now();
+    pruneEventCooldownMap(now);
+
     const routerId = event.routerId || mikrotikManager.getDefaultRouterId();
-    const dedupKey = `${routerId}:${event.type || 'EVENT'}:${event.ip || event.host || event.interface || ''}`;
+    const eventIp = String(event.ip || event.srcIp || '').trim();
+    const dedupKey = `${routerId}:${event.type || 'EVENT'}:${eventIp || event.host || event.interface || ''}`;
     const lastTs = eventCooldownMap.get(dedupKey) || 0;
-    if (Date.now() - lastTs < EVENT_COOLDOWN_MS) return null;
-    eventCooldownMap.set(dedupKey, Date.now());
+    if (now - lastTs < EVENT_COOLDOWN_MS) return null;
+    eventCooldownMap.set(dedupKey, now);
 
     const routerCtx = resolveRouterContext(routerId);
     if (!routerCtx) return null;
@@ -694,17 +761,17 @@ function createAiDecisionService({
     const aiCfg = aiReportService.getRuntimeClientConfig();
 
     // Deterministic high-signal proposal for MGMT-DENIED with public attacker IP
-    if (event.type === 'MGMT-DENIED' && event.ip && parseIpv4Octets(event.ip)) {
+    if (event.type === 'MGMT-DENIED' && eventIp && parseIpv4Octets(eventIp)) {
       const res = await createValidatedProposal({
         routerCtx,
         rawProposal: {
-          title: `Bloquear temporalmente IP ${event.ip} (intento MGMT-DENIED)`,
-          diagnosis: `Se detectó un evento crítico MGMT-DENIED desde ${event.ip}. Se propone bloqueo temporal de 1h en address-list.`,
-          evidence: [sanitizeShortText(event.message || `Evento MGMT-DENIED origen ${event.ip}`, 220)],
+          title: `Bloquear temporalmente IP ${eventIp} (intento MGMT-DENIED)`,
+          diagnosis: `Se detectó un evento crítico MGMT-DENIED desde ${eventIp}. Se propone bloqueo temporal de 1h en address-list.`,
+          evidence: [sanitizeShortText(event.message || `Evento MGMT-DENIED origen ${eventIp}`, 220)],
           risk: 'medium',
           actionType: 'block_ip_temp',
           params: {
-            ip: event.ip,
+            ip: eventIp,
             timeout: '1h',
             reason: `MGMT-DENIED (${event.routerName || routerCtx.routerName})`,
           },
@@ -748,7 +815,7 @@ function createAiDecisionService({
     // If write creds are configured AND router host exists, run read-only live dry-run query
     if (validation.valid && writeCred && routerCtx.routerHost) {
       const def = ACTION_CATALOG[doc.action.type];
-      const api = apiClientFactory(routerCtx.svc.config, writeCred);
+      const api = resolveApiClient(routerCtx.svc.config, writeCred, routerCtx.svc);
       try {
         await api.connect();
         simulation.liveCheck = await def.execute(api, validation.action.params, { dryRun: true });
@@ -786,98 +853,140 @@ function createAiDecisionService({
       throw new Error('Kill Switch activo (modo OFF). No se permite ejecutar acciones mientras el Kill Switch esté activado.');
     }
 
-    const doc = await getDecisionById(id);
-    if (!doc) throw new Error('Propuesta no encontrada.');
-    if (doc.status !== 'pending') {
-      throw new Error(`La propuesta no está pendiente (estado actual: ${doc.status}).`);
+    const cleanId = String(id || '').trim();
+    if (!cleanId) throw new Error('Propuesta no encontrada.');
+    if (activeDecisionLocks.has(cleanId)) {
+      throw new Error('Esta propuesta ya tiene una operación en curso. Espera a que finalice.');
     }
+    activeDecisionLocks.add(cleanId);
 
-    const routerCtx = resolveRouterContext(doc.routerId);
-    if (!routerCtx || !routerCtx.routerHost) {
-      throw new Error(`Router "${doc.routerId}" no disponible o sin host configurado.`);
-    }
-
-    // Re-validate deterministic guardrails right before execution (TOCTOU protection)
-    const validation = validateProposalAction(doc.action.type, doc.action.params, routerCtx);
-    if (!validation.valid) {
-      throw new Error(`Ejecución bloqueada por guardrails: ${validation.error}`);
-    }
-
-    const writeCred = resolveWriteCredentials(doc.routerId);
-    if (!writeCred) {
-      throw new Error(`Credenciales de escritura separadas no configuradas para "${routerCtx.routerName}". Configura un usuario RouterOS dedicado antes de aprobar.`);
-    }
-
-    const nowIso = new Date().toISOString();
-    doc.decision = {
-      action: 'approved',
-      by: sanitizeShortText(approvedBy, 64) || 'admin',
-      at: nowIso,
-      note: sanitizeShortText(note, 300),
-    };
-    doc.status = 'approved';
-    doc.updatedAt = nowIso;
-    await saveDecision(doc);
-
-    const def = ACTION_CATALOG[validation.action.type];
-    const api = apiClientFactory(routerCtx.svc.config, writeCred);
-    const startMs = Date.now();
     try {
-      await api.connect();
-      const output = await def.execute(api, validation.action.params, { dryRun: false });
-      const durationMs = Date.now() - startMs;
-      doc.status = 'executed';
-      doc.execution = {
-        at: new Date().toISOString(),
-        ok: true,
-        output,
-        error: null,
-        durationMs,
-        executedAsUser: writeCred.user,
+      const doc = await getDecisionById(cleanId);
+      if (!doc) throw new Error('Propuesta no encontrada.');
+      if (doc.status !== 'pending') {
+        throw new Error(`La propuesta no está pendiente (estado actual: ${doc.status}).`);
+      }
+
+      const routerCtx = resolveRouterContext(doc.routerId);
+      if (!routerCtx || !routerCtx.routerHost) {
+        throw new Error(`Router "${doc.routerId}" no disponible o sin host configurado.`);
+      }
+
+      // Re-validate deterministic guardrails right before execution (TOCTOU protection)
+      const validation = validateProposalAction(doc.action.type, doc.action.params, routerCtx);
+      if (!validation.valid) {
+        throw new Error(`Ejecución bloqueada por guardrails: ${validation.error}`);
+      }
+
+      const writeCred = resolveWriteCredentials(doc.routerId);
+      if (!writeCred) {
+        throw new Error(`Credenciales de escritura separadas no configuradas para "${routerCtx.routerName}". Configura un usuario RouterOS dedicado antes de aprobar.`);
+      }
+
+      const nowIso = new Date().toISOString();
+      const decisionMeta = {
+        action: 'approved',
+        by: sanitizeShortText(approvedBy, 64) || 'admin',
+        at: nowIso,
+        note: sanitizeShortText(note, 300),
       };
-      doc.updatedAt = doc.execution.at;
+
+      // Atomic transition pending -> approved in MongoDB (SEC-09 anti-TOCTOU)
+      const col = getAiDecisionsCollection();
+      if (col && typeof col.findOneAndUpdate === 'function') {
+        const claimed = await col.findOneAndUpdate(
+          {
+            id: doc.id,
+            status: 'pending',
+            $or: [
+              { expiresAt: { $exists: false } },
+              { expiresAt: null },
+              { expiresAt: '' },
+              { expiresAt: { $gte: nowIso } },
+            ],
+          },
+          {
+            $set: {
+              status: 'approved',
+              decision: decisionMeta,
+              updatedAt: nowIso,
+            },
+          },
+          { returnDocument: 'after' }
+        );
+        const claimedDoc = claimed && claimed.value !== undefined ? claimed.value : claimed;
+        if (!claimedDoc) {
+          throw new Error('La propuesta ya fue procesada, expiró o está siendo ejecutada concurrentemente.');
+        }
+      }
+
+      doc.decision = decisionMeta;
+      doc.status = 'approved';
+      doc.updatedAt = nowIso;
       await saveDecision(doc);
 
-      auditLog('ai_decision_executed', {
-        decisionId: doc.id,
-        routerId: doc.routerId,
-        actionType: doc.action.type,
-        ok: true,
-        durationMs,
-        writeUser: writeCred.user,
-      });
+      const def = ACTION_CATALOG[validation.action.type];
+      const api = resolveApiClient(routerCtx.svc.config, writeCred, routerCtx.svc);
+      const startMs = Date.now();
+      try {
+        await api.connect();
+        const output = await def.execute(api, validation.action.params, { dryRun: false });
+        const durationMs = Date.now() - startMs;
+        doc.status = 'executed';
+        doc.execution = {
+          at: new Date().toISOString(),
+          ok: true,
+          output,
+          error: null,
+          durationMs,
+          executedAsUser: writeCred.user,
+        };
+        doc.updatedAt = doc.execution.at;
+        await saveDecision(doc);
 
-      if (typeof broadcastWs === 'function') {
-        broadcastWs({ type: 'ai_decision_updated', decision: doc });
+        auditLog('ai_decision_executed', {
+          decisionId: doc.id,
+          routerId: doc.routerId,
+          actionType: doc.action.type,
+          ok: true,
+          durationMs,
+          writeUser: writeCred.user,
+        });
+
+        if (typeof broadcastWs === 'function') {
+          broadcastWs({ type: 'ai_decision_updated', decision: doc });
+        }
+        return doc;
+      } catch (err) {
+        const durationMs = Date.now() - startMs;
+        doc.status = 'failed';
+        doc.execution = {
+          at: new Date().toISOString(),
+          ok: false,
+          output: null,
+          error: sanitizeShortText(err.message || 'Error ejecutando acción en RouterOS', 300),
+          durationMs,
+          executedAsUser: writeCred.user,
+        };
+        doc.updatedAt = doc.execution.at;
+        await saveDecision(doc);
+
+        auditLog('ai_decision_failed', {
+          decisionId: doc.id,
+          routerId: doc.routerId,
+          actionType: doc.action.type,
+          error: doc.execution.error,
+        });
+
+        if (typeof broadcastWs === 'function') {
+          broadcastWs({ type: 'ai_decision_updated', decision: doc });
+        }
+        throw new Error(`Error ejecutando acción en RouterOS: ${doc.execution.error}`);
+      } finally {
+        try { api.close(); } catch (_) {}
       }
-      return doc;
-    } catch (err) {
-      const durationMs = Date.now() - startMs;
-      doc.status = 'failed';
-      doc.execution = {
-        at: new Date().toISOString(),
-        ok: false,
-        output: null,
-        error: sanitizeShortText(err.message || 'Error ejecutando acción en RouterOS', 300),
-        durationMs,
-        executedAsUser: writeCred.user,
-      };
-      doc.updatedAt = doc.execution.at;
-      await saveDecision(doc);
-
-      auditLog('ai_decision_failed', {
-        decisionId: doc.id,
-        routerId: doc.routerId,
-        actionType: doc.action.type,
-        error: doc.execution.error,
-      });
-
-      if (typeof broadcastWs === 'function') {
-        broadcastWs({ type: 'ai_decision_updated', decision: doc });
-      }
-      throw new Error(`Error ejecutando acción en RouterOS: ${doc.execution.error}`);
     } finally {
-      try { api.close(); } catch (_) {}
+      activeDecisionLocks.delete(cleanId);
     }
   }
 
@@ -917,69 +1026,105 @@ function createAiDecisionService({
       throw new Error('Kill Switch activo (modo OFF). Activa Fase 2 para ejecutar el rollback automático o reviértelo manualmente en RouterOS.');
     }
 
-    const doc = await getDecisionById(id);
-    if (!doc) throw new Error('Propuesta no encontrada.');
-    if (doc.status !== 'executed') {
-      throw new Error(`Solo se puede revertir una propuesta ejecutada (estado actual: ${doc.status}).`);
+    const cleanId = String(id || '').trim();
+    if (!cleanId) throw new Error('Propuesta no encontrada.');
+    if (activeDecisionLocks.has(cleanId)) {
+      throw new Error('Esta propuesta ya tiene una operación en curso. Espera a que finalice.');
     }
-    const rb = doc.rollbackPlan;
-    if (!rb || !rb.actionType || !ACTION_CATALOG[rb.actionType]) {
-      throw new Error('Esta acción no dispone de rollback automático ejecutable.');
-    }
+    activeDecisionLocks.add(cleanId);
 
-    const routerCtx = resolveRouterContext(doc.routerId);
-    if (!routerCtx || !routerCtx.routerHost) {
-      throw new Error(`Router "${doc.routerId}" no disponible.`);
-    }
-    const writeCred = resolveWriteCredentials(doc.routerId);
-    if (!writeCred) {
-      throw new Error(`No hay credenciales de escritura configuradas para "${routerCtx.routerName}".`);
-    }
-
-    const validation = validateProposalAction(rb.actionType, rb.params || {}, routerCtx);
-    if (!validation.valid) {
-      throw new Error(`Rollback bloqueado por guardrails: ${validation.error}`);
-    }
-
-    const def = ACTION_CATALOG[validation.action.type];
-    const api = apiClientFactory(routerCtx.svc.config, writeCred);
     try {
-      await api.connect();
-      const output = await def.execute(api, validation.action.params, { dryRun: false });
-      doc.status = 'rolled_back';
-      doc.rollback = {
-        at: new Date().toISOString(),
-        by: sanitizeShortText(requestedBy, 64) || 'admin',
-        ok: true,
-        output,
-        error: null,
-      };
-      doc.updatedAt = doc.rollback.at;
-      await saveDecision(doc);
-
-      auditLog('ai_decision_rolled_back', {
-        decisionId: doc.id,
-        routerId: doc.routerId,
-        rollbackActionType: rb.actionType,
-      });
-
-      if (typeof broadcastWs === 'function') {
-        broadcastWs({ type: 'ai_decision_updated', decision: doc });
+      const doc = await getDecisionById(cleanId);
+      if (!doc) throw new Error('Propuesta no encontrada.');
+      if (doc.status !== 'executed' && doc.status !== 'failed') {
+        throw new Error(`Solo se puede revertir una propuesta ejecutada o fallida con plan de rollback (estado actual: ${doc.status}).`);
       }
-      return doc;
-    } catch (err) {
-      doc.rollback = {
-        at: new Date().toISOString(),
-        by: sanitizeShortText(requestedBy, 64) || 'admin',
-        ok: false,
-        output: null,
-        error: sanitizeShortText(err.message || 'Error ejecutando rollback', 300),
-      };
-      doc.updatedAt = doc.rollback.at;
-      await saveDecision(doc);
-      throw new Error(`Error ejecutando rollback: ${doc.rollback.error}`);
+      const rb = doc.rollbackPlan;
+      if (!rb || !rb.actionType || !ACTION_CATALOG[rb.actionType]) {
+        throw new Error('Esta acción no dispone de rollback automático ejecutable.');
+      }
+
+      const routerCtx = resolveRouterContext(doc.routerId);
+      if (!routerCtx || !routerCtx.routerHost) {
+        throw new Error(`Router "${doc.routerId}" no disponible.`);
+      }
+      const writeCred = resolveWriteCredentials(doc.routerId);
+      if (!writeCred) {
+        throw new Error(`No hay credenciales de escritura configuradas para "${routerCtx.routerName}".`);
+      }
+
+      const validation = validateProposalAction(rb.actionType, rb.params || {}, routerCtx);
+      if (!validation.valid) {
+        throw new Error(`Rollback bloqueado por guardrails: ${validation.error}`);
+      }
+
+      const nowIso = new Date().toISOString();
+      const col = getAiDecisionsCollection();
+      if (col && typeof col.findOneAndUpdate === 'function') {
+        const claimed = await col.findOneAndUpdate(
+          {
+            id: doc.id,
+            status: { $in: ['executed', 'failed'] },
+            rollbackInProgress: { $ne: true },
+          },
+          {
+            $set: {
+              rollbackInProgress: true,
+              updatedAt: nowIso,
+            },
+          },
+          { returnDocument: 'after' }
+        );
+        const claimedDoc = claimed && claimed.value !== undefined ? claimed.value : claimed;
+        if (!claimedDoc) {
+          throw new Error('El rollback ya fue ejecutado o está en curso concurrentemente.');
+        }
+      }
+
+      const def = ACTION_CATALOG[validation.action.type];
+      const api = resolveApiClient(routerCtx.svc.config, writeCred, routerCtx.svc);
+      try {
+        await api.connect();
+        const output = await def.execute(api, validation.action.params, { dryRun: false });
+        doc.status = 'rolled_back';
+        doc.rollbackInProgress = false;
+        doc.rollback = {
+          at: new Date().toISOString(),
+          by: sanitizeShortText(requestedBy, 64) || 'admin',
+          ok: true,
+          output,
+          error: null,
+        };
+        doc.updatedAt = doc.rollback.at;
+        await saveDecision(doc);
+
+        auditLog('ai_decision_rolled_back', {
+          decisionId: doc.id,
+          routerId: doc.routerId,
+          rollbackActionType: rb.actionType,
+        });
+
+        if (typeof broadcastWs === 'function') {
+          broadcastWs({ type: 'ai_decision_updated', decision: doc });
+        }
+        return doc;
+      } catch (err) {
+        doc.rollbackInProgress = false;
+        doc.rollback = {
+          at: new Date().toISOString(),
+          by: sanitizeShortText(requestedBy, 64) || 'admin',
+          ok: false,
+          output: null,
+          error: sanitizeShortText(err.message || 'Error ejecutando rollback', 300),
+        };
+        doc.updatedAt = doc.rollback.at;
+        await saveDecision(doc);
+        throw new Error(`Error ejecutando rollback: ${doc.rollback.error}`);
+      } finally {
+        try { api.close(); } catch (_) {}
+      }
     } finally {
-      try { api.close(); } catch (_) {}
+      activeDecisionLocks.delete(cleanId);
     }
   }
 

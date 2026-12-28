@@ -222,3 +222,90 @@ test('Rejecting proposals updates calibration metrics and critical event creates
   assert.equal(cal.rejected, 1);
   assert.equal(cal.recentRejections[0].reason, 'IP de oficina remota');
 });
+
+test('Phase 2 audit fixes: srcIp MGMT-DENIED, SEC-09 lock, SEC-10 routerId validation, SEC-11 failed rollback', async () => {
+  const { service } = createMockHarness();
+  await service.updatePhase2Config({
+    autonomyMode: 'suggest',
+    autoProposeOnCriticalEvents: true,
+  });
+
+  // SEC-10: reject invalid/prototype routerIds and unknown routers in writeCredential
+  await assert.rejects(
+    () => service.updatePhase2Config({ writeCredential: { routerId: '__proto__', user: 'ops', password: 'secret' } }),
+    /routerId invalido/i
+  );
+  await assert.rejects(
+    () => service.updatePhase2Config({ writeCredential: { routerId: 'r1::bad', user: 'ops', password: 'secret' } }),
+    /routerId invalido/i
+  );
+  await assert.rejects(
+    () => service.updatePhase2Config({ writeCredential: { routerId: 'nonexistent', user: 'ops', password: 'secret' } }),
+    /no existe/i
+  );
+
+  // MGMT-DENIED using srcIp (as emitted by server.js setOnLogs)
+  const prop = await service.handleCriticalEvent({
+    type: 'MGMT-DENIED',
+    routerId: 'r1',
+    routerName: 'Router-Core',
+    srcIp: '45.33.32.99',
+    message: 'MGMT-DENIED from 45.33.32.99',
+  });
+  assert.ok(prop);
+  assert.equal(prop.action.params.ip, '45.33.32.99');
+
+  // SEC-11: allow rollback on failed decision when rollbackPlan.actionType is executable
+  const { service: failSvc } = createMockHarness({
+    apiClientFactory: () => ({
+      async connect() {},
+      async command(cmd) {
+        if (cmd === '/interface/print') return [{ '.id': '*2', name: 'ether2', type: 'ether', disabled: 'false' }];
+        if (cmd === '/interface/disable') return [];
+        if (cmd === '/interface/enable') {
+          if (!this._failedOnce) {
+            this._failedOnce = true;
+            throw new Error('Socket closed during enable');
+          }
+          return [];
+        }
+        return [];
+      },
+      close() {},
+    }),
+  });
+  await failSvc.updatePhase2Config({
+    autonomyMode: 'suggest',
+    writeCredential: { routerId: 'r1', user: 'ops', password: 'WritePass123!' },
+  });
+  const created = await failSvc.createValidatedProposal({
+    routerCtx: {
+      routerId: 'r1',
+      routerName: 'Router-Core',
+      routerHost: '192.168.88.1',
+      snapshot: {
+        wanIp: '45.33.32.10',
+        interfaces: [{ name: 'ether2', type: 'ether', running: true }],
+      },
+      protectedIps: ['192.168.88.1'],
+    },
+    rawProposal: {
+      title: 'Reiniciar ether2',
+      diagnosis: 'Interfaz bloqueada',
+      evidence: ['link flap'],
+      risk: 'medium',
+      actionType: 'toggle_interface',
+      params: { interfaceName: 'ether2', reason: 'test' },
+    },
+    trigger: 'manual',
+    provider: 'test',
+    model: 'test',
+  });
+  assert.equal(created.accepted, true);
+  await assert.rejects(() => failSvc.approveAndExecuteDecision(created.decision.id), /Error ejecutando/);
+  const failedDoc = await failSvc.getDecisionById(created.decision.id);
+  assert.equal(failedDoc.status, 'failed');
+  const recovered = await failSvc.rollbackDecision(created.decision.id);
+  assert.equal(recovered.status, 'rolled_back');
+  assert.equal(recovered.rollback.ok, true);
+});

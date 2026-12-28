@@ -116,7 +116,10 @@ function createApp(options = {}) {
   };
 
   try {
-    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(dataDir, 0o700); } catch (_) {}
+    }
   } catch (e) {
     console.warn('No se pudo crear DATA_DIR:', e.message);
   }
@@ -140,10 +143,14 @@ function createApp(options = {}) {
 
   function saveSettingsToDisk() {
     try {
-      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       const tmpFile = `${settingsFile}.tmp`;
       fs.writeFileSync(tmpFile, JSON.stringify(appSettings, null, 2), { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmpFile, settingsFile);
+      if (process.platform !== 'win32') {
+        try { fs.chmodSync(dataDir, 0o700); } catch (_) {}
+        try { fs.chmodSync(settingsFile, 0o600); } catch (_) {}
+      }
     } catch (err) {
       console.error('Error guardando ajustes:', err.message);
     }
@@ -390,6 +397,8 @@ function createApp(options = {}) {
     return meta?.windowStart ? new Date(meta.windowStart) : now;
   }
 
+  let aiDecisionService = null;
+
   // Wire MikroTikManager callbacks
   mikrotikManager.setOnLogs((newLogs, meta = {}) => {
     if (!Array.isArray(newLogs) || newLogs.length === 0) return;
@@ -399,17 +408,26 @@ function createApp(options = {}) {
       if (!added) continue;
       if (!meta.isInitial) {
         broadcastLog(log);
-        if (webhookNotifier.isEnabled() && String(log.message || '').includes('MGMT-DENIED')) {
-          webhookNotifier.notify({
+        if (String(log.message || '').includes('MGMT-DENIED')) {
+          const mgmtEvent = {
             type: 'MGMT-DENIED',
             routerId: log.sourceRouterId || meta.routerId || 'default',
             routerName: log.host || 'MikroTik',
             srcIp: log.flow?.srcIp || '',
+            ip: log.flow?.srcIp || '',
             dstIp: log.flow?.dstIp || '',
             dstPort: log.flow?.dstPort || '',
             message: log.message,
             timestamp: log.timestamp,
-          }).catch(() => {});
+          };
+          if (webhookNotifier.isEnabled()) {
+            webhookNotifier.notify(mgmtEvent).catch(() => {});
+          }
+          if (aiDecisionService && typeof aiDecisionService.handleCriticalEvent === 'function') {
+            aiDecisionService.handleCriticalEvent(mgmtEvent).catch((err) => {
+              console.warn('[AI Phase2] Error procesando evento MGMT-DENIED:', err?.message || err);
+            });
+          }
         }
       }
       if (collections.logs) {
@@ -527,7 +545,7 @@ function createApp(options = {}) {
     ...(options.aiClient ? { aiClient: options.aiClient } : {}),
   });
 
-  const aiDecisionService = options.aiDecisionService || createAiDecisionService({
+  aiDecisionService = options.aiDecisionService || createAiDecisionService({
     env,
     mikrotikManager,
     aiReportService,
@@ -574,6 +592,7 @@ function createApp(options = {}) {
   }));
 
   app.use('/api', createLogsRouter({
+    env,
     authCtx,
     appVersion: APP_VERSION,
     inMemoryLogs,
