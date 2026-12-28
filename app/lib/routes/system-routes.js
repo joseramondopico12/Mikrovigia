@@ -165,7 +165,20 @@ function createSystemRouter({
       return res.status(400).json({ success: false, error: 'Clave de dispositivo invalida (debe ser IPv4 o MAC).' });
     }
     const cleanKey = key.trim().toUpperCase().includes(':') ? key.trim().toUpperCase() : key.trim();
-    const cleanRouterId = typeof routerId === 'string' ? routerId.trim().slice(0, 64) : '';
+    const cleanRouterId = typeof routerId === 'string' ? routerId.trim() : '';
+    if (cleanRouterId && cleanRouterId !== 'default' && cleanRouterId !== 'all') {
+      if (
+        !/^[a-zA-Z0-9._-]{1,64}$/.test(cleanRouterId) ||
+        cleanRouterId === '__proto__' ||
+        cleanRouterId === 'constructor' ||
+        cleanRouterId === 'prototype'
+      ) {
+        return res.status(400).json({ success: false, error: 'routerId invalido.' });
+      }
+      if (mikrotikManager?.services instanceof Map && !mikrotikManager.services.has(cleanRouterId)) {
+        return res.status(400).json({ success: false, error: `Router "${cleanRouterId}" no encontrado.` });
+      }
+    }
     const scopedKey = cleanRouterId && cleanRouterId !== 'all'
       ? `${cleanRouterId}::${cleanKey}`
       : cleanKey;

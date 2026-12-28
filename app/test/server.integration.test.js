@@ -287,8 +287,19 @@ test('HTTP/WS integration: auth, CSRF, scopes, SSRF, health, logs clear, and WS'
   const aiGenJson = await aiGenRes.json();
   assert.equal(aiGenJson.report.healthScore, 91);
 
-  const aiListRes = await fetch(`${baseUrl}/api/ai/reports`, {
+  // SEC-01: read:stats API key cannot access /api/ai/reports (requires read:network)
+  const aiListForbiddenRes = await fetch(`${baseUrl}/api/ai/reports`, {
     headers: { 'X-API-Key': rawApiKey },
+  });
+  assert.equal(aiListForbiddenRes.status, 403);
+
+  const aiListBadLimitRes = await fetch(`${baseUrl}/api/ai/reports?limit=abc`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(aiListBadLimitRes.status, 400);
+
+  const aiListRes = await fetch(`${baseUrl}/api/ai/reports`, {
+    headers: { Cookie: cookiePair },
   });
   assert.equal(aiListRes.status, 200);
   const aiListJson = await aiListRes.json();

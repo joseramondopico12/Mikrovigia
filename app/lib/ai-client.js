@@ -1,5 +1,7 @@
 'use strict';
 
+const http = require('http');
+const https = require('https');
 const dns = require('dns').promises;
 const {
   parseIpv4Octets,
@@ -90,6 +92,96 @@ const CLOUD_METADATA_HOSTNAMES = new Set([
   '169.254.169.254',
 ]);
 
+const INTERNAL_STACK_HOSTNAMES = new Set([
+  'mikrovigia',
+  'mikrovigia-ui',
+  'mikrovigia-db',
+  'mikrovigia-proxy',
+  'mongo',
+  'mongodb',
+  'db',
+  'proxy',
+]);
+
+const FORBIDDEN_AI_PORTS = new Set([27017, 27018, 27019]);
+
+const MAX_AI_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+function pinnedAiHttpRequest(
+  parsedUrl,
+  { resolvedAddress, resolvedFamily, headers = {}, body = '', timeoutMs = 60000, transportImpl = null } = {}
+) {
+  return new Promise((resolve, reject) => {
+    const isHttps = parsedUrl.protocol === 'https:';
+    const transport = transportImpl || (isHttps ? https : http);
+    const port = parsedUrl.port ? Number(parsedUrl.port) : (isHttps ? 443 : 80);
+    const family = resolvedFamily || (String(resolvedAddress || '').includes(':') ? 6 : 4);
+    const bodyBuf = Buffer.from(String(body || ''), 'utf8');
+
+    const reqOptions = {
+      protocol: parsedUrl.protocol,
+      hostname: parsedUrl.hostname,
+      port,
+      path: `${parsedUrl.pathname}${parsedUrl.search}`,
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Length': bodyBuf.length,
+      },
+      timeout: timeoutMs,
+      lookup: (_hostname, opts, cb) => {
+        if (typeof opts === 'function') {
+          return opts(null, resolvedAddress, family);
+        }
+        if (opts && opts.all) {
+          return cb(null, [{ address: resolvedAddress, family }]);
+        }
+        return cb(null, resolvedAddress, family);
+      },
+    };
+
+    if (isHttps) {
+      reqOptions.servername = parsedUrl.hostname;
+      reqOptions.rejectUnauthorized = true;
+    }
+
+    const req = transport.request(reqOptions, (res) => {
+      const status = res.statusCode || 0;
+      if (status >= 300 && status < 400) {
+        if (typeof res.resume === 'function') res.resume();
+        req.destroy();
+        reject(new Error('Redireccion HTTP bloqueada por seguridad'));
+        return;
+      }
+      const chunks = [];
+      let totalBytes = 0;
+      res.on('data', (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_AI_RESPONSE_BYTES) {
+          req.destroy(new Error('Respuesta del proveedor IA excede el tamano maximo permitido'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        const rawText = Buffer.concat(chunks).toString('utf8');
+        resolve({
+          ok: status >= 200 && status < 300,
+          status,
+          text: async () => rawText,
+          json: async () => JSON.parse(rawText),
+        });
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy(new Error('Timeout esperando respuesta del proveedor IA'));
+    });
+    req.on('error', reject);
+    req.end(bodyBuf);
+  });
+}
+
 function isAlwaysBlockedMetadataIp(ip) {
   const clean = String(ip || '').trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
   if (!clean) return true;
@@ -153,8 +245,16 @@ async function validateAiEndpoint(baseUrl, {
   }
 
   const hostname = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
-  if (!hostname || CLOUD_METADATA_HOSTNAMES.has(hostname)) {
+  if (!hostname || CLOUD_METADATA_HOSTNAMES.has(hostname) || INTERNAL_STACK_HOSTNAMES.has(hostname)) {
     return { valid: false, reason: `Host "${parsed.hostname}" bloqueado por seguridad.` };
+  }
+
+  const effectivePort = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
+  if (!Number.isInteger(effectivePort) || effectivePort < 1 || effectivePort > 65535) {
+    return { valid: false, reason: 'Puerto del endpoint IA invalido.' };
+  }
+  if (FORBIDDEN_AI_PORTS.has(effectivePort)) {
+    return { valid: false, reason: `Puerto "${effectivePort}" bloqueado por seguridad.` };
   }
 
   if (isAlwaysBlockedMetadataIp(hostname)) {
@@ -174,13 +274,18 @@ async function validateAiEndpoint(baseUrl, {
     }
   }
 
-  // DNS resolution check (literal IPs or hostnames)
+  // DNS resolution check (literal IPs or hostnames) + pinning info (SEC-02)
   const isLiteralIpv4 = Boolean(parseIpv4Octets(hostname));
   const isLiteralIpv6 = hostname.includes(':');
+  let resolvedAddress = hostname;
+  let resolvedFamily = isLiteralIpv6 ? 6 : 4;
   if (!isLiteralIpv4 && !isLiteralIpv6) {
     try {
       const records = await lookupImpl(hostname, { all: true });
       const list = Array.isArray(records) ? records : [records];
+      if (list.length === 0) {
+        return { valid: false, reason: `No se obtuvieron registros DNS para "${hostname}".` };
+      }
       for (const rec of list) {
         const addr = rec?.address || '';
         if (!addr || isAlwaysBlockedMetadataIp(addr)) {
@@ -196,17 +301,18 @@ async function validateAiEndpoint(baseUrl, {
           }
         }
       }
+      resolvedAddress = list[0].address;
+      resolvedFamily = list[0].family || (String(resolvedAddress).includes(':') ? 6 : 4);
     } catch (err) {
       if (!localPermitted) {
         return { valid: false, reason: `Error resolviendo DNS del endpoint IA: ${err.message}` };
       }
-      // For local/docker hostnames when testing or offline, allow lookup error only if explicitly local? No, fail cleanly with clear message
       return { valid: false, reason: `No se pudo resolver el host local "${hostname}": ${err.message}` };
     }
   }
 
   const normalizedUrl = `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
-  return { valid: true, baseUrl: normalizedUrl };
+  return { valid: true, baseUrl: normalizedUrl, resolvedAddress, resolvedFamily };
 }
 
 function escapeRegExp(str) {
@@ -221,7 +327,9 @@ function createPrivacyRedactor({ sensitiveNames = [] } = {}) {
   const tokenToValue = new Map();
   let lanIpSeq = 0;
   let pubIpSeq = 0;
+  let ipv6Seq = 0;
   let macSeq = 0;
+  let domainSeq = 0;
   let nodeSeq = 0;
 
   const cleanNames = Array.from(
@@ -260,6 +368,39 @@ function createPrivacyRedactor({ sensitiveNames = [] } = {}) {
     return tok;
   }
 
+  function registerIpv6(ip) {
+    const normalized = ip.toLowerCase();
+    if (valueToToken.has(normalized)) return valueToToken.get(normalized);
+    const tok = `IPV6_${++ipv6Seq}`;
+    valueToToken.set(normalized, tok);
+    tokenToValue.set(tok, normalized);
+    return tok;
+  }
+
+  function registerInternalDomain(domain) {
+    const normalized = domain.toLowerCase();
+    if (valueToToken.has(normalized)) return valueToToken.get(normalized);
+    const tok = `INT_DOMAIN_${++domainSeq}`;
+    valueToToken.set(normalized, tok);
+    tokenToValue.set(tok, normalized);
+    return tok;
+  }
+
+  function isLikelyIpv6(candidate) {
+    if (!candidate || !candidate.includes(':')) return false;
+    // Exclude HH:MM:SS timestamps (3 numeric 2-digit groups)
+    if (/^\d{1,2}:\d{2}:\d{2}$/.test(candidate)) return false;
+    const colonCount = (candidate.match(/:/g) || []).length;
+    if (colonCount < 2) return false;
+    if (candidate.includes('::')) {
+      if (candidate.indexOf('::') !== candidate.lastIndexOf('::')) return false;
+      const parts = candidate.split(':').filter((p) => p.length > 0);
+      return parts.length <= 7 && parts.every((p) => /^[0-9a-fA-F]{1,4}$/.test(p));
+    }
+    const parts = candidate.split(':');
+    return parts.length === 8 && parts.every((p) => /^[0-9a-fA-F]{1,4}$/.test(p));
+  }
+
   function redactText(input) {
     if (typeof input !== 'string' || !input) return input;
     let out = input;
@@ -272,7 +413,18 @@ function createPrivacyRedactor({ sensitiveNames = [] } = {}) {
       return parseIpv4Octets(match) ? registerIp(match) : match;
     });
 
-    // 3. Redact configured router/device names (longest first)
+    // 3. Redact IPv6 addresses (SEC-05)
+    out = out.replace(/(?<![A-Za-z0-9_:])([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7})(?![A-Za-z0-9_:])/g, (match) => {
+      return isLikelyIpv6(match) ? registerIpv6(match) : match;
+    });
+
+    // 4. Redact internal domains (*.lan, *.local, *.internal, *.home.arpa, *.corp, *.intranet, *.localdomain) (SEC-05)
+    out = out.replace(
+      /\b([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.(?:lan|local|internal|home\.arpa|corp|intranet|localdomain))\b/gi,
+      (match) => registerInternalDomain(match)
+    );
+
+    // 5. Redact configured router/device names (longest first)
     for (const name of cleanNames) {
       const tok = valueToToken.get(name);
       if (!tok) continue;
@@ -326,14 +478,16 @@ function createPrivacyRedactor({ sensitiveNames = [] } = {}) {
     getStats: () => ({
       lanIps: lanIpSeq,
       publicIps: pubIpSeq,
+      ipv6s: ipv6Seq,
       macs: macSeq,
+      internalDomains: domainSeq,
       nodes: nodeSeq,
       totalTokens: tokenToValue.size,
     }),
   };
 }
 
-function createAiClient({ fetchImpl = fetch, lookupImpl = dns.lookup } = {}) {
+function createAiClient({ fetchImpl = null, lookupImpl = dns.lookup, transportImpl = null } = {}) {
   async function chatCompletion({
     provider = 'gemini',
     baseUrl,
@@ -439,13 +593,25 @@ function createAiClient({ fetchImpl = fetch, lookupImpl = dns.lookup } = {}) {
       const payload = !isAnthropic && useJsonFormat
         ? { ...basePayload, response_format: { type: 'json_object' } }
         : basePayload;
+      const bodyStr = JSON.stringify(payload);
 
-      return fetchImpl(endpointUrl, {
-        method: 'POST',
+      if (typeof fetchImpl === 'function') {
+        return fetchImpl(endpointUrl, {
+          method: 'POST',
+          headers,
+          body: bodyStr,
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      }
+
+      return pinnedAiHttpRequest(new URL(endpointUrl), {
+        resolvedAddress: endpointCheck.resolvedAddress,
+        resolvedFamily: endpointCheck.resolvedFamily,
         headers,
-        body: JSON.stringify(payload),
-        redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        body: bodyStr,
+        timeoutMs,
+        transportImpl,
       });
     }
 

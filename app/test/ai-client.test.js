@@ -61,6 +61,22 @@ test('validateAiEndpoint blocks metadata/private IPs on cloud providers and allo
   });
   assert.equal(localCustomOk.valid, true);
   assert.equal(localCustomOk.baseUrl, 'http://192.168.88.50:1234/v1');
+  assert.equal(localCustomOk.resolvedAddress, '192.168.88.50');
+
+  // SEC-02: block internal Docker stack hostnames and MongoDB port even with allowLocal
+  const blockedDb = await validateAiEndpoint('http://mikrovigia-db:27017/v1', {
+    provider: 'ollama',
+    allowLocal: true,
+    lookupImpl: dockerLookup,
+  });
+  assert.equal(blockedDb.valid, false);
+
+  const blockedMongoPort = await validateAiEndpoint('http://192.168.88.50:27017/v1', {
+    provider: 'local_custom',
+    allowLocal: true,
+    lookupImpl: privateLookup,
+  });
+  assert.equal(blockedMongoPort.valid, false);
 });
 
 test('createPrivacyRedactor redacts and restores IPs, MACs, and sensitive names without token collisions', () => {
@@ -85,6 +101,17 @@ test('createPrivacyRedactor redacts and restores IPs, MACs, and sensitive names 
 
   const restored = redactor.restoreText(redacted);
   assert.equal(restored, 'RouterPrincipal detecto trafico desde 198.51.100.1, 198.51.100.2, 198.51.100.3, 198.51.100.4, 198.51.100.5, 198.51.100.6, 198.51.100.7, 198.51.100.8, 198.51.100.9, 198.51.100.10, 198.51.100.11 hacia 192.168.88.20 (NAS-Casa, AA:BB:CC:DD:EE:01).');
+
+  // SEC-05: IPv6 and internal domains (*.lan, *.local) are redacted and restored reversibly
+  const ipv6Sample = 'Conexion a las 12:34:56 desde 2001:db8::42 hacia nas.mihogar.lan y printer.local';
+  const redactedV6 = redactor.redactText(ipv6Sample);
+  assert.ok(redactedV6.includes('12:34:56'));
+  assert.ok(!redactedV6.includes('2001:db8::42'));
+  assert.ok(!redactedV6.includes('nas.mihogar.lan'));
+  assert.ok(!redactedV6.includes('printer.local'));
+  assert.ok(redactedV6.includes('IPV6_1'));
+  assert.ok(redactedV6.includes('INT_DOMAIN_1'));
+  assert.equal(redactor.restoreText(redactedV6), ipv6Sample);
 });
 
 test('createAiClient sends OpenAI-compatible payload, retries without response_format, and redacts API key on errors', async () => {

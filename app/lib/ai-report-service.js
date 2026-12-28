@@ -357,6 +357,7 @@ function createAiReportService({
       ? String(patch.customPrompt).trim().slice(0, MAX_CUSTOM_PROMPT_LEN)
       : (cfg.customPrompt || '');
 
+    let normalizedBaseUrl = nextBaseUrl;
     if (nextBaseUrl) {
       const endpointCheck = await validateAiEndpoint(nextBaseUrl, {
         provider: nextProvider,
@@ -365,6 +366,7 @@ function createAiReportService({
       if (!endpointCheck.valid) {
         throw new Error(endpointCheck.reason);
       }
+      normalizedBaseUrl = endpointCheck.baseUrl || nextBaseUrl;
     } else if (nextEnabled) {
       throw new Error('La URL base del proveedor IA es obligatoria para activar la IA.');
     }
@@ -388,7 +390,7 @@ function createAiReportService({
     cfg.enabled = nextEnabled;
     cfg.connectionMode = nextMode;
     cfg.provider = nextProvider;
-    cfg.baseUrl = nextBaseUrl;
+    cfg.baseUrl = normalizedBaseUrl;
     cfg.model = nextModel;
     cfg.redactSensitive = nextRedact;
     cfg.allowLocal = nextAllowLocal;
@@ -477,13 +479,28 @@ function createAiReportService({
     const criticalSamples = [];
     let totalEvents = 0;
 
+    const defRouterId = typeof mikrotikManager.getDefaultRouterId === 'function'
+      ? mikrotikManager.getDefaultRouterId()
+      : 'default';
+    const isDefaultRouterScope = cleanRouterId === 'default' || cleanRouterId === defRouterId;
+
     const logsCol = getLogsCollection();
     let logDocs = [];
     if (logsCol && typeof logsCol.find === 'function') {
       try {
         const query = { createdAt: { $gte: sinceDate } };
         if (cleanRouterId !== 'all') {
-          query.sourceRouterId = cleanRouterId;
+          if (isDefaultRouterScope) {
+            query.$or = [
+              { sourceRouterId: cleanRouterId },
+              { sourceRouterId: 'default' },
+              { sourceRouterId: { $exists: false } },
+              { sourceRouterId: null },
+              { sourceRouterId: '' },
+            ];
+          } else {
+            query.sourceRouterId = cleanRouterId;
+          }
         }
         logDocs = await logsCol.find(query).sort({ createdAt: -1 }).limit(1500).toArray();
       } catch (_) {
@@ -497,7 +514,10 @@ function createAiReportService({
         .filter((l) => {
           const ts = l.createdAt ? new Date(l.createdAt).getTime() : (l.timestamp ? Date.parse(l.timestamp) : now);
           const inWindow = !Number.isFinite(ts) || ts >= sinceMs;
-          const matchesRouter = cleanRouterId === 'all' || l.sourceRouterId === cleanRouterId;
+          const matchesRouter = cleanRouterId === 'all'
+            || (l.sourceRouterId
+              ? l.sourceRouterId === cleanRouterId
+              : isDefaultRouterScope);
           return inWindow && matchesRouter;
         })
         .slice(0, 1500);

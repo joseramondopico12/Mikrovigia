@@ -4,7 +4,9 @@ const express = require('express');
 const WebSocket = require('ws');
 const { asQueryString, auditLog } = require('../security');
 const { isPrivateOrReservedIpv4, parseSyslogLine } = require('../parser');
-const { createRateLimiter, evictExpiredOrOldest } = require('../middleware/auth');
+const { createRateLimiter, evictExpiredOrOldest, hasNetworkScope } = require('../middleware/auth');
+
+const GEOIP_MEM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function parseBoundedPositiveInt(raw, { defaultValue, min, max, name }) {
   if (raw === undefined || raw === null || String(raw).trim() === '') {
@@ -22,6 +24,7 @@ function parseBoundedPositiveInt(raw, { defaultValue, min, max, name }) {
 }
 
 function createLogsRouter({
+  env = process.env,
   authCtx,
   appVersion,
   inMemoryLogs,
@@ -91,8 +94,13 @@ function createLogsRouter({
       });
     }
 
-    if (geoIpMemCache.has(ip)) {
-      return res.json({ success: true, cached: 'memory', ...geoIpMemCache.get(ip) });
+    const nowMs = Date.now();
+    const memEntry = geoIpMemCache.get(ip);
+    if (memEntry) {
+      if (memEntry.expiresAt > nowMs) {
+        return res.json({ success: true, cached: 'memory', ...memEntry.data });
+      }
+      geoIpMemCache.delete(ip);
     }
 
     const geoipCollection = getGeoipCollection();
@@ -109,7 +117,8 @@ function createLogsRouter({
             latitude: cachedDoc.latitude,
             longitude: cachedDoc.longitude,
           };
-          geoIpMemCache.set(ip, result);
+          evictExpiredOrOldest(geoIpMemCache, 2000, (v, ts) => v.expiresAt <= ts, nowMs);
+          geoIpMemCache.set(ip, { data: result, expiresAt: nowMs + GEOIP_MEM_TTL_MS });
           return res.json({ success: true, cached: 'db', ...result });
         }
       }
@@ -117,7 +126,7 @@ function createLogsRouter({
       console.error('GeoIP DB cache read error:', e.message);
     }
 
-    if (String(process.env.GEOIP_EXTERNAL_ENABLED || 'true').toLowerCase() === 'false') {
+    if (String(env.GEOIP_EXTERNAL_ENABLED ?? 'true').toLowerCase() === 'false') {
       return res.json({
         success: true,
         disabled: true,
@@ -161,11 +170,8 @@ function createLogsRouter({
         longitude: Number.isFinite(lon) ? lon : null,
       };
 
-      if (geoIpMemCache.size > 2000) {
-        const firstKey = geoIpMemCache.keys().next().value;
-        geoIpMemCache.delete(firstKey);
-      }
-      geoIpMemCache.set(ip, result);
+      evictExpiredOrOldest(geoIpMemCache, 2000, (v, ts) => v.expiresAt <= ts, Date.now());
+      geoIpMemCache.set(ip, { data: result, expiresAt: Date.now() + GEOIP_MEM_TTL_MS });
 
       if (geoipCollection) {
         geoipCollection.updateOne(
@@ -269,6 +275,7 @@ function createLogsRouter({
   });
 
   router.get('/telemetry', (req, res) => {
+    const includeNetwork = hasNetworkScope(req.auth);
     const routers = [];
     for (const svc of mikrotikManager.services.values()) {
       const snap = svc.getSnapshot();
@@ -278,10 +285,10 @@ function createLogsRouter({
         routerId: snap.routerId,
         host: snap.routerName || snap.routerIdentity || sys['board-name'] || 'MikroTik',
         status: snap.status,
-        wanIp: snap.wanIp,
+        wanIp: includeNetwork ? snap.wanIp : null,
         system: sys,
         health: snap.health,
-        netwatch: snap.netwatch,
+        netwatch: includeNetwork ? snap.netwatch : [],
         blacklistCount: snap.blacklist?.total || 0,
         updatedAt: snap.lastUpdated,
       });
@@ -417,4 +424,4 @@ function createLogsRouter({
   return router;
 }
 
-module.exports = { createLogsRouter };
+module.exports = { createLogsRouter, parseBoundedPositiveInt };
