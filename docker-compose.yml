@@ -118,6 +118,10 @@ services:
       - AI_REPORT_DAY_OF_WEEK=${AI_REPORT_DAY_OF_WEEK:-1}
       - AI_REPORT_ROUTER_ID=${AI_REPORT_ROUTER_ID:-all}
       - AI_REPORT_DELIVER_WEBHOOK=${AI_REPORT_DELIVER_WEBHOOK:-false}
+      - AI_AUTONOMY_MODE=${AI_AUTONOMY_MODE:-off}
+      - AI_PHASE2_AUTO_PROPOSE_EVENTS=${AI_PHASE2_AUTO_PROPOSE_EVENTS:-false}
+      - AI_PHASE2_PROPOSAL_TTL_HOURS=${AI_PHASE2_PROPOSAL_TTL_HOURS:-24}
+      - AI_PHASE2_PROTECTED_IPS=${AI_PHASE2_PROTECTED_IPS:-}
       - TZ=${TZ:-Europe/Madrid}
       - METRICS_ARCHIVE_DAYS=${METRICS_ARCHIVE_DAYS:-180}
     volumes:
@@ -180,10 +184,14 @@ services:
   # Arranque bajo demanda: docker compose --profile local-ai up -d
   # ---------------------------------------------------------------------------
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.6.0@sha256:5ff3909f83e01e5a13a0caa8269b484059e841abd9cfe9a86b079b5eae315866
     container_name: mikrovigia-ollama
     profiles: ["local-ai"]
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     mem_limit: 4g
     cpus: 2.0
     environment:
@@ -193,6 +201,13 @@ services:
       - OLLAMA_MAX_LOADED_MODELS=1
     volumes:
       - mikrovigia_ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *default-logging
     networks:
       mikrovigia_backend:
         aliases:

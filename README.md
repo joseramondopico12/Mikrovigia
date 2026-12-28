@@ -2,7 +2,7 @@
 
 ![MikroVigia Banner](docs/img/mikrovigia_banner.svg)
 
-**MikroVigia v3.0** es un centro visual de monitorización, inventario de equipos, análisis de tráfico, visor de logs e **informes inteligentes con IA (Fase 1 · solo lectura)** diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
+**MikroVigia v3.1.0** es un centro visual de monitorización, inventario de equipos, análisis de tráfico, visor de logs e **informes inteligentes y decisiones asistidas con IA (Fase 1 · solo lectura + Fase 2 · Human-in-the-Loop)** diseñado para **MikroTik RouterOS (v6 y v7)** mediante conexión directa a la **API binaria de RouterOS (puertos `8729` TLS / `8728`)**.
 
 Permite desplegar en minutos un panel completo con Docker Compose en redes domésticas, laboratorios u oficinas, **sin servidores Syslog ni scripts `.rsc` en el router**: basta con habilitar el servicio `api` (o `api-ssl`) con un usuario dedicado de solo lectura (`read,api`).
 
@@ -14,7 +14,7 @@ Permite desplegar en minutos un panel completo con Docker Compose en redes domé
 
 MikroVigia ofrece cuatro ediciones públicas del mismo proyecto según el escenario de monitorización y conexión que necesites:
 
-| Característica | **v3.0 — Edición API + Informes IA** *(actual · rama `v3`)* | **v2.5 — Edición API RouterOS** *(rama [`main`](https://github.com/joseramondopico12/MikroVigia/tree/main))* | **OVPN Client v1.0.0 — Edición OpenVPN + AD** *(rama [`OVPN_Client`](https://github.com/joseramondopico12/MikroVigia/tree/OVPN_Client) · [Release `ovpn-client-v1.0.0`](https://github.com/joseramondopico12/MikroVigia/releases/tag/ovpn-client-v1.0.0))* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
+| Característica | **v3.1.0 — Edición API + IA (Fase 1 y Fase 2)** *(actual · rama `v3`)* | **v2.5 — Edición API RouterOS** *(rama [`main`](https://github.com/joseramondopico12/MikroVigia/tree/main))* | **OVPN Client v1.0.0 — Edición OpenVPN + AD** *(rama [`OVPN_Client`](https://github.com/joseramondopico12/MikroVigia/tree/OVPN_Client) · [Release `ovpn-client-v1.0.0`](https://github.com/joseramondopico12/MikroVigia/releases/tag/ovpn-client-v1.0.0))* | **v1.3.3 — Edición Syslog** *(rama [`v1`](https://github.com/joseramondopico12/MikroVigia/tree/v1) · [Release `v1.3.3`](https://github.com/joseramondopico12/MikroVigia/releases/tag/v1.3.3))* |
 | :--- | :--- | :--- | :--- | :--- |
 | **Método de conexión** | **API binaria RouterOS** (`8729` TLS / `8728`) | **API binaria RouterOS** (`8729` TLS / `8728`) | **API binaria RouterOS** (`8729` TLS / `8728`) | **Receptor Syslog** (UDP `5140`) + reglas/scripts en el router |
 | **Configuración en MikroTik** | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Mínima: activar `api-ssl`/`api` con usuario `read,api` | Mínima: activar `api-ssl`/`api` con usuario `read,api` (+ logs `ovpn,ppp` opcionales) | Requiere reglas de logging/firewall y/o scripts hacia el servidor |
@@ -31,7 +31,7 @@ MikroVigia ofrece cuatro ediciones públicas del mismo proyecto según el escena
 - **Gestión Multi-Router y Vista General (Panel NOC):** Configura hasta 50 routers desde la interfaz web, alterna entre routers individuales, la vista agregada de flota (`Flota`) o la pestaña dedicada **Vista General** para supervisar simultáneamente en tiempo real recursos (CPU/RAM/Disco), IP WAN, sensores, consumo de las interfaces elegidas y accesos al **histórico compacto de 6 meses** (bloques de 15 min, configurable con `METRICS_ARCHIVE_DAYS`).
 - **Navegación unificada en 6 pestañas:** *Resumen & Radar*, *Vista General*, *Equipos de la Red*, *Tráfico & Interfaces*, *Logs & Sistema* e *Informes IA*.
 - **Informes IA (Fase 1 — Solo Lectura):** Analiza telemetría de flota, logs, Netwatch, WireGuard, EoIP y métricas históricas con selector dual **API (Nube)** vs **Local**: soporta **Google Gemini**, **OpenAI / ChatGPT**, **Anthropic Claude** (API nativa `/v1/messages`), APIs externas OpenAI-compatible (**Groq / OpenRouter**) y servidores locales (**Ollama**, **LM Studio**, **llama.cpp**, **vLLM**). Incluye **prompt personalizado** (`AI_CUSTOM_PROMPT` / editable en la UI hasta 2000 caracteres), **anonimización reversible** de IPs/MACs/nombres, programación diaria/semanal, histórico en MongoDB (`ai_reports`, TTL 180d) y entrega opcional por Webhook (`AI-REPORT`).
-- **Webhooks salientes con firma HMAC-SHA256:** Notificaciones automáticas ante eventos críticos (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`, `AI-REPORT`) con protección anti-SSRF estricta (bloqueo de RFC1918/Docker/loopback, DNS pinning contra TOCTOU y bloqueo de redirecciones), cooldown y endpoint de prueba `POST /api/webhooks/test`.
+- **Webhooks salientes con firma HMAC-SHA256:** Notificaciones automáticas ante eventos críticos y de IA (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`, `AI-REPORT`, `AI-PROPOSAL`) con protección anti-SSRF estricta (bloqueo de RFC1918/Docker/loopback, DNS pinning contra TOCTOU y bloqueo de redirecciones), cooldown y endpoint de prueba `POST /api/webhooks/test`.
 - **API Keys con scopes granulares:** Emisión y revocación de tokens (`read:stats`, `read:logs`, `read:settings`, `read:network`) para integraciones externas y consulta de salud profunda en `GET /api/health/deep`.
 - **Reverse Proxy HTTPS integrado:** Caddy (`mikrovigia-proxy`) con TLS local en el puerto `8443` y redirección automática desde HTTP (`8080`).
 - **Persistencia resiliente en MongoDB:** Historial de tráfico por equipo, logs históricos (TTL 90d), caché GeoIP (7d), métricas recientes (48h), **archivo compacto 15m (180d)**, informes IA (`ai_reports`, 180d), sesiones y bloqueos de login con reconexión automática al arranque mediante *backoff* exponencial.
@@ -192,10 +192,10 @@ Ejecuta estos comandos en la terminal de **WinBox** o **SSH**, sustituyendo `IP_
 | `MIKROTIK_PASSWORD` | *(vacío)* | Contraseña del usuario RouterOS |
 | `MIKROTIK_WAN_INTERFACES` | `ether1,pppoe-out1` | Interfaces consideradas WAN |
 | `MIKROTIK_MONITORED_INTERFACES` | *(vacío)* | Lista separada por comas de interfaces a monitorizar (vacío = todas) |
-| `MIKROTIK_POLL_MS` | `5000` | Intervalo base de polling en milisegundos (`2000..3600000`) |
+| `MIKROTIK_POLL_MS` | `5000` | Intervalo base de polling en milisegundos (`1000..3600000`) |
 | `GEOIP_EXTERNAL_ENABLED` | `true` | Consultas GeoIP externas a `get.geojs.io` (`false` = solo caché local) |
 | `WEBHOOK_URL` | *(vacío)* | URL destino pública para webhooks de eventos críticos (bloquea IPs privadas/Docker) |
-| `WEBHOOK_EVENTS` | *(vacío)* | Eventos a notificar (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`, `AI-REPORT`) |
+| `WEBHOOK_EVENTS` | *(vacío)* | Eventos a notificar (`WAN-IP-CHANGE`, `MGMT-DENIED`, `NETWATCH-DOWN`, `AI-REPORT`, `AI-PROPOSAL`) |
 | `WEBHOOK_SECRET` | *(vacío)* | Secreto opcional para firma HMAC-SHA256 (`X-MikroVigia-Signature`) |
 | `CORS_ALLOWED_ORIGINS` | *(vacío)* | Orígenes CORS adicionales separados por comas |
 | `ALLOW_NO_ORIGIN_WS` | `false` | Permite conexiones WebSocket sin cabecera `Origin` (solo CLI/tests) |
