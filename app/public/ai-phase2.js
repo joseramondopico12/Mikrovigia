@@ -220,7 +220,7 @@ export function initAiPhase2() {
     const evidence = Array.isArray(dec.evidence) ? dec.evidence : [];
     const previewLines = Array.isArray(dec.action?.routerOsPreview) ? dec.action.routerOsPreview : [];
     const lastDryRun = Array.isArray(dec.dryRunHistory) && dec.dryRunHistory.length > 0 ? dec.dryRunHistory[0] : null;
-    const canRollback = dec.status === 'executed' && Boolean(dec.rollbackPlan?.actionType);
+    const canRollback = (dec.status === 'executed' || dec.status === 'failed') && Boolean(dec.rollbackPlan?.actionType);
 
     aiDecisionDetail.innerHTML = `
       <div class="ai-detail-header">
@@ -472,17 +472,22 @@ export function initAiPhase2() {
     renderDecisionsList();
   }
 
-  async function loadDecisions() {
+  async function loadDecisions({ silent = false } = {}) {
     try {
       const res = await apiFetch('/api/ai/decisions?status=all&limit=100');
       const data = await res.json();
-      if (res.ok && data.success) {
-        decisionsCache = Array.isArray(data.decisions) ? data.decisions : [];
-        if (data.phase2) syncPhase2Header(data.phase2);
-        if (data.calibration) renderCalibration(data.calibration);
-        renderDecisionsList();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `HTTP ${res.status}`);
       }
-    } catch (_) {}
+      decisionsCache = Array.isArray(data.decisions) ? data.decisions : [];
+      if (data.phase2) syncPhase2Header(data.phase2);
+      if (data.calibration) renderCalibration(data.calibration);
+      renderDecisionsList();
+    } catch (err) {
+      if (!silent) {
+        showToast(`Error cargando propuestas IA: ${err.message}`, 'error');
+      }
+    }
   }
 
   // Sub-tab switcher

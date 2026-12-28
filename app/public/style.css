@@ -401,6 +401,10 @@ body {
   color: #fb7185;
 }
 
+.is-alert {
+  color: var(--accent-red);
+}
+
 .dropdown-divider {
   height: 1px;
   background: var(--border-card);

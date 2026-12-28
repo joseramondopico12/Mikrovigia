@@ -1,4 +1,4 @@
-import { apiFetch, escapeHtml, showToast } from './utils.js';
+import { apiFetch, escapeHtml, showToast, showConfirmModal } from './utils.js';
 import { sharedState, bridge } from './state.js';
 import { initAiPhase2 } from './ai-phase2.js';
 
@@ -422,7 +422,13 @@ export function initAiReports() {
 
     if (btnDelete) {
       btnDelete.addEventListener('click', async () => {
-        if (!confirm('¿Eliminar este informe IA del historial?')) return;
+        const confirmed = await showConfirmModal({
+          title: 'Eliminar informe IA',
+          message: '¿Eliminar este informe IA del historial?',
+          confirmLabel: 'Eliminar',
+          danger: true,
+        });
+        if (!confirmed) return;
         try {
           const res = await apiFetch(`/api/ai/reports/${encodeURIComponent(rep.id)}`, { method: 'DELETE' });
           const data = await res.json();
@@ -444,21 +450,31 @@ export function initAiReports() {
     try {
       const res = await apiFetch('/api/ai/config');
       const data = await res.json();
-      if (res.ok && data.success && data.config) {
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      if (data.config) {
         syncFormFromConfig(data.config);
       }
-    } catch (_) {}
+    } catch (err) {
+      showToast(`Error cargando configuración IA: ${err.message}`, 'error');
+    }
   }
 
   async function loadReports() {
     try {
       const res = await apiFetch('/api/ai/reports?limit=30');
       const data = await res.json();
-      if (res.ok && data.success && Array.isArray(data.reports)) {
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      if (Array.isArray(data.reports)) {
         reportsCache = data.reports;
         renderReportsList();
       }
-    } catch (_) {}
+    } catch (err) {
+      showToast(`Error cargando informes IA: ${err.message}`, 'error');
+    }
   }
 
   async function loadAll() {
@@ -626,6 +642,11 @@ export function initAiReports() {
   });
 
   const phase2Ctrl = initAiPhase2();
+
+  // Precargar contador de propuestas pendientes (#aiPendingBadge) al iniciar
+  if (phase2Ctrl && typeof phase2Ctrl.loadDecisions === 'function') {
+    phase2Ctrl.loadDecisions({ silent: true });
+  }
 
   bridge.onAiTabActivated = () => {
     populateRouterSelects();

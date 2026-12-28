@@ -608,7 +608,7 @@ export function initApiV2() {
       }
       if (elDown) {
         elDown.textContent = String(downIfaces.length);
-        elDown.style.color = downIfaces.length > 0 ? '#ef4444' : '';
+        elDown.classList.toggle('is-alert', downIfaces.length > 0);
       }
       if (elDownWan) elDownWan.textContent = `${downWanCount} WAN afectadas`;
       if (elTotBps) elTotBps.textContent = formatBps(totalRxBps + totalTxBps);
