@@ -1,5 +1,6 @@
 import { sharedState, bridge } from './state.js';
 import { applyDynamicWidths, escapeHtml as esc, formatBytes, formatBps } from './utils.js';
+import { reapplyTableSort } from './ui-enhancements.js';
 
 export function initVisualizations() {
   let latestSnapshot = null;
@@ -746,6 +747,7 @@ export function initVisualizations() {
         <td class="muted">${esc(c.tcpState || '-')}</td>
       </tr>
     `).join('');
+    reapplyTableSort(tbody);
   }
 
   // =========================================================================
@@ -774,6 +776,7 @@ export function initVisualizations() {
           </tr>
         `).join('')
         : '<tr><td colspan="7" class="muted">Sin reglas de Port-Forwarding (dstnat) detectadas</td></tr>';
+      reapplyTableSort(natBody);
     }
 
     // 2. VPN Tables (WireGuard, PPP, IPsec)
@@ -895,6 +898,7 @@ export function initVisualizations() {
           </tr>`;
         }).join('')
         : '<tr><td colspan="6" class="muted">Sin clientes Wi-Fi conectados o router sin radio</td></tr>';
+      reapplyTableSort(wifiBody);
     }
 
     // 2. DHCP Pools & static/dynamic summary

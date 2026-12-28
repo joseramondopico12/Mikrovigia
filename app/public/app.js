@@ -17,6 +17,7 @@ import { initVisualizations } from './visualizations.js';
 import { initModals } from './modals.js';
 import { initAiReports } from './ai-reports.js';
 import { initHistoryExplorer } from './history-explorer.js';
+import { initUiEnhancements, attachSortableTable, reapplyTableSort } from './ui-enhancements.js';
 
 document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
@@ -48,6 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let deviceSearchQuery = '';
   let deviceFilterChip = 'all';
   let deviceSortBy = 'traffic';
+  let deviceViewMode = localStorage.getItem('mikrovigia_device_view') === 'table' ? 'table' : 'cards';
   let logsDisplayLimit = 400;
   let currentIpScope = 'all';
   let isAuthenticated = false;
@@ -591,6 +593,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (msg.type === 'ai_decision_updated') {
           if (bridge.onAiDecisionUpdated) bridge.onAiDecisionUpdated(msg.decision);
+          if (msg.decision && msg.decision.status === 'pending') {
+            eventBus.emit('alert:push', {
+              title: `Nueva propuesta IA: ${msg.decision.title || msg.decision.actionType || 'Acción'}`,
+              message: msg.decision.summary || 'Pendiente de revisión Dry-Run o aprobación.',
+              severity: msg.decision.riskLevel === 'high' ? 'critical' : 'warning',
+              routerId: msg.decision.routerId || null,
+              routerName: msg.decision.routerName || null,
+              tab: 'ai',
+              subtab: 'decisions',
+              dedupeKey: `ai-prop:${msg.decision._id || msg.decision.id || msg.decision.title}`,
+            });
+          }
           return;
         }
         if (msg.type === 'ai_phase2_config') {
@@ -634,6 +648,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (log.severity === 'critical') {
           if (alertsEnabled) playAlertBeep();
+          eventBus.emit('alert:push', {
+            title: `Evento crítico (${log.topics || 'sistema'})`,
+            message: log.message || log.raw || 'Evento crítico detectado en logs.',
+            severity: 'critical',
+            routerId: log.sourceRouterId || null,
+            routerName: log.host || null,
+            tab: 'logs',
+            dedupeKey: `log-crit:${log.sourceRouterId || ''}:${(log.message || '').slice(0, 60)}`,
+          });
         }
 
         if (log.atkSrcIp && log.atkIsExternal && log.flow?.action === 'drop') {
@@ -1098,6 +1121,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('devStatDhcp').textContent = devices.filter(d => Boolean(d.mac)).length;
 
     if (filtered.length === 0) {
+      devicesGrid.classList.remove('is-table-view');
       devicesGrid.innerHTML = `
         <div class="empty-card">
           <h4>No hay equipos que mostrar</h4>
@@ -1110,6 +1134,64 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const isFleetView = (bridge.getActiveRouterId ? bridge.getActiveRouterId() : '') === 'all';
+
+    if (deviceViewMode === 'table') {
+      devicesGrid.classList.add('is-table-view');
+      devicesGrid.innerHTML = `
+        <div class="devices-table-wrap">
+          <table class="data-table sortable-table devices-compact-table" id="devicesCompactTable">
+            <thead>
+              <tr>
+                <th>Equipo</th>
+                <th>IP</th>
+                <th>MAC / Fabricante</th>
+                <th>Estado</th>
+                <th>Tráfico 24h</th>
+                <th>Bloqueos</th>
+                <th>Origen</th>
+                <th>Visto</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.map(dev => {
+                const sourceLabel = dev.dhcpServer
+                  ? `DHCP: ${escapeHtmlSafe(dev.dhcpServer)}`
+                  : dev.source === 'arp'
+                    ? `ARP${dev.interface ? ' (' + escapeHtmlSafe(dev.interface) + ')' : ''}`
+                    : dev.active ? 'Conexión API' : 'Logs';
+                const routerBadge = isFleetView && dev.sourceRouterName ? ` <span class="router-chip">${escapeHtmlSafe(dev.sourceRouterName)}</span>` : '';
+                const wifiTxt = dev.wifi && dev.wifi.signal !== null ? ` · 📶 ${dev.wifi.signal} dBm` : '';
+                return `
+                  <tr data-device-ip="${escapeHtmlSafe(dev.ip)}">
+                    <td>
+                      <div class="dev-tbl-name">
+                        <span class="dev-tbl-avatar">${dev.iconEmoji}</span>
+                        <strong>${escapeHtmlSafe(dev.displayName)}</strong>${routerBadge}
+                      </div>
+                    </td>
+                    <td class="mono">${escapeHtmlSafe(dev.ip)}</td>
+                    <td class="mono muted">${escapeHtmlSafe(dev.mac || '--')}${dev.vendor ? ` · ${escapeHtmlSafe(dev.vendor)}` : ''}${wifiTxt}</td>
+                    <td>${dev.active ? '<span class="badge-new-device is-online">🟢 Online</span>' : '<span class="muted">Offline</span>'}</td>
+                    <td class="mono" data-sort-val="${dev.bytes24h || 0}">${formatBytes(dev.bytes24h)}</td>
+                    <td class="mono ${dev.blocks > 0 ? 'metric-alert-cell' : 'muted'}" data-sort-val="${dev.blocks || 0}">${dev.blocks}</td>
+                    <td>${sourceLabel}</td>
+                    <td class="muted" data-sort-val="${dev.lastSeen || 0}">${formatRelativeTime(dev.lastSeen)}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+      const compactTbl = document.getElementById('devicesCompactTable');
+      if (compactTbl) {
+        attachSortableTable(compactTbl);
+        reapplyTableSort(compactTbl);
+      }
+      return;
+    }
+
+    devicesGrid.classList.remove('is-table-view');
     devicesGrid.innerHTML = filtered.map(dev => {
       const sourceLabel = dev.dhcpServer
         ? `DHCP: ${escapeHtmlSafe(dev.dhcpServer)}`
@@ -1173,12 +1255,32 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   devicesGrid.addEventListener('click', (e) => {
-    const card = e.target.closest('.device-card[data-device-ip]');
+    const card = e.target.closest('.device-card[data-device-ip], tr[data-device-ip]');
     if (!card) return;
     const ip = card.getAttribute('data-device-ip');
     const dev = buildDevicesInventory().find(d => d.ip === ip);
     if (dev) openDeviceSidePanel(dev);
   });
+
+  const deviceViewToggleEl = document.getElementById('deviceViewToggle');
+  if (deviceViewToggleEl) {
+    const syncViewButtons = () => {
+      deviceViewToggleEl.querySelectorAll('.view-mode-btn').forEach((btn) => {
+        const isActive = btn.getAttribute('data-dev-view') === deviceViewMode;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', String(isActive));
+      });
+    };
+    syncViewButtons();
+    deviceViewToggleEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('.view-mode-btn[data-dev-view]');
+      if (!btn) return;
+      deviceViewMode = btn.getAttribute('data-dev-view') === 'table' ? 'table' : 'cards';
+      try { localStorage.setItem('mikrovigia_device_view', deviceViewMode); } catch (_) {}
+      syncViewButtons();
+      renderDevicesTab();
+    });
+  }
 
   if (deviceSearchInput) {
     deviceSearchInput.addEventListener('input', (e) => {
@@ -2261,11 +2363,130 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     }
   });
 
-  // Pantalla completa y sonido
-  btnSocMode.addEventListener('click', () => {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-    else document.exitFullscreen();
-  });
+  // =========================================================================
+  // FILTROS GUARDADOS DE LOGS
+  // =========================================================================
+  const SAVED_LOG_FILTERS_KEY = 'mikrovigia_saved_log_filters_v1';
+  const DEFAULT_LOG_PRESETS = [
+    { id: 'preset_ssh_winbox', name: '🔐 SSH / WinBox', query: '8291', filter: 'all', timeRange: 'all', builtin: true },
+    { id: 'preset_crit_err', name: '🚨 Errores críticos', query: '', filter: 'error', timeRange: 'all', builtin: true },
+    { id: 'preset_fw_drop', name: '🛡️ Firewall Drop', query: 'drop', filter: 'firewall', timeRange: 'all', builtin: true },
+  ];
+  let savedLogFilters = [];
+  let activeSavedFilterId = '';
+  try {
+    const rawSaved = JSON.parse(localStorage.getItem(SAVED_LOG_FILTERS_KEY) || 'null');
+    if (Array.isArray(rawSaved) && rawSaved.length > 0) savedLogFilters = rawSaved;
+    else savedLogFilters = [...DEFAULT_LOG_PRESETS];
+  } catch (_) {
+    savedLogFilters = [...DEFAULT_LOG_PRESETS];
+  }
+
+  function persistSavedLogFilters() {
+    try { localStorage.setItem(SAVED_LOG_FILTERS_KEY, JSON.stringify(savedLogFilters)); } catch (_) {}
+  }
+
+  const savedLogFiltersChips = document.getElementById('savedLogFiltersChips');
+  const newLogFilterNameInput = document.getElementById('newLogFilterName');
+  const btnSaveCurrentLogFilter = document.getElementById('btnSaveCurrentLogFilter');
+
+  function renderSavedLogFilters() {
+    if (!savedLogFiltersChips) return;
+    savedLogFiltersChips.innerHTML = savedLogFilters.map((f) => `
+      <span class="saved-filter-chip ${activeSavedFilterId === f.id ? 'active' : ''}" data-saved-filter-id="${escapeHtmlSafe(f.id)}">
+        <span>${escapeHtmlSafe(f.name)}</span>
+        ${f.builtin ? '' : `<button type="button" class="saved-filter-del" data-del-saved-filter="${escapeHtmlSafe(f.id)}" title="Eliminar filtro" aria-label="Eliminar filtro ${escapeHtmlSafe(f.name)}">&times;</button>`}
+      </span>
+    `).join('');
+  }
+
+  function applySavedLogFilter(preset) {
+    if (!preset) return;
+    activeSavedFilterId = preset.id;
+    searchQuery = preset.query || '';
+    activeFilter = preset.filter || 'all';
+    activeTimeRange = preset.timeRange || 'all';
+    if (searchInput) searchInput.value = searchQuery;
+    if (timeRangeSelect) timeRangeSelect.value = activeTimeRange;
+    if (filterBadges) {
+      filterBadges.querySelectorAll('.chip').forEach((c) => {
+        c.classList.toggle('active', c.getAttribute('data-filter') === activeFilter);
+      });
+    }
+    logsDisplayLimit = 400;
+    renderSavedLogFilters();
+    renderLogs();
+  }
+
+  if (savedLogFiltersChips) {
+    renderSavedLogFilters();
+    savedLogFiltersChips.addEventListener('click', (e) => {
+      const delBtn = e.target.closest('[data-del-saved-filter]');
+      if (delBtn) {
+        const id = delBtn.getAttribute('data-del-saved-filter');
+        savedLogFilters = savedLogFilters.filter((f) => f.id !== id);
+        if (activeSavedFilterId === id) activeSavedFilterId = '';
+        persistSavedLogFilters();
+        renderSavedLogFilters();
+        return;
+      }
+      const chip = e.target.closest('.saved-filter-chip[data-saved-filter-id]');
+      if (!chip) return;
+      const id = chip.getAttribute('data-saved-filter-id');
+      if (activeSavedFilterId === id) {
+        applySavedLogFilter({ id: '', query: '', filter: 'all', timeRange: 'all' });
+        return;
+      }
+      const found = savedLogFilters.find((f) => f.id === id);
+      if (found) applySavedLogFilter(found);
+    });
+  }
+
+  if (btnSaveCurrentLogFilter && newLogFilterNameInput) {
+    const commitNewFilter = () => {
+      const label = newLogFilterNameInput.value.trim().slice(0, 32);
+      if (!label) {
+        newLogFilterNameInput.classList.add('hidden');
+        return;
+      }
+      const entry = {
+        id: `usr_${Date.now()}`,
+        name: label,
+        query: searchQuery,
+        filter: activeFilter,
+        timeRange: activeTimeRange,
+        builtin: false,
+      };
+      savedLogFilters.push(entry);
+      activeSavedFilterId = entry.id;
+      persistSavedLogFilters();
+      newLogFilterNameInput.value = '';
+      newLogFilterNameInput.classList.add('hidden');
+      renderSavedLogFilters();
+      showToast(`Filtro "${label}" guardado.`, 'success', 2500);
+    };
+
+    btnSaveCurrentLogFilter.addEventListener('click', () => {
+      if (newLogFilterNameInput.classList.contains('hidden')) {
+        newLogFilterNameInput.classList.remove('hidden');
+        newLogFilterNameInput.focus();
+      } else {
+        commitNewFilter();
+      }
+    });
+
+    newLogFilterNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitNewFilter();
+      } else if (e.key === 'Escape') {
+        newLogFilterNameInput.value = '';
+        newLogFilterNameInput.classList.add('hidden');
+      }
+    });
+  }
+
+  // Sonido de alertas (Modo NOC / Pantalla completa gestionado en ui-enhancements.js)
 
   let alertsEnabled = false;
   let audioCtx = null;
@@ -2306,4 +2527,5 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
   initApiV2();
   initVisualizations();
   initAiReports();
+  initUiEnhancements();
 });

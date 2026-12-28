@@ -7,8 +7,10 @@ import {
   copyToClipboard,
   showConfirmModal,
   applyDynamicWidths,
+  eventBus,
 } from './utils.js';
 import { sharedState, bridge } from './state.js';
+import { reapplyTableSort } from './ui-enhancements.js';
 
 export function initApiV2() {
 
@@ -54,17 +56,188 @@ export function initApiV2() {
   const lastRouterMergeAt = new Map();
   let fleetSearchQuery = '';
   let fleetStatusFilter = 'all';
+  let fleetTagFilter = '';
   let fleetModalRouterId = null;
+  let editingTagRouterId = null;
   let pinnedRouters = new Set();
+  const fleetSparkHistory = new Map();
+  const prevRouterAlertState = new Map();
+  let routerTagsMap = {};
   try {
     const rawPinned = JSON.parse(localStorage.getItem('mikrovigia_fleet_pinned_routers') || '[]');
     if (Array.isArray(rawPinned)) pinnedRouters = new Set(rawPinned.map(String));
+  } catch (_) {}
+  try {
+    const rawTags = JSON.parse(localStorage.getItem('mikrovigia_router_tags_v1') || '{}');
+    if (rawTags && typeof rawTags === 'object' && !Array.isArray(rawTags)) routerTagsMap = rawTags;
   } catch (_) {}
 
   function savePinnedRouters() {
     try {
       localStorage.setItem('mikrovigia_fleet_pinned_routers', JSON.stringify(Array.from(pinnedRouters)));
     } catch (_) {}
+  }
+
+  function saveRouterTags() {
+    try {
+      localStorage.setItem('mikrovigia_router_tags_v1', JSON.stringify(routerTagsMap));
+    } catch (_) {}
+  }
+
+  function getRouterTags(routerId) {
+    const list = routerTagsMap[routerId];
+    return Array.isArray(list) ? list : [];
+  }
+
+  function addRouterTag(routerId, rawTag) {
+    const clean = String(rawTag || '').trim().slice(0, 22);
+    if (!routerId || !clean) return;
+    const current = getRouterTags(routerId);
+    if (!current.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      routerTagsMap[routerId] = [...current, clean].slice(0, 5);
+      saveRouterTags();
+    }
+  }
+
+  function removeRouterTag(routerId, tagToRemove) {
+    const current = getRouterTags(routerId);
+    routerTagsMap[routerId] = current.filter((t) => t !== tagToRemove);
+    if (routerTagsMap[routerId].length === 0) delete routerTagsMap[routerId];
+    if (fleetTagFilter && !Object.values(routerTagsMap).some((arr) => arr.includes(fleetTagFilter))) {
+      fleetTagFilter = '';
+    }
+    saveRouterTags();
+  }
+
+  function recordFleetSparkSample(router) {
+    if (!router || !router.id) return;
+    let entry = fleetSparkHistory.get(router.id);
+    if (!entry) {
+      entry = { cpu: [], wan: [] };
+      fleetSparkHistory.set(router.id, entry);
+    }
+    if (router.cpuLoad !== null && router.cpuLoad !== undefined && Number.isFinite(Number(router.cpuLoad))) {
+      entry.cpu.push(Math.max(0, Math.min(100, Number(router.cpuLoad))));
+      if (entry.cpu.length > 24) entry.cpu.shift();
+    }
+    const wanTotal = (Number(router.wanRxBps) || 0) + (Number(router.wanTxBps) || 0);
+    entry.wan.push(Math.max(0, wanTotal));
+    if (entry.wan.length > 24) entry.wan.shift();
+  }
+
+  function buildMiniSparkSvg(values, lineClass, areaClass, fixedMax = null) {
+    const pts = Array.isArray(values) && values.length > 0 ? values : [0];
+    const w = 120;
+    const h = 26;
+    const pad = 2;
+    const maxVal = fixedMax !== null ? Math.max(1, fixedMax) : Math.max(1, ...pts);
+    const coords = pts.length === 1
+      ? [[0, h - pad - ((pts[0] / maxVal) * (h - pad * 2))], [w, h - pad - ((pts[0] / maxVal) * (h - pad * 2))]]
+      : pts.map((v, idx) => {
+          const x = (idx / (pts.length - 1)) * w;
+          const y = h - pad - ((Math.max(0, v) / maxVal) * (h - pad * 2));
+          return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+        });
+    const linePoints = coords.map((c) => `${c[0]},${c[1]}`).join(' ');
+    const areaPoints = `0,${h} ${linePoints} ${w},${h}`;
+    return `<svg class="noc-spark-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+      <polygon class="${areaClass}" points="${areaPoints}"></polygon>
+      <polyline class="${lineClass}" points="${linePoints}"></polyline>
+    </svg>`;
+  }
+
+  function formatFreshnessInfo(lastUpdated) {
+    if (!lastUpdated) return { label: 'sin datos', cls: 'is-stale' };
+    const ts = new Date(lastUpdated).getTime();
+    if (Number.isNaN(ts)) return { label: '--', cls: 'is-aging' };
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 30) return { label: `hace ${diffSec}s`, cls: 'is-fresh' };
+    if (diffSec < 120) return { label: diffSec < 60 ? `hace ${diffSec}s` : `hace ${Math.floor(diffSec / 60)}m`, cls: 'is-aging' };
+    const mins = Math.floor(diffSec / 60);
+    return { label: mins < 60 ? `hace ${mins}m` : `hace ${Math.floor(mins / 60)}h`, cls: 'is-stale' };
+  }
+
+  function checkRouterAlertsTransition(router, snap = null) {
+    if (!router || !router.id) return;
+    const prev = prevRouterAlertState.get(router.id);
+    const nextNetwatchDown = snap && Array.isArray(snap.netwatch)
+      ? snap.netwatch.filter((n) => String(n.status || '').toLowerCase() === 'down').map((n) => n.host || n.comment || 'host')
+      : (prev ? prev.netwatchDown : []);
+
+    if (prev) {
+      if (router.status === 'error' && prev.status !== 'error') {
+        eventBus.emit('alert:push', {
+          title: `Router sin conexión: ${router.displayName || router.id}`,
+          message: router.lastError || 'Error de comunicación con la API de RouterOS.',
+          severity: 'critical',
+          routerId: router.id,
+          routerName: router.displayName || router.id,
+          tab: 'fleet',
+          dedupeKey: `router-err:${router.id}`,
+        });
+      } else if (router.status === 'connected' && prev.status === 'error') {
+        eventBus.emit('alert:push', {
+          title: `Router recuperado: ${router.displayName || router.id}`,
+          message: 'La conexión API con el router se ha restablecido.',
+          severity: 'success',
+          routerId: router.id,
+          routerName: router.displayName || router.id,
+          tab: 'fleet',
+          dedupeKey: `router-ok:${router.id}`,
+        });
+      }
+
+      if (prev.wanIp && router.wanIp && prev.wanIp !== router.wanIp) {
+        eventBus.emit('alert:push', {
+          title: `Cambio de IP WAN`,
+          message: `${prev.wanIp} → ${router.wanIp}`,
+          severity: 'warning',
+          routerId: router.id,
+          routerName: router.displayName || router.id,
+          tab: 'overview',
+          dedupeKey: `wan-change:${router.id}:${router.wanIp}`,
+        });
+      }
+
+      for (const host of nextNetwatchDown) {
+        if (!prev.netwatchDown.includes(host)) {
+          eventBus.emit('alert:push', {
+            title: `Netwatch caído: ${host}`,
+            message: `La sonda Netwatch ${host} ha pasado a estado DOWN.`,
+            severity: 'critical',
+            routerId: router.id,
+            routerName: router.displayName || router.id,
+            tab: 'overview',
+            dedupeKey: `nw-down:${router.id}:${host}`,
+          });
+        }
+      }
+    }
+
+    prevRouterAlertState.set(router.id, {
+      status: router.status,
+      wanIp: router.wanIp || null,
+      netwatchDown: nextNetwatchDown,
+    });
+  }
+
+  function renderFleetTagsFilterBar() {
+    const bar = document.getElementById('fleetTagsFilterBar');
+    if (!bar) return;
+    const allTags = new Set();
+    for (const r of routersList) {
+      for (const t of getRouterTags(r.id)) allTags.add(t);
+    }
+    if (allTags.size === 0) {
+      bar.innerHTML = '';
+      return;
+    }
+    const sortedTags = Array.from(allTags).sort((a, b) => a.localeCompare(b, 'es'));
+    bar.innerHTML = `
+      <span class="fleet-tags-label">🏷️ Sedes:</span>
+      <button type="button" class="chip ${fleetTagFilter === '' ? 'active' : ''}" data-fleet-tag="">Todas</button>
+      ${sortedTags.map((t) => `<button type="button" class="chip ${fleetTagFilter === t ? 'active' : ''}" data-fleet-tag="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('')}
+    `;
   }
 
   function levelClassForPct(pct) {
@@ -145,13 +318,16 @@ export function initApiV2() {
     }
 
     const q = fleetSearchQuery.trim().toLowerCase();
+    renderFleetTagsFilterBar();
     const filtered = routersList.filter((r) => {
       if (fleetStatusFilter === 'online' && r.status !== 'connected') return false;
       if (fleetStatusFilter === 'error' && r.status !== 'error') return false;
       if (fleetStatusFilter === 'paused' && r.status !== 'paused') return false;
       if (fleetStatusFilter === 'pinned' && !pinnedRouters.has(r.id)) return false;
+      if (fleetTagFilter && !getRouterTags(r.id).includes(fleetTagFilter)) return false;
       if (q) {
-        const hay = `${r.displayName || ''} ${r.name || ''} ${r.host || ''} ${r.wanIp || ''} ${r.boardName || ''} ${r.version || ''}`.toLowerCase();
+        const tagsStr = getRouterTags(r.id).join(' ');
+        const hay = `${r.displayName || ''} ${r.name || ''} ${r.host || ''} ${r.wanIp || ''} ${r.boardName || ''} ${r.version || ''} ${tagsStr}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -237,7 +413,19 @@ export function initApiV2() {
 
       const wanIpStr = r.wanIp || 'Sin detectar';
       const canCopyWan = Boolean(r.wanIp);
-      const updatedStr = r.lastUpdated ? new Date(r.lastUpdated).toLocaleTimeString() : '--';
+      const freshness = formatFreshnessInfo(r.lastUpdated);
+      const rTags = getRouterTags(r.id);
+      const sparkEntry = fleetSparkHistory.get(r.id) || { cpu: cpuVal !== null ? [cpuVal] : [0], wan: [(r.wanRxBps || 0) + (r.wanTxBps || 0)] };
+      const wanTotalNow = (r.wanRxBps || 0) + (r.wanTxBps || 0);
+      const tagsHtml = `
+        <div class="noc-tags-row">
+          ${rTags.map((t) => `<span class="noc-tag-chip">${escapeHtml(t)}<button type="button" class="noc-tag-remove" data-remove-tag-router="${escapeHtml(r.id)}" data-remove-tag="${escapeHtml(t)}" title="Quitar etiqueta" aria-label="Quitar etiqueta ${escapeHtml(t)}">&times;</button></span>`).join('')}
+          ${editingTagRouterId === r.id
+            ? `<form class="noc-tag-inline-form" data-tag-form-router="${escapeHtml(r.id)}"><input type="text" class="noc-tag-inline-input" maxlength="22" placeholder="Sede / etiqueta..." aria-label="Nueva etiqueta" /></form>`
+            : `<button type="button" class="noc-tag-add-btn" data-add-tag-router="${escapeHtml(r.id)}" title="Añadir sede o etiqueta">+ Etiqueta</button>`
+          }
+        </div>
+      `;
 
       return `
         <article class="noc-router-card ${statusClass}" data-noc-router-id="${escapeHtml(r.id)}">
@@ -253,6 +441,7 @@ export function initApiV2() {
                 ${r.version ? `<span>· RouterOS ${escapeHtml(r.version)}</span>` : ''}
                 ${r.uptime ? `<span>· Up ${escapeHtml(r.uptime)}</span>` : ''}
               </div>
+              ${tagsHtml}
             </div>
             <div class="noc-card-actions">
               <button type="button" class="btn-ip-action" data-open-history="${escapeHtml(r.id)}" title="Ver histórico completo (6 meses)" aria-label="Ver histórico de ${escapeHtml(r.displayName)}">📈</button>
@@ -302,10 +491,27 @@ export function initApiV2() {
             </div>
           </div>
 
+          <div class="noc-sparklines-row">
+            <div class="noc-spark-tile">
+              <div class="noc-spark-head">
+                <span>Tendencia CPU</span>
+                <strong class="mono">${cpuVal !== null ? `${cpuVal}%` : '--'}</strong>
+              </div>
+              ${buildMiniSparkSvg(sparkEntry.cpu, 'noc-spark-line-cpu', 'noc-spark-area-cpu', 100)}
+            </div>
+            <div class="noc-spark-tile">
+              <div class="noc-spark-head">
+                <span>Tendencia WAN</span>
+                <strong class="mono">${formatBps(wanTotalNow)}</strong>
+              </div>
+              ${buildMiniSparkSvg(sparkEntry.wan, 'noc-spark-line-wan', 'noc-spark-area-wan')}
+            </div>
+          </div>
+
           <div class="noc-sensors-section">
             <div class="noc-section-head">
               <span class="noc-block-label">🌡️ Sensores</span>
-              <span class="muted mv-text-2xs mono">Act. ${escapeHtml(updatedStr)}</span>
+              <span class="noc-freshness-pill ${freshness.cls} mono" data-freshness-ts="${escapeHtml(r.lastUpdated || '')}">${escapeHtml(freshness.label)}</span>
             </div>
             <div class="noc-sensors-list">${sensorsHtml}</div>
           </div>
@@ -366,6 +572,8 @@ export function initApiV2() {
       devicesCount: Array.isArray(snap.devices) ? snap.devices.length : routersList[idx].devicesCount,
     };
     sharedState.routersList = routersList;
+    recordFleetSparkSample(routersList[idx]);
+    checkRouterAlertsTransition(routersList[idx], snap);
     renderRouterSelector();
     renderFleetCards();
     renderFleetOverviewTab();
@@ -688,6 +896,7 @@ export function initApiV2() {
             })
             .join('')
         : '<tr><td colspan="10" class="muted">Sin interfaces disponibles</td></tr>';
+      reapplyTableSort(ifBody);
     }
 
     // Salud y Parametros del Router
@@ -883,7 +1092,11 @@ export function initApiV2() {
     localStorage.setItem('mikrovigia_active_router', activeRouterId);
     renderRouterSelector();
     renderFleetCards();
-    refreshSnapshot();
+    const healthPanel = document.getElementById('apiRouterHealthPanel');
+    if (healthPanel) healthPanel.classList.add('is-loading-router');
+    Promise.resolve(refreshSnapshot()).finally(() => {
+      if (healthPanel) healthPanel.classList.remove('is-loading-router');
+    });
     if (typeof bridge.loadDeviceTraffic === 'function') bridge.loadDeviceTraffic();
     if (typeof bridge.refreshMetricsHistory === 'function') bridge.refreshMetricsHistory(true);
     if (typeof bridge.onActiveRouterChanged === 'function') bridge.onActiveRouterChanged(activeRouterId);
@@ -897,6 +1110,10 @@ export function initApiV2() {
     if (Array.isArray(routers)) {
       routersList = routers;
       sharedState.routersList = routers;
+      routersList.forEach((r) => {
+        recordFleetSparkSample(r);
+        checkRouterAlertsTransition(r);
+      });
     }
     if (defId) defaultRouterId = defId;
     if (activeRouterId === 'all' && routersList.length < 2) {
@@ -1221,12 +1438,72 @@ export function initApiV2() {
       renderFleetOverviewTab();
     });
 
+    document.getElementById('fleetTagsFilterBar')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.chip[data-fleet-tag]');
+      if (!btn) return;
+      fleetTagFilter = btn.getAttribute('data-fleet-tag') || '';
+      renderFleetOverviewTab();
+    });
+
+    // Actualizar pills de frescura ("hace Xs") cada 5 segundos cuando Vista General está visible
+    setInterval(() => {
+      const fleetPanel = document.getElementById('panel-fleet');
+      if (!fleetPanel || !fleetPanel.classList.contains('active')) return;
+      fleetPanel.querySelectorAll('.noc-freshness-pill[data-freshness-ts]').forEach((el) => {
+        const ts = el.getAttribute('data-freshness-ts');
+        const info = formatFreshnessInfo(ts);
+        el.textContent = info.label;
+        el.classList.remove('is-fresh', 'is-aging', 'is-stale');
+        el.classList.add(info.cls);
+      });
+    }, 5000);
+
     document.getElementById('btnFleetTabRefresh')?.addEventListener('click', () => {
       loadRouters().then(refreshSnapshot);
     });
     document.getElementById('btnFleetTabAddRouter')?.addEventListener('click', () => openApiConfigModal('__new__'));
 
+    document.getElementById('fleetDashboardGrid')?.addEventListener('submit', (e) => {
+      const form = e.target.closest('.noc-tag-inline-form[data-tag-form-router]');
+      if (!form) return;
+      e.preventDefault();
+      const rid = form.getAttribute('data-tag-form-router');
+      const input = form.querySelector('.noc-tag-inline-input');
+      if (rid && input && input.value.trim()) {
+        addRouterTag(rid, input.value);
+      }
+      editingTagRouterId = null;
+      renderFleetOverviewTab();
+    });
+
     document.getElementById('fleetDashboardGrid')?.addEventListener('click', (e) => {
+      const removeTagBtn = e.target.closest('[data-remove-tag-router]');
+      if (removeTagBtn) {
+        const rid = removeTagBtn.getAttribute('data-remove-tag-router');
+        const tag = removeTagBtn.getAttribute('data-remove-tag');
+        if (rid && tag) {
+          removeRouterTag(rid, tag);
+          renderFleetOverviewTab();
+        }
+        return;
+      }
+
+      const addTagBtn = e.target.closest('[data-add-tag-router]');
+      if (addTagBtn) {
+        editingTagRouterId = addTagBtn.getAttribute('data-add-tag-router');
+        renderFleetOverviewTab();
+        const inp = document.querySelector(`.noc-tag-inline-form[data-tag-form-router="${editingTagRouterId}"] .noc-tag-inline-input`);
+        if (inp) {
+          inp.focus();
+          inp.addEventListener('blur', () => {
+            if (inp.value.trim()) addRouterTag(editingTagRouterId, inp.value);
+            editingTagRouterId = null;
+            renderFleetOverviewTab();
+          }, { once: true });
+        }
+        return;
+      }
+
       const pinBtn = e.target.closest('[data-pin-router]');
       if (pinBtn) {
         const rid = pinBtn.getAttribute('data-pin-router');

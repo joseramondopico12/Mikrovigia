@@ -628,6 +628,15 @@ export function initHistoryExplorer({ formatTimestamp }) {
     const seq = ++archiveReqSeq;
     updateRangeButtonsUi();
     if (rangeMetaEl) rangeMetaEl.textContent = 'Consultando histórico...';
+    if (kpiStripEl) {
+      kpiStripEl.innerHTML = Array.from({ length: 4 }, () => '<div class="mv-skeleton-shimmer mv-skeleton-kpi"></div>').join('');
+    }
+    if (momentBodyEl) {
+      momentBodyEl.innerHTML = '<div class="mv-skeleton-shimmer mv-skeleton-line"></div><div class="mv-skeleton-shimmer mv-skeleton-line short"></div>';
+    }
+    if (ifacesTbody) {
+      ifacesTbody.innerHTML = '<tr><td colspan="5"><div class="mv-skeleton-shimmer mv-skeleton-line"></div></td></tr>';
+    }
 
     try {
       const params = new URLSearchParams({ routerId: activeRouterId || 'all' });

@@ -1,6 +1,6 @@
 {
   "name": "mikrovigia",
-  "version": "3.1.0",
+  "version": "3.2.1",
   "description": "MikroVigia - Visual Monitoring, Device Inventory, Traffic Flows & Logs via MikroTik RouterOS API",
   "main": "server.js",
   "scripts": {

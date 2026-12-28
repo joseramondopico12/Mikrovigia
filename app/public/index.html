@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v3.0 — Centro de Monitorización MikroTik API + IA</title>
+  <title>MikroVigia v3.2.1 — Centro de Monitorización MikroTik API + IA</title>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css"/>
   <script src="vendor/leaflet/leaflet.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -21,7 +21,7 @@
       <h2>MikroVigia</h2>
       <p>Centro Visual de Monitorización para MikroTik RouterOS (API)</p>
       <form id="loginForm">
-        <input type="password" id="loginPassword" placeholder="Contrasena de acceso" autocomplete="current-password" required />
+        <input type="password" id="loginPassword" placeholder="Contraseña de acceso" autocomplete="current-password" required />
         <button type="submit" id="btnLogin" class="btn btn-primary">Entrar al Panel</button>
       </form>
       <p id="loginError" class="login-error"></p>
@@ -39,7 +39,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v3.0</span></h1>
+          <h1>Mikro<span>Vigia</span> <span class="version-pill">v3.2.1</span></h1>
           <p class="subtitle">Equipos, Tráfico, Radar y Logs vía API MikroTik</p>
         </div>
       </div>
@@ -69,8 +69,41 @@
           <button type="button" class="refresh-now-btn" id="btnManualRefresh" title="Actualizar datos ahora" aria-label="Actualizar datos ahora">↻</button>
         </div>
 
-        <button type="button" class="btn btn-secondary" id="btnQuickGuide" title="Guia rapida para conectar tu MikroTik por API">
+        <button type="button" class="btn btn-secondary btn-header-guide" id="btnQuickGuide" title="Guía rápida para conectar tu MikroTik por API">
           📖 Primeros Pasos
+        </button>
+
+        <!-- Centro de Alertas en Cabecera -->
+        <div class="alerts-center-wrap" id="alertsCenterWrap">
+          <button type="button" class="btn btn-secondary alerts-bell-btn" id="btnAlertsBell" title="Centro de Alertas e Incidencias" aria-label="Centro de Alertas" aria-haspopup="true" aria-expanded="false">
+            <span class="alerts-bell-icon" aria-hidden="true">🔔</span>
+            <span class="alerts-badge hidden" id="alertsUnreadBadge">0</span>
+          </button>
+          <div class="alerts-popover" id="alertsPopover" role="region" aria-label="Historial de alertas recientes">
+            <div class="alerts-popover-header">
+              <div>
+                <strong>🔔 Centro de Alertas</strong>
+                <span class="muted mv-text-xs" id="alertsTotalMeta">0 recientes</span>
+              </div>
+              <div class="alerts-popover-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnAlertsMarkRead" title="Marcar todas como leídas">✓ Leídas</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnAlertsClear" title="Vaciar historial de alertas">🗑️</button>
+              </div>
+            </div>
+            <div class="alerts-filter-row" id="alertsFilterRow">
+              <button type="button" class="chip active" data-alert-filter="all">Todas</button>
+              <button type="button" class="chip" data-alert-filter="unread">Sin leer</button>
+              <button type="button" class="chip" data-alert-filter="critical">Críticas</button>
+            </div>
+            <div class="alerts-list" id="alertsList">
+              <div class="alerts-empty">Sin alertas recientes. Aquí verás caídas de interfaz, cambios de IP WAN, Netwatch y propuestas IA.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Selector rapido de Tema -->
+        <button type="button" class="btn btn-secondary theme-toggle-btn" id="btnThemeCycle" title="Cambiar tema visual (Oscuro / Claro / Alto contraste)" aria-label="Cambiar tema visual">
+          🌙
         </button>
 
         <div class="dropdown">
@@ -80,11 +113,11 @@
               <line x1="3" y1="6" x2="21" y2="6"></line>
               <line x1="3" y1="18" x2="21" y2="18"></line>
             </svg>
-            Opciones
+            <span class="btn-menu-label">Opciones</span>
           </button>
           <div class="dropdown-menu" id="dropdownMenu">
             <button type="button" class="dropdown-item" id="btnApiConfigOpen">🔌 Gestionar Routers MikroTik</button>
-            <button type="button" class="dropdown-item" id="btnGuide">📖 Guia de Comandos RouterOS</button>
+            <button type="button" class="dropdown-item" id="btnGuide">📖 Guía de Comandos RouterOS</button>
             <button type="button" class="dropdown-item" id="btnLoadDemoMenu">✨ Cargar Datos de Ejemplo</button>
             <div class="dropdown-divider"></div>
             <button type="button" class="dropdown-item" id="btnSettings">⚙️ Ajustes y Radar Mundial</button>
@@ -92,11 +125,12 @@
             <button type="button" class="dropdown-item" id="btnTokensOpen">🔑 API Keys (Tokens)</button>
             <button type="button" class="dropdown-item" id="btnHistory">📈 Histórico General (6 meses)</button>
             <button type="button" class="dropdown-item" id="btnExportCsv">📥 Exportar Logs (CSV)</button>
-            <button type="button" class="dropdown-item" id="btnSocMode">🖥️ Pantalla Completa</button>
+            <button type="button" class="dropdown-item" id="btnSocMode">📺 Modo NOC / TV</button>
+            <button type="button" class="dropdown-item" id="btnThemeMenu">🎨 Tema: Oscuro</button>
             <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Activar Alertas de Sonido</button>
             <div class="dropdown-divider"></div>
             <button type="button" class="dropdown-item text-danger" id="btnClearLogs">🗑️ Vaciar Panel Actual</button>
-            <button type="button" class="dropdown-item text-danger" id="btnLogout">🚪 Cerrar Sesion</button>
+            <button type="button" class="dropdown-item text-danger" id="btnLogout">🚪 Cerrar Sesión</button>
             <button type="button" class="dropdown-item text-danger" id="btnLogoutAll">🔒 Cerrar Todas las Sesiones</button>
           </div>
         </div>
@@ -144,7 +178,7 @@
       <div class="welcome-card" id="welcomeCard">
         <div class="welcome-top">
           <div>
-            <h3>👋 Bienvenido a MikroVigia v2.5 — Conecta tu MikroTik por API</h3>
+            <h3>👋 Bienvenido a MikroVigia v3.2.1 — Conecta tu MikroTik por API</h3>
             <p>Observa equipos conectados, tráfico por interfaz en tiempo real, conexiones activas, bloqueos del firewall y salud del router sin necesidad de Syslog ni scripts externos.</p>
           </div>
           <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida" aria-label="Ocultar guía de bienvenida">&times;</button>
@@ -354,10 +388,10 @@
               Radar Mundial de Intentos Externos
             </h4>
             <div class="radar-controls">
-              <span class="radar-legend-item"><span class="legend-dot crit"></span>Critico</span>
+              <span class="radar-legend-item"><span class="legend-dot crit"></span>Crítico</span>
               <span class="radar-legend-item"><span class="legend-dot warn"></span>Firewall Drop / Blacklist</span>
               <span class="radar-counter-pill" id="radarThreatCount">0 IPs externas</span>
-              <select id="radarArcTtl" class="radar-ttl-select" title="Duracion de las lineas activas" aria-label="Duración de arcos en el radar">
+              <select id="radarArcTtl" class="radar-ttl-select" title="Duración de las líneas activas" aria-label="Duración de arcos en el radar">
                 <option value="5">⏱ 5 min</option>
                 <option value="10" selected>⏱ 10 min</option>
                 <option value="15">⏱ 15 min</option>
@@ -367,8 +401,8 @@
             </div>
           </div>
           <div class="radar-countries-bar" id="radarTopCountries">
-            <span class="radar-countries-label">Top Paises:</span>
-            <span class="radar-countries-empty">Esperando trafico externo...</span>
+            <span class="radar-countries-label">Top Países:</span>
+            <span class="radar-countries-empty">Esperando tráfico externo...</span>
           </div>
           <div class="chart-body radar-body">
             <div id="worldMap" class="world-map-canvas"></div>
@@ -410,6 +444,7 @@
         </div>
         <div class="fleet-toolbar-actions">
           <input type="text" id="fleetSearchInput" class="form-input" placeholder="Buscar router, IP o modelo..." aria-label="Buscar router por nombre, IP o modelo">
+          <button type="button" class="btn btn-secondary" id="btnFleetTabNoc" title="Abrir Modo NOC / TV con rotación automática">📺 Modo NOC</button>
           <button type="button" class="btn btn-secondary" id="btnFleetTabHistory" title="Abrir histórico completo de la flota (6 meses)">📈 Histórico</button>
           <button type="button" class="btn btn-secondary" id="btnFleetTabRefresh">🔄 Actualizar</button>
           <button type="button" class="btn btn-primary" id="btnFleetTabAddRouter">+ Añadir Router</button>
@@ -443,6 +478,7 @@
           <button type="button" class="chip" role="tab" aria-selected="false" data-fleet-filter="paused">⏸️ Pausados</button>
           <button type="button" class="chip" role="tab" aria-selected="false" data-fleet-filter="pinned">⭐ Fijados</button>
         </div>
+        <div class="fleet-tags-filter-wrap" id="fleetTagsFilterBar" aria-label="Filtrar routers por sede o etiqueta"></div>
       </div>
 
       <div class="fleet-dashboard-grid" id="fleetDashboardGrid">
@@ -503,6 +539,10 @@
             <option value="ip">Dirección IP</option>
             <option value="name">Nombre / Alias</option>
           </select>
+          <div class="view-mode-toggle" id="deviceViewToggle" role="group" aria-label="Modo de vista de equipos">
+            <button type="button" class="view-mode-btn active" data-dev-view="cards" title="Vista de tarjetas" aria-pressed="true">▦ Tarjetas</button>
+            <button type="button" class="view-mode-btn" data-dev-view="table" title="Vista de tabla compacta" aria-pressed="false">☰ Tabla</button>
+          </div>
         </div>
       </div>
 
@@ -671,7 +711,7 @@
             </div>
           </div>
           <div class="table-responsive mv-mt-10 mv-scroll-360">
-            <table class="data-table">
+            <table class="data-table sortable-table" id="liveConnectionsTable">
               <thead>
                 <tr>
                   <th>Dirección</th>
@@ -780,7 +820,7 @@
             </label>
           </div>
           <div class="table-responsive">
-            <table class="data-table">
+            <table class="data-table sortable-table" id="apiInterfacesTable">
               <thead>
                 <tr>
                   <th>Interfaz</th>
@@ -812,7 +852,7 @@
             <span class="tel-badge-neutral" id="natForwardCount">0 reglas</span>
           </div>
           <div class="table-responsive mv-mt-10">
-            <table class="data-table">
+            <table class="data-table sortable-table" id="natPortForwardTable">
               <thead>
                 <tr>
                   <th>Estado</th>
@@ -926,7 +966,7 @@
             <span class="tel-badge-neutral" id="wifiClientsCount">0 clientes</span>
           </div>
           <div class="table-responsive mv-mt-10">
-            <table class="data-table">
+            <table class="data-table sortable-table" id="wifiClientsTable">
               <thead>
                 <tr>
                   <th>Equipo / MAC</th>
@@ -1087,6 +1127,16 @@
             <span class="pause-icon">⏸ Pausar</span>
             <span class="play-icon hidden">▶ Reanudar</span>
           </button>
+        </div>
+      </section>
+
+      <!-- Filtros Rapidos Guardados de Logs -->
+      <section class="saved-log-filters-bar" id="savedLogFiltersBar" aria-label="Filtros guardados de logs">
+        <span class="saved-filters-label">⭐ Filtros guardados:</span>
+        <div class="saved-filters-chips" id="savedLogFiltersChips"></div>
+        <div class="saved-filters-add-wrap">
+          <input type="text" id="newLogFilterName" class="form-input saved-filter-input hidden" maxlength="32" placeholder="Nombre del filtro..." aria-label="Nombre del filtro guardado">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnSaveCurrentLogFilter" title="Guardar búsqueda y filtros actuales como acceso rápido">+ Guardar filtro actual</button>
         </div>
       </section>
 
@@ -1429,8 +1479,26 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
     </section>
 
     <footer class="footer">
-      <span>MikroVigia v3.0 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
+      <span>MikroVigia v3.2.1 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
     </footer>
+  </div>
+
+  <!-- Barra Flotante Modo NOC / TV -->
+  <div class="noc-floating-bar hidden" id="nocFloatingBar" role="region" aria-label="Controles de Modo NOC / TV">
+    <span class="noc-bar-brand">📺 Modo NOC</span>
+    <span class="noc-bar-tab" id="nocBarCurrentTab">Vista General</span>
+    <label class="noc-bar-rotate">
+      <span>Rotar:</span>
+      <select id="nocRotateSelect" class="time-select" aria-label="Intervalo de rotación automática NOC">
+        <option value="0">Sin rotación</option>
+        <option value="15" selected>Cada 15s</option>
+        <option value="30">Cada 30s</option>
+        <option value="60">Cada 60s</option>
+      </select>
+    </label>
+    <button type="button" class="btn btn-secondary btn-sm" id="btnNocTogglePause" title="Pausar o reanudar rotación">⏸ Pausar</button>
+    <button type="button" class="btn btn-secondary btn-sm" id="btnNocFullscreen" title="Alternar pantalla completa del navegador">⛶ Pantalla completa</button>
+    <button type="button" class="btn btn-danger btn-sm" id="btnNocExit" title="Salir del Modo NOC (Esc)">✕ Salir NOC</button>
   </div>
 
   <!-- Modal Gestionar Routers MikroTik (Multi-Router) -->
