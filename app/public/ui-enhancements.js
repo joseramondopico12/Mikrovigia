@@ -5,9 +5,11 @@ import { bridge } from './state.js';
 
 const THEME_STORAGE_KEY = 'mikrovigia_theme';
 const ALERTS_STORAGE_KEY = 'mikrovigia_alerts_history_v1';
+const ALERTS_DISMISSED_STORAGE_KEY = 'mikrovigia_alerts_dismissed_v1';
 const ALERTS_CONFIG_STORAGE_KEY = 'mikrovigia_alerts_config_v1';
 const NOC_CONFIG_STORAGE_KEY = 'mikrovigia_noc_config_v1';
 const MAX_ALERTS = 60;
+const ALERTS_TTL_MS = 24 * 60 * 60 * 1000;
 
 const VALID_ALERT_SOUNDS = new Set(['beep', 'double', 'chime', 'radar', 'siren']);
 const DEFAULT_ALERT_EVENTS = {
@@ -405,18 +407,45 @@ function initAlertCenter() {
   }
 
   let alerts = [];
+  let dismissedKeys = {};
   let activeFilter = 'all';
 
   try {
     const raw = JSON.parse(localStorage.getItem(ALERTS_STORAGE_KEY) || '[]');
     if (Array.isArray(raw)) alerts = raw.slice(0, MAX_ALERTS);
   } catch (_) {}
+  try {
+    const rawDismissed = JSON.parse(localStorage.getItem(ALERTS_DISMISSED_STORAGE_KEY) || '{}');
+    if (rawDismissed && typeof rawDismissed === 'object' && !Array.isArray(rawDismissed)) {
+      dismissedKeys = rawDismissed;
+    }
+  } catch (_) {}
 
   function persist() {
     try {
       localStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(alerts.slice(0, MAX_ALERTS)));
+      localStorage.setItem(ALERTS_DISMISSED_STORAGE_KEY, JSON.stringify(dismissedKeys));
     } catch (_) {}
   }
+
+  function pruneExpiredAlerts() {
+    const cutoff = Date.now() - ALERTS_TTL_MS;
+    let changed = false;
+    const nextAlerts = alerts.filter((a) => (Number(a.ts) || 0) >= cutoff);
+    if (nextAlerts.length !== alerts.length) {
+      alerts = nextAlerts;
+      changed = true;
+    }
+    for (const [k, ts] of Object.entries(dismissedKeys)) {
+      if ((Number(ts) || 0) < cutoff) {
+        delete dismissedKeys[k];
+        changed = true;
+      }
+    }
+    if (changed) persist();
+  }
+
+  pruneExpiredAlerts();
 
   function render() {
     const unreadCount = alerts.filter((a) => !a.read).length;
@@ -462,12 +491,15 @@ function initAlertCenter() {
 
   function pushAlert(payload) {
     if (!payload || !payload.title) return;
+    pruneExpiredAlerts();
     const now = Date.now();
     const dedupeKey = payload.dedupeKey || `${payload.title}|${payload.routerId || ''}|${payload.message || ''}`;
-    const existing = alerts.find((a) => a.dedupeKey === dedupeKey && (now - a.ts) < 30000);
+    if (dismissedKeys[dedupeKey] && (now - dismissedKeys[dedupeKey]) < ALERTS_TTL_MS) {
+      return;
+    }
+    const existing = alerts.find((a) => a.dedupeKey === dedupeKey && (now - a.ts) < 5 * 60 * 1000);
     if (existing) {
       existing.ts = now;
-      existing.read = false;
       persist();
       render();
       return;
@@ -533,6 +565,10 @@ function initAlertCenter() {
   });
 
   btnClear?.addEventListener('click', () => {
+    const now = Date.now();
+    alerts.forEach((a) => {
+      if (a.dedupeKey) dismissedKeys[a.dedupeKey] = now;
+    });
     alerts = [];
     persist();
     render();
@@ -563,8 +599,9 @@ function initAlertCenter() {
     }
   });
 
-  // Refrescar tiempos relativos cada 30s si el popover está abierto
+  // Refrescar tiempos relativos y expirar alertas >24h cada 30s
   setInterval(() => {
+    pruneExpiredAlerts();
     if (popover.classList.contains('active')) render();
   }, 30000);
 

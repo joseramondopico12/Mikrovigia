@@ -660,11 +660,14 @@ class MikroTikService {
     const logHost = this.config.name || routerIdentity || this.config.host || 'MikroTik';
 
     if (!this._logsSeeded) {
+      // Registrar TODOS los IDs presentes en el buffer del router para no reemitir logs antiguos en el siguiente poll
+      for (const entry of rawLogs) {
+        const key = entry['.id'] || `${entry.time || ''}|${entry.topics || ''}|${entry.message || ''}`;
+        this._recordLogId(key);
+      }
       const seedSlice = rawLogs.slice(-200);
       const parsedSeed = [];
       for (const entry of seedSlice) {
-        const key = entry['.id'] || `${entry.time || ''}|${entry.topics || ''}|${entry.message || ''}`;
-        this._recordLogId(key);
         const parsed = this._tagParsedLog(parseMikroTikApiLog(entry, logHost), logHost);
         if (parsed) parsedSeed.push(parsed);
       }
@@ -684,16 +687,18 @@ class MikroTikService {
     if (!hasOverlap && this._seenLogIds.size > 0) {
       this._seenLogIds.clear();
       this._seenLogOrder = [];
+      for (const entry of rawLogs) {
+        const key = entry['.id'] || `${entry.time || ''}|${entry.topics || ''}|${entry.message || ''}`;
+        this._recordLogId(key);
+      }
       const reseedSlice = rawLogs.slice(-200);
       const parsedReseed = [];
       for (const entry of reseedSlice) {
-        const key = entry['.id'] || `${entry.time || ''}|${entry.topics || ''}|${entry.message || ''}`;
-        this._recordLogId(key);
         const parsed = this._tagParsedLog(parseMikroTikApiLog(entry, logHost), logHost);
         if (parsed) parsedReseed.push(parsed);
       }
       if (this._onLogs && parsedReseed.length > 0) {
-        this._onLogs(parsedReseed, { isInitial: false, routerId: this.config.id });
+        this._onLogs(parsedReseed, { isInitial: true, routerId: this.config.id });
       }
       return;
     }

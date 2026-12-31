@@ -646,7 +646,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!isLogInActiveScope(log)) return;
 
-        if (log.severity === 'critical') {
+        const isRecentLog = !log.timeMs || (Date.now() - log.timeMs) <= 15 * 60 * 1000;
+        if (log.severity === 'critical' && isRecentLog) {
           eventBus.emit('alert:push', {
             category: 'criticalLog',
             title: `Evento crítico (${log.topics || 'sistema'})`,
@@ -655,7 +656,7 @@ document.addEventListener('DOMContentLoaded', () => {
             routerId: log.sourceRouterId || null,
             routerName: log.host || null,
             tab: 'logs',
-            dedupeKey: `log-crit:${log.sourceRouterId || ''}:${(log.message || '').slice(0, 60)}`,
+            dedupeKey: `log-crit:${log.sourceRouterId || ''}:${log.id || log.timestamp || ''}:${(log.message || '').slice(0, 60)}`,
           });
         }
 
