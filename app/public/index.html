@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MikroVigia v3.2.1 — Centro de Monitorización MikroTik API + IA</title>
+  <title>MikroVigia — Centro de Monitorización MikroTik API + IA</title>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css"/>
   <script src="vendor/leaflet/leaflet.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -13,16 +13,16 @@
   <div id="loginModal" class="login-overlay active" role="dialog" aria-modal="true" aria-label="Acceso a MikroVigia">
     <div class="login-panel">
       <div class="login-icon">
-        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
           <circle cx="12" cy="11" r="3"></circle>
         </svg>
       </div>
       <h2>MikroVigia</h2>
-      <p>Centro Visual de Monitorización para MikroTik RouterOS (API)</p>
+      <p class="login-subtitle">Centro Visual de Monitorización para MikroTik RouterOS (API)</p>
       <form id="loginForm">
         <input type="password" id="loginPassword" placeholder="Contraseña de acceso" autocomplete="current-password" required />
-        <button type="submit" id="btnLogin" class="btn btn-primary">Entrar al Panel</button>
+        <button type="submit" id="btnLogin" class="btn btn-primary btn-login-submit">Entrar al Panel</button>
       </form>
       <p id="loginError" class="login-error"></p>
     </div>
@@ -39,7 +39,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>Mikro<span>Vigia</span> <span class="version-pill">v3.2.1</span></h1>
+          <h1>Mikro<span>Vigia</span></h1>
           <p class="subtitle">Equipos, Tráfico, Radar y Logs vía API MikroTik</p>
         </div>
       </div>
@@ -102,7 +102,7 @@
         </div>
 
         <!-- Selector rapido de Tema -->
-        <button type="button" class="btn btn-secondary theme-toggle-btn" id="btnThemeCycle" title="Cambiar tema visual (Oscuro / Claro / Alto contraste)" aria-label="Cambiar tema visual">
+        <button type="button" class="btn btn-secondary theme-toggle-btn" id="btnThemeCycle" title="Cambiar tema visual (Oscuro / Claro)" aria-label="Cambiar tema visual">
           🌙
         </button>
 
@@ -178,7 +178,7 @@
       <div class="welcome-card" id="welcomeCard">
         <div class="welcome-top">
           <div>
-            <h3>👋 Bienvenido a MikroVigia v3.2.1 — Conecta tu MikroTik por API</h3>
+            <h3>👋 Bienvenido a MikroVigia — Conecta tu MikroTik por API</h3>
             <p>Observa equipos conectados, tráfico por interfaz en tiempo real, conexiones activas, bloqueos del firewall y salud del router sin necesidad de Syslog ni scripts externos.</p>
           </div>
           <button type="button" class="btn-icon-close" id="btnDismissWelcome" title="Ocultar guia de bienvenida" aria-label="Ocultar guía de bienvenida">&times;</button>
@@ -563,7 +563,7 @@
         <button type="button" class="api-subtab" data-subtab="interfaces">🔌 Por Interfaces</button>
         <button type="button" class="api-subtab" data-subtab="security">🛡️ NAT &amp; VPN</button>
         <button type="button" class="api-subtab" data-subtab="network-services">📶 Wi-Fi, DHCP &amp; Red</button>
-        <button type="button" class="btn-secondary mv-ml-auto" id="btnApiRefresh">🔄 Actualizar</button>
+        <button type="button" class="btn btn-secondary btn-sm mv-ml-auto" id="btnApiRefresh">🔄 Actualizar</button>
       </div>
 
       <!-- Sub-vista 1: Internet (WAN) vs Red Interna (LAN) + Flujos -->
@@ -642,9 +642,9 @@
                 <div class="muted mv-text-xs mv-mt-2" id="apiDeviceTrafficWindow">Ventana 24h</div>
               </div>
               <div class="mv-flex-center mv-gap-6 mv-flex-wrap">
-                <button type="button" class="btn btn-sm active" id="btnTraffic24h">24h</button>
-                <button type="button" class="btn btn-sm" id="btnTrafficTotal">Total Histórico</button>
-                <button type="button" class="btn btn-sm" id="btnTrafficReset" title="Reiniciar contadores">🗑️ Reiniciar</button>
+                <button type="button" class="btn btn-secondary btn-sm active" id="btnTraffic24h">24h</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnTrafficTotal">Total Histórico</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnTrafficReset" title="Reiniciar contadores">🗑️ Reiniciar</button>
               </div>
             </div>
             <div id="apiTopTalkers" class="api-list"></div>
@@ -738,16 +738,17 @@
               <strong>🎯 Interfaces Activas Monitorizadas:</strong>
               <span class="muted mv-ml-6" id="apiIfaceFilterSummary">Monitorizando todas las interfaces (sin filtro)</span>
             </div>
-            <button type="button" class="btn-secondary" id="btnToggleIfaceSelector">⚙️ Seleccionar Interfaces Activas</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnToggleIfaceSelector">⚙️ Seleccionar Interfaces Activas</button>
           </div>
           <div id="ifaceSelectorPanel" class="hidden iface-selector-panel">
             <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
               <span class="muted mv-text-base">Marca las interfaces que tienes activas para analizar solo esas y evitar falsas caídas en puertos sin uso:</span>
               <div class="mv-flex mv-gap-6 mv-flex-wrap">
-                <button type="button" class="btn btn-sm" id="btnIfaceSelectRunning">✅ Solo activas actuales</button>
-                <button type="button" class="btn btn-sm" id="btnIfaceSelectAll">☑️ Todas</button>
-                <button type="button" class="btn btn-sm" id="btnIfaceSelectNone">🧹 Limpiar</button>
-                <button type="button" class="btn-primary btn-sm" id="btnIfaceSaveSelection">💾 Guardar selección</button>
+                <input type="search" id="ifaceSelectorSearch" class="form-input iface-search-input" placeholder="Filtrar interfaces..." aria-label="Filtrar interfaces activas" />
+                <button type="button" class="btn btn-secondary btn-sm" id="btnIfaceSelectRunning">✅ Solo activas actuales</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnIfaceSelectAll">☑️ Todas</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnIfaceSelectNone">🧹 Limpiar</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btnIfaceSaveSelection">💾 Guardar selección</button>
               </div>
             </div>
             <div id="ifaceSelectorGrid" class="iface-selector-grid"></div>
@@ -784,10 +785,10 @@
                 <option value="all">Todas las interfaces (Rx / Tx)</option>
               </select>
               <div class="iface-range-pills" id="ifaceChartRanges">
-                <button type="button" class="btn btn-sm active" data-range="15m">15m</button>
-                <button type="button" class="btn btn-sm" data-range="1h">1h</button>
-                <button type="button" class="btn btn-sm" data-range="6h">6h</button>
-                <button type="button" class="btn btn-sm" data-range="24h">24h</button>
+                <button type="button" class="btn btn-secondary btn-sm active" data-range="15m">15m</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-range="1h">1h</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-range="6h">6h</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-range="24h">24h</button>
               </div>
             </div>
           </div>
@@ -1479,7 +1480,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
     </section>
 
     <footer class="footer">
-      <span>MikroVigia v3.2.1 &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
+      <span>MikroVigia &bull; Monitorización Visual vía API RouterOS (v6 / v7) &bull; Puerto API 8729 TLS / 8728</span>
     </footer>
   </div>
 
@@ -1606,10 +1607,10 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
               </div>
             </details>
             <div class="api-form-actions mv-flex-wrap">
-              <button type="button" class="btn-secondary text-danger hidden mv-mr-auto" id="btnApiDeleteRouter">🗑️ Eliminar</button>
-              <button type="button" class="btn-secondary" id="btnApiTest">🧪 Probar Conexión</button>
-              <button type="button" class="btn-secondary" id="btnApiConfigClose">Cerrar</button>
-              <button type="submit" class="btn-primary">Guardar</button>
+              <button type="button" class="btn btn-danger hidden mv-mr-auto" id="btnApiDeleteRouter">🗑️ Eliminar</button>
+              <button type="button" class="btn btn-secondary" id="btnApiTest">🧪 Probar Conexión</button>
+              <button type="button" class="btn btn-secondary" id="btnApiConfigClose">Cerrar</button>
+              <button type="submit" class="btn btn-primary">Guardar</button>
             </div>
           </form>
         </div>
@@ -1906,7 +1907,7 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
             <label><input type="checkbox" class="token-scope-cb" value="read:network" /> read:network</label>
           </div>
           <div class="api-form-actions">
-            <button type="submit" class="btn-primary">Generar API Key</button>
+            <button type="submit" class="btn btn-primary">Generar API Key</button>
           </div>
         </form>
         <div id="tokenCreatedBanner" class="token-created-banner hidden">
@@ -1938,20 +1939,26 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
 
   <!-- Modal Selector de Interfaces para Vista General -->
   <div class="modal-overlay" id="fleetInterfacesModal" role="dialog" aria-modal="true" aria-label="Seleccionar interfaces para Vista General">
-    <div class="modal-card modal-card-md">
+    <div class="modal-card modal-card-wide modal-fleet-ifaces">
       <div class="modal-header">
         <h3 id="fleetIfacesModalTitle">🔌 Interfaces en Vista General</h3>
         <button type="button" class="close-btn" id="btnCloseFleetIfacesModal" aria-label="Cerrar">&times;</button>
       </div>
-      <div class="modal-body">
+      <div class="modal-body modal-fleet-ifaces-body">
         <p class="muted mv-text-base">Elige qué interfaces quieres mostrar en la tarjeta de este router. Si no marcas ninguna, se mostrarán automáticamente las interfaces WAN o activas con mayor tráfico.</p>
-        <div class="mv-flex mv-gap-6 mv-flex-wrap">
-          <button type="button" class="btn btn-sm" id="btnFleetIfacesWan">🌐 Solo WAN</button>
-          <button type="button" class="btn btn-sm" id="btnFleetIfacesRunning">🟢 Solo activas</button>
-          <button type="button" class="btn btn-sm" id="btnFleetIfacesAuto">✨ Automático (limpiar)</button>
+        <div class="fleet-ifaces-toolbar">
+          <input type="search" id="fleetIfacesSearch" class="form-input iface-search-input" placeholder="Buscar interfaz (ej: ether, pppoe, l2tp, vlan)..." aria-label="Buscar interfaz" />
+          <div class="mv-flex mv-gap-6 mv-flex-wrap">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnFleetIfacesWan">🌐 Solo WAN</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnFleetIfacesRunning">🟢 Solo activas</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnFleetIfacesAuto">✨ Automático (limpiar)</button>
+          </div>
         </div>
-        <div id="fleetIfacesChecklist" class="iface-selector-grid"></div>
+        <div id="fleetIfacesChecklist" class="iface-selector-grid iface-selector-scroll"></div>
         <div id="fleetIfacesFeedback" class="muted mv-text-base"></div>
+      </div>
+      <div class="modal-footer">
+        <span id="fleetIfacesCount" class="muted mv-text-sm">0 seleccionadas</span>
         <div class="modal-footer-actions">
           <button type="button" class="btn btn-secondary" id="btnCancelFleetIfaces">Cancelar</button>
           <button type="button" class="btn btn-primary" id="btnSaveFleetIfaces">💾 Guardar</button>

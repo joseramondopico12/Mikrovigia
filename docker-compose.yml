@@ -6,6 +6,32 @@ x-logging: &default-logging
 
 services:
   # ---------------------------------------------------------------------------
+  # 0. INIT PERMISOS CADDY (garantiza 1000:1000 en volumenes nuevos o migrados)
+  # ---------------------------------------------------------------------------
+  mikrovigia-proxy-init:
+    image: caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
+    container_name: mikrovigia-proxy-init
+    user: "0:0"
+    restart: "no"
+    read_only: true
+    network_mode: none
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    mem_limit: 32m
+    cpus: 0.25
+    entrypoint: ["sh", "-c", "chown -R 1000:1000 /data /config"]
+    volumes:
+      - mikrovigia_caddy_data:/data
+      - mikrovigia_caddy_config:/config
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
   # 1. CADDY REVERSE PROXY (HTTPS + WSS EN PUERTO 8443)
   # ---------------------------------------------------------------------------
   mikrovigia-proxy:
@@ -42,6 +68,8 @@ services:
       retries: 3
       start_period: 10s
     depends_on:
+      mikrovigia-proxy-init:
+        condition: service_completed_successfully
       mikrovigia-ui:
         condition: service_healthy
     logging: *default-logging

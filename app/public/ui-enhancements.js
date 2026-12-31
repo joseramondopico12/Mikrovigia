@@ -10,7 +10,6 @@ const MAX_ALERTS = 60;
 const THEMES = [
   { id: 'dark', icon: '🌙', label: 'Oscuro' },
   { id: 'light', icon: '☀️', label: 'Claro' },
-  { id: 'high-contrast', icon: '◐', label: 'Alto contraste' },
 ];
 
 const NOC_ROTATE_TABS = [
@@ -20,7 +19,7 @@ const NOC_ROTATE_TABS = [
 ];
 
 // =========================================================================
-// 1. SELECTOR DE TEMA (OSCURO / CLARO / ALTO CONTRASTE)
+// 1. SELECTOR DE TEMA (OSCURO / CLARO)
 // =========================================================================
 function applyTheme(themeId, notify = false) {
   const valid = THEMES.find((t) => t.id === themeId) || THEMES[0];
@@ -47,9 +46,6 @@ function applyTheme(themeId, notify = false) {
     if (valid.id === 'light') {
       Chart.defaults.color = '#334155';
       Chart.defaults.borderColor = 'rgba(15, 23, 42, 0.1)';
-    } else if (valid.id === 'high-contrast') {
-      Chart.defaults.color = '#ffffff';
-      Chart.defaults.borderColor = 'rgba(255, 255, 255, 0.28)';
     } else {
       Chart.defaults.color = '#9ca3af';
       Chart.defaults.borderColor = 'rgba(255, 255, 255, 0.08)';

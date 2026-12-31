@@ -20,3 +20,7 @@ app/data/
 logs/
 .DS_Store
 Thumbs.db
+
+# Overrides locales de Docker Compose (configuracion personal por entorno)
+docker-compose.override.yml
+compose.override.yml

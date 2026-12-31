@@ -196,13 +196,33 @@ class MikroTikAPI {
     }
 
     await new Promise((resolve, reject) => {
-      const onError = (err) => {
-        this.connected = false;
+      let settled = false;
+      const connectTimer = setTimeout(() => {
+        if (settled) return;
+        const err = new Error(`Connection timeout to ${this.host}:${this.port}`);
+        this.close();
+        finishReject(err);
+      }, this.timeout);
+      if (typeof connectTimer.unref === 'function') {
+        connectTimer.unref();
+      }
+
+      const finishResolve = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
+        resolve();
+      };
+
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
         reject(err);
       };
 
       const onConnect = () => {
-        this.socket.removeListener('error', onError);
+        if (settled || !this.socket) return;
         if (this.useTls) {
           const cert = typeof this.socket.getPeerCertificate === 'function'
             ? this.socket.getPeerCertificate(false)
@@ -213,7 +233,7 @@ class MikroTikAPI {
           if (this.tlsVerifyMode !== 'insecure') {
             if (!peerFp) {
               this.close();
-              reject(new Error('El router no presento un certificado TLS valido'));
+              finishReject(new Error('El router no presento un certificado TLS valido'));
               return;
             }
             const certWarnings = checkCertMetadataWarnings(cert, this.host);
@@ -229,12 +249,12 @@ class MikroTikAPI {
               const actualBuf = Buffer.from(peerFp, 'utf8');
               if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
                 this.close();
-                reject(new Error(`Huella TLS inesperada (posible MitM o certificado cambiado). Esperada: ${this.tlsFingerprint}, Recibida: ${peerFp}`));
+                finishReject(new Error(`Huella TLS inesperada (posible MitM o certificado cambiado). Esperada: ${this.tlsFingerprint}, Recibida: ${peerFp}`));
                 return;
               }
             } else if (this.tlsVerifyMode === 'pin') {
               this.close();
-              reject(new Error('Modo pin TLS activo pero no hay huella SHA-256 configurada'));
+              finishReject(new Error('Modo pin TLS activo pero no hay huella SHA-256 configurada'));
               return;
             } else if (this.tlsVerifyMode === 'tofu' && !this.tlsCaCert) {
               if (certWarnings.length > 0 && !this.allowTofuCertWarnings) {
@@ -245,7 +265,7 @@ class MikroTikAPI {
                   warnings: certWarnings,
                 });
                 this.close();
-                reject(new Error(
+                finishReject(new Error(
                   `Certificado TLS anomalo en primera conexion TOFU (${certWarnings.join('; ')}). Huella recibida: ${peerFp}. Corrige el certificado del router o fija esta huella explicitamente en modo pin.`
                 ));
                 return;
@@ -263,8 +283,11 @@ class MikroTikAPI {
             }
           }
         }
+        if (typeof this.socket.setKeepAlive === 'function') {
+          this.socket.setKeepAlive(true, 15000);
+        }
         this.connected = true;
-        resolve();
+        finishResolve();
       };
 
       const safeLookup = createSafeLookup();
@@ -297,26 +320,54 @@ class MikroTikAPI {
         );
       }
 
-      this.socket.on('error', onError);
+      this.socket.on('error', (err) => {
+        this.connected = false;
+        if (!settled) {
+          this.close();
+          finishReject(err);
+          return;
+        }
+        if (this._pending) {
+          const p = this._pending;
+          this._pending = null;
+          p.reject(err);
+        }
+        this.close();
+      });
       this.socket.on('timeout', () => {
         const err = new Error(`Connection timeout to ${this.host}:${this.port}`);
+        if (!settled) {
+          this.close();
+          finishReject(err);
+          return;
+        }
         if (this._pending) {
-          this._pending.reject(err);
+          const p = this._pending;
           this._pending = null;
+          p.reject(err);
         }
         this.close();
       });
       this.socket.on('close', () => {
         this.connected = false;
+        if (!settled) {
+          finishReject(new Error(`RouterOS API socket closed while connecting to ${this.host}:${this.port}`));
+        }
         if (this._pending) {
-          this._pending.reject(new Error('RouterOS API socket closed'));
+          const p = this._pending;
           this._pending = null;
+          p.reject(new Error('RouterOS API socket closed'));
         }
       });
       this.socket.on('data', (chunk) => this._onData(chunk));
     });
 
-    await this._login();
+    try {
+      await this._login();
+    } catch (err) {
+      this.close();
+      throw err;
+    }
   }
 
   _onData(chunk) {

@@ -1342,6 +1342,32 @@ export function initApiV2() {
     const fleetIfacesModalTitle = document.getElementById('fleetIfacesModalTitle');
     const fleetIfacesChecklist = document.getElementById('fleetIfacesChecklist');
     const fleetIfacesFeedback = document.getElementById('fleetIfacesFeedback');
+    const fleetIfacesSearch = document.getElementById('fleetIfacesSearch');
+    const fleetIfacesCount = document.getElementById('fleetIfacesCount');
+
+    function updateFleetIfacesCount() {
+      if (!fleetIfacesCount || !fleetIfacesChecklist) return;
+      const allChks = fleetIfacesChecklist.querySelectorAll('.fleet-iface-chk');
+      const checkedCount = fleetIfacesChecklist.querySelectorAll('.fleet-iface-chk:checked').length;
+      const visibleCount = fleetIfacesChecklist.querySelectorAll('.iface-chk-pill:not(.hidden)').length;
+      if (allChks.length === 0) {
+        fleetIfacesCount.textContent = 'Sin interfaces';
+      } else if (visibleCount < allChks.length) {
+        fleetIfacesCount.textContent = `${checkedCount} seleccionadas · mostrando ${visibleCount} de ${allChks.length}`;
+      } else {
+        fleetIfacesCount.textContent = `${checkedCount} seleccionadas · ${allChks.length} interfaces`;
+      }
+    }
+
+    function filterFleetIfacesChecklist() {
+      if (!fleetIfacesChecklist) return;
+      const q = (fleetIfacesSearch?.value || '').trim().toLowerCase();
+      fleetIfacesChecklist.querySelectorAll('.iface-chk-pill').forEach((pill) => {
+        const hay = (pill.getAttribute('data-iface-search') || pill.textContent || '').toLowerCase();
+        pill.classList.toggle('hidden', Boolean(q) && !hay.includes(q));
+      });
+      updateFleetIfacesCount();
+    }
 
     function openFleetInterfacesModal(routerId) {
       const router = routersList.find((r) => r.id === routerId);
@@ -1351,6 +1377,7 @@ export function initApiV2() {
         fleetIfacesModalTitle.textContent = `🔌 Interfaces en Vista General — ${router.displayName || routerId}`;
       }
       if (fleetIfacesFeedback) fleetIfacesFeedback.textContent = '';
+      if (fleetIfacesSearch) fleetIfacesSearch.value = '';
 
       const ifaces = Array.isArray(router.interfaces) ? router.interfaces : [];
       const selectedSet = new Set(Array.isArray(router.overviewInterfaces) ? router.overviewInterfaces : []);
@@ -1361,14 +1388,22 @@ export function initApiV2() {
           const checked = selectedSet.has(i.name) ? 'checked' : '';
           const statusIcon = i.disabled ? '⏸️' : i.running ? '🟢' : '🔴';
           const wanBadge = i.isWan ? ' <span class="tab-badge">WAN</span>' : '';
-          return `<label class="iface-chk-pill">
+          const searchMeta = `${i.name || ''} ${i.type || ''} ${i.isWan ? 'wan' : ''} ${i.running ? 'activa running' : 'inactiva'}`;
+          return `<label class="iface-chk-pill" data-iface-search="${escapeHtml(searchMeta)}">
             <input type="checkbox" class="fleet-iface-chk" value="${escapeHtml(i.name)}" ${checked} />
-            <span>${statusIcon} <strong>${escapeHtml(i.name)}</strong>${wanBadge} <span class="muted">(${escapeHtml(i.type || 'iface')})</span></span>
+            <span class="iface-chk-label">${statusIcon} <strong>${escapeHtml(i.name)}</strong>${wanBadge} <span class="muted">(${escapeHtml(i.type || 'iface')})</span></span>
           </label>`;
         }).join('');
       }
+      fleetIfacesChecklist.scrollTop = 0;
+      updateFleetIfacesCount();
       fleetIfacesModal.classList.add('active');
     }
+
+    fleetIfacesSearch?.addEventListener('input', filterFleetIfacesChecklist);
+    fleetIfacesChecklist?.addEventListener('change', (e) => {
+      if (e.target.closest('.fleet-iface-chk')) updateFleetIfacesCount();
+    });
 
     document.getElementById('btnCloseFleetIfacesModal')?.addEventListener('click', () => fleetIfacesModal?.classList.remove('active'));
     document.getElementById('btnCancelFleetIfaces')?.addEventListener('click', () => fleetIfacesModal?.classList.remove('active'));
@@ -1382,6 +1417,7 @@ export function initApiV2() {
       document.querySelectorAll('.fleet-iface-chk').forEach((chk) => {
         chk.checked = wanSet.has(chk.value);
       });
+      updateFleetIfacesCount();
     });
 
     document.getElementById('btnFleetIfacesRunning')?.addEventListener('click', () => {
@@ -1390,12 +1426,14 @@ export function initApiV2() {
       document.querySelectorAll('.fleet-iface-chk').forEach((chk) => {
         chk.checked = runSet.has(chk.value);
       });
+      updateFleetIfacesCount();
     });
 
     document.getElementById('btnFleetIfacesAuto')?.addEventListener('click', () => {
       document.querySelectorAll('.fleet-iface-chk').forEach((chk) => {
         chk.checked = false;
       });
+      updateFleetIfacesCount();
     });
 
     document.getElementById('btnSaveFleetIfaces')?.addEventListener('click', async () => {
@@ -1676,13 +1714,24 @@ export function initApiV2() {
           const checked = selectedSet.has(i.name) ? 'checked' : '';
           const statusIcon = i.disabled ? '⏸️' : i.running ? '🟢' : '🔴';
           const wanBadge = i.isWan ? ' <span class="tab-badge">WAN</span>' : '';
-          return `<label class="iface-chk-pill">
+          const searchMeta = `${i.name || ''} ${i.type || ''} ${i.isWan ? 'wan' : ''} ${i.running ? 'activa running' : 'inactiva'}`;
+          return `<label class="iface-chk-pill" data-iface-search="${escapeHtml(searchMeta)}">
             <input type="checkbox" class="iface-monitor-chk" value="${escapeHtml(i.name)}" ${checked} />
-            <span>${statusIcon} <strong>${escapeHtml(i.name)}</strong>${wanBadge} <span class="muted">(${escapeHtml(i.type)})</span></span>
+            <span class="iface-chk-label">${statusIcon} <strong>${escapeHtml(i.name)}</strong>${wanBadge} <span class="muted">(${escapeHtml(i.type)})</span></span>
           </label>`;
         })
         .join('');
+      const ifaceSearchInput = document.getElementById('ifaceSelectorSearch');
+      if (ifaceSearchInput) ifaceSearchInput.value = '';
     }
+
+    document.getElementById('ifaceSelectorSearch')?.addEventListener('input', (e) => {
+      const q = (e.target.value || '').trim().toLowerCase();
+      document.querySelectorAll('#ifaceSelectorGrid .iface-chk-pill').forEach((pill) => {
+        const hay = (pill.getAttribute('data-iface-search') || pill.textContent || '').toLowerCase();
+        pill.classList.toggle('hidden', Boolean(q) && !hay.includes(q));
+      });
+    });
 
     document.getElementById('btnToggleIfaceSelector')?.addEventListener('click', () => {
       const panel = document.getElementById('ifaceSelectorPanel');
