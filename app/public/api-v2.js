@@ -734,7 +734,11 @@ export function initApiV2() {
           </div>
           <div class="fleet-card-sub">
             <span>${escapeHtml(r.boardName || r.host || '--')}</span>
-            <span class="mono">${escapeHtml(r.wanIp || (r.status === 'paused' ? 'Pausado' : r.status === 'error' ? 'Error' : '--'))}</span>
+            <span class="mono" title="${escapeHtml(Array.isArray(r.wanIps) && r.wanIps.length > 0 ? r.wanIps.map((w) => `${w.interface || 'WAN'}: ${w.ip}`).join(' · ') : (r.wanIp || ''))}">${escapeHtml(
+              Array.isArray(r.wanIps) && r.wanIps.length > 1
+                ? `${r.wanIps[0].ip} (+${r.wanIps.length - 1})`
+                : (r.wanIp || (r.status === 'paused' ? 'Pausado' : r.status === 'error' ? 'Error' : '--'))
+            )}</span>
           </div>
           <div class="fleet-card-metrics">
             <div class="fleet-metric-box">
@@ -1036,7 +1040,30 @@ export function initApiV2() {
     if (elBoard) elBoard.textContent = sys['board-name'] || '--';
     if (elWanIp) {
       const snapWanList = Array.isArray(snap.wanIps) ? snap.wanIps : [];
-      if (snap.mode !== 'fleet' && snapWanList.length > 1) {
+      if (snap.mode === 'fleet' && snapWanList.length > 0) {
+        const byRouter = new Map();
+        for (const w of snapWanList) {
+          const rLabel = w.sourceRouterName || w.sourceRouterId || 'Router';
+          if (!byRouter.has(rLabel)) byRouter.set(rLabel, []);
+          byRouter.get(rLabel).push(w);
+        }
+        elWanIp.innerHTML = `<div class="wan-fleet-groups">${Array.from(byRouter.entries()).map(([rLabel, ips]) => `
+          <div class="wan-fleet-group">
+            <span class="wan-fleet-router">${escapeHtml(rLabel)}</span>
+            <div class="wan-multi-list">${ips.map((w) => `
+              <button type="button" class="noc-wan-chip mono" data-copy-wan-inline="${escapeHtml(w.ip)}" title="Clic para copiar ${escapeHtml(w.ip)} (${escapeHtml(w.interface || 'WAN')})">
+                <span class="noc-wan-chip-iface">${escapeHtml(w.interface || 'WAN')}</span>
+                <strong>${escapeHtml(w.ip)}</strong>
+              </button>
+            `).join('')}</div>
+          </div>
+        `).join('')}</div>`;
+        elWanIp.querySelectorAll('[data-copy-wan-inline]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            copyToClipboard(btn.getAttribute('data-copy-wan-inline'), 'IP WAN copiada al portapapeles.');
+          });
+        });
+      } else if (snapWanList.length > 1) {
         elWanIp.innerHTML = `<div class="wan-multi-list">${snapWanList.map((w) => `
           <button type="button" class="noc-wan-chip mono" data-copy-wan-inline="${escapeHtml(w.ip)}" title="Clic para copiar ${escapeHtml(w.ip)}">
             <span class="noc-wan-chip-iface">${escapeHtml(w.interface || 'WAN')}</span>
@@ -1170,6 +1197,7 @@ export function initApiV2() {
     renderVmMetrics(vm);
     renderLocalHealth(health);
   }
+  bridge.refreshLocalSystem = refreshLocalSystemMetrics;
 
   async function loadRouters() {
     try {

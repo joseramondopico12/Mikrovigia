@@ -478,7 +478,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   function switchTab(tabName) {
     const mapped = (tabName === 'flows' || tabName === 'api-traffic') ? 'traffic' : tabName;
-    const valid = ['overview', 'fleet', 'devices', 'traffic', 'logs', 'ai'];
+    const valid = ['overview', 'fleet', 'devices', 'traffic', 'logs', 'ai', 'local-system'];
     activeTab = valid.includes(mapped) ? mapped : 'overview';
     localStorage.setItem('mikrovigia_active_tab', activeTab);
 
@@ -494,6 +494,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (activeTab === 'overview' && worldMap) {
       setTimeout(() => worldMap.invalidateSize(), 120);
+    } else if (activeTab === 'local-system' && typeof bridge.refreshLocalSystem === 'function') {
+      bridge.refreshLocalSystem();
     } else if (activeTab === 'fleet') {
       if (typeof bridge.renderFleetOverviewTab === 'function') {
         bridge.renderFleetOverviewTab();

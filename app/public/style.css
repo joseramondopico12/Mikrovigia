@@ -3856,6 +3856,26 @@ body {
   margin-top: 3px;
 }
 
+.wan-fleet-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.wan-fleet-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wan-fleet-router {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
 .noc-wan-chip {
   display: inline-flex;
   align-items: center;

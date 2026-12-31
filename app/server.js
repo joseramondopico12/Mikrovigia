@@ -278,7 +278,7 @@ function createApp(options = {}) {
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.static(path.join(__dirname, 'public'), {
-    maxAge: '15m',
+    maxAge: 0,
     etag: true,
     dotfiles: 'deny',
   }));
