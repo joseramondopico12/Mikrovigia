@@ -167,6 +167,7 @@ export function initApiV2() {
     if (prev) {
       if (router.status === 'error' && prev.status !== 'error') {
         eventBus.emit('alert:push', {
+          category: 'routerDown',
           title: `Router sin conexión: ${router.displayName || router.id}`,
           message: router.lastError || 'Error de comunicación con la API de RouterOS.',
           severity: 'critical',
@@ -177,6 +178,7 @@ export function initApiV2() {
         });
       } else if (router.status === 'connected' && prev.status === 'error') {
         eventBus.emit('alert:push', {
+          category: 'routerUp',
           title: `Router recuperado: ${router.displayName || router.id}`,
           message: 'La conexión API con el router se ha restablecido.',
           severity: 'success',
@@ -189,6 +191,7 @@ export function initApiV2() {
 
       if (prev.wanIp && router.wanIp && prev.wanIp !== router.wanIp) {
         eventBus.emit('alert:push', {
+          category: 'wanChange',
           title: `Cambio de IP WAN`,
           message: `${prev.wanIp} → ${router.wanIp}`,
           severity: 'warning',
@@ -202,6 +205,7 @@ export function initApiV2() {
       for (const host of nextNetwatchDown) {
         if (!prev.netwatchDown.includes(host)) {
           eventBus.emit('alert:push', {
+            category: 'netwatchDown',
             title: `Netwatch caído: ${host}`,
             message: `La sonda Netwatch ${host} ha pasado a estado DOWN.`,
             severity: 'critical',
@@ -392,19 +396,21 @@ export function initApiV2() {
             const totalBps = (i.rxBps || 0) + (i.txBps || 0);
             const barPct = totalBps > 0 ? Math.max(4, Math.min(100, Math.round((totalBps / maxIfaceBps) * 100))) : 0;
             const linkDot = i.disabled ? '⏸️' : i.running ? '🟢' : '🔴';
+            const stateCls = i.disabled ? ' is-dimmed' : (!i.running ? ' is-down' : '');
             const wanTag = i.isWan ? '<span class="tab-badge">WAN</span>' : '';
             return `
-              <div class="noc-iface-row${i.disabled ? ' is-dimmed' : ''}">
-                <div class="noc-iface-top">
-                  <span class="noc-iface-name">${linkDot} <strong>${escapeHtml(i.name)}</strong>${wanTag}</span>
-                  <span class="noc-iface-rates mono">↓ ${formatBps(i.rxBps || 0)} · ↑ ${formatBps(i.txBps || 0)}</span>
+              <div class="noc-iface-row${stateCls}" title="${escapeHtml(i.name)} · ↓ ${formatBps(i.rxBps || 0)} · ↑ ${formatBps(i.txBps || 0)} · Rx ${formatBytes(i.rxBytes || 0)} / Tx ${formatBytes(i.txBytes || 0)}">
+                <div class="noc-iface-head">
+                  <span class="noc-iface-name">${linkDot} <strong>${escapeHtml(i.name)}</strong></span>
+                  ${wanTag}
                 </div>
+                <div class="noc-iface-rates mono">↓ ${formatBps(i.rxBps || 0)} · ↑ ${formatBps(i.txBps || 0)}</div>
                 <div class="noc-iface-bar-track">
                   <div class="noc-iface-bar-fill ${i.running ? 'is-ok' : 'is-err'}" data-pct="${barPct}"></div>
                 </div>
                 <div class="noc-iface-totals mono">
-                  <span>Total Rx: ${formatBytes(i.rxBytes || 0)}</span>
-                  <span>Total Tx: ${formatBytes(i.txBytes || 0)}</span>
+                  <span>Rx ${formatBytes(i.rxBytes || 0)}</span>
+                  <span>Tx ${formatBytes(i.txBytes || 0)}</span>
                 </div>
               </div>
             `;
@@ -453,67 +459,71 @@ export function initApiV2() {
 
           ${r.status === 'error' && r.lastError ? `<div class="noc-error-banner">⚠️ ${escapeHtml(r.lastError)}</div>` : ''}
 
-          <div class="noc-wan-bar">
-            <div class="noc-wan-info">
-              <span class="noc-block-label">IP WAN Pública</span>
-              <strong class="mono noc-wan-ip">${escapeHtml(wanIpStr)}</strong>
+          <div class="noc-wan-sensors-grid">
+            <div class="noc-wan-bar">
+              <div class="noc-wan-info">
+                <span class="noc-block-label">IP WAN Pública</span>
+                <strong class="mono noc-wan-ip">${escapeHtml(wanIpStr)}</strong>
+              </div>
+              <div class="noc-wan-actions">
+                ${canCopyWan ? `<button type="button" class="btn btn-sm btn-secondary" data-copy-wan="${escapeHtml(r.wanIp)}" title="Copiar IP WAN">📋 Copiar</button>` : ''}
+                <button type="button" class="btn btn-sm btn-primary" data-open-router="${escapeHtml(r.id)}">Abrir detalle →</button>
+              </div>
             </div>
-            <div class="noc-wan-actions">
-              ${canCopyWan ? `<button type="button" class="btn btn-sm btn-secondary" data-copy-wan="${escapeHtml(r.wanIp)}" title="Copiar IP WAN">📋 Copiar</button>` : ''}
-              <button type="button" class="btn btn-sm btn-primary" data-open-router="${escapeHtml(r.id)}">Abrir detalle →</button>
+
+            <div class="noc-sensors-section">
+              <div class="noc-section-head">
+                <span class="noc-block-label">🌡️ Sensores</span>
+                <span class="noc-freshness-pill ${freshness.cls} mono" data-freshness-ts="${escapeHtml(r.lastUpdated || '')}">${escapeHtml(freshness.label)}</span>
+              </div>
+              <div class="noc-sensors-list">${sensorsHtml}</div>
             </div>
           </div>
 
-          <div class="noc-resources-grid">
-            <div class="noc-res-tile">
-              <div class="noc-res-top">
-                <span>CPU</span>
-                <strong class="mono">${cpuVal !== null ? `${cpuVal}%` : '--'}</strong>
+          <div class="noc-metrics-band">
+            <div class="noc-resources-grid">
+              <div class="noc-res-tile">
+                <div class="noc-res-top">
+                  <span>CPU</span>
+                  <strong class="mono">${cpuVal !== null ? `${cpuVal}%` : '--'}</strong>
+                </div>
+                <div class="health-bar-track"><div class="health-bar-fill ${levelClassForPct(cpuVal)} ${cpuVal > 0 ? 'has-value' : ''}" data-pct="${cpuVal ?? 0}"></div></div>
+                <span class="noc-res-sub mono">${r.cpuCount ? `${r.cpuCount} cores` : (r.architectureName || '--')}</span>
               </div>
-              <div class="health-bar-track"><div class="health-bar-fill ${levelClassForPct(cpuVal)} ${cpuVal > 0 ? 'has-value' : ''}" data-pct="${cpuVal ?? 0}"></div></div>
-              <span class="noc-res-sub mono">${r.cpuCount ? `${r.cpuCount} cores` : (r.architectureName || '--')}</span>
-            </div>
-            <div class="noc-res-tile">
-              <div class="noc-res-top">
-                <span>RAM</span>
-                <strong class="mono">${memVal !== null ? `${memVal}%` : '--'}</strong>
+              <div class="noc-res-tile">
+                <div class="noc-res-top">
+                  <span>RAM</span>
+                  <strong class="mono">${memVal !== null ? `${memVal}%` : '--'}</strong>
+                </div>
+                <div class="health-bar-track"><div class="health-bar-fill ${levelClassForPct(memVal)} ${memVal > 0 ? 'has-value' : ''}" data-pct="${memVal ?? 0}"></div></div>
+                <span class="noc-res-sub mono">${escapeHtml(memSub)}</span>
               </div>
-              <div class="health-bar-track"><div class="health-bar-fill ${levelClassForPct(memVal)} ${memVal > 0 ? 'has-value' : ''}" data-pct="${memVal ?? 0}"></div></div>
-              <span class="noc-res-sub mono">${escapeHtml(memSub)}</span>
-            </div>
-            <div class="noc-res-tile">
-              <div class="noc-res-top">
-                <span>Disco</span>
-                <strong class="mono">${diskVal !== null ? `${diskVal}%` : '--'}</strong>
+              <div class="noc-res-tile">
+                <div class="noc-res-top">
+                  <span>Disco</span>
+                  <strong class="mono">${diskVal !== null ? `${diskVal}%` : '--'}</strong>
+                </div>
+                <div class="health-bar-track"><div class="health-bar-fill ${levelClassForPct(diskVal)} ${diskVal > 0 ? 'has-value' : ''}" data-pct="${diskVal ?? 0}"></div></div>
+                <span class="noc-res-sub mono">${escapeHtml(diskSub)}</span>
               </div>
-              <div class="health-bar-track"><div class="health-bar-fill ${levelClassForPct(diskVal)} ${diskVal > 0 ? 'has-value' : ''}" data-pct="${diskVal ?? 0}"></div></div>
-              <span class="noc-res-sub mono">${escapeHtml(diskSub)}</span>
             </div>
-          </div>
 
-          <div class="noc-sparklines-row">
-            <div class="noc-spark-tile">
-              <div class="noc-spark-head">
-                <span>Tendencia CPU</span>
-                <strong class="mono">${cpuVal !== null ? `${cpuVal}%` : '--'}</strong>
+            <div class="noc-sparklines-row">
+              <div class="noc-spark-tile">
+                <div class="noc-spark-head">
+                  <span>Tendencia CPU</span>
+                  <strong class="mono">${cpuVal !== null ? `${cpuVal}%` : '--'}</strong>
+                </div>
+                ${buildMiniSparkSvg(sparkEntry.cpu, 'noc-spark-line-cpu', 'noc-spark-area-cpu', 100)}
               </div>
-              ${buildMiniSparkSvg(sparkEntry.cpu, 'noc-spark-line-cpu', 'noc-spark-area-cpu', 100)}
-            </div>
-            <div class="noc-spark-tile">
-              <div class="noc-spark-head">
-                <span>Tendencia WAN</span>
-                <strong class="mono">${formatBps(wanTotalNow)}</strong>
+              <div class="noc-spark-tile">
+                <div class="noc-spark-head">
+                  <span>Tendencia WAN</span>
+                  <strong class="mono">${formatBps(wanTotalNow)}</strong>
+                </div>
+                ${buildMiniSparkSvg(sparkEntry.wan, 'noc-spark-line-wan', 'noc-spark-area-wan')}
               </div>
-              ${buildMiniSparkSvg(sparkEntry.wan, 'noc-spark-line-wan', 'noc-spark-area-wan')}
             </div>
-          </div>
-
-          <div class="noc-sensors-section">
-            <div class="noc-section-head">
-              <span class="noc-block-label">🌡️ Sensores</span>
-              <span class="noc-freshness-pill ${freshness.cls} mono" data-freshness-ts="${escapeHtml(r.lastUpdated || '')}">${escapeHtml(freshness.label)}</span>
-            </div>
-            <div class="noc-sensors-list">${sensorsHtml}</div>
           </div>
 
           <div class="noc-ifaces-section">
@@ -1225,6 +1235,7 @@ export function initApiV2() {
       routersManagerList.innerHTML = routersList.map((r) => {
         const icon = r.status === 'connected' ? '🟢' : r.status === 'error' ? '🔴' : r.status === 'paused' ? '⏸️' : '⚪';
         const isActive = selectedId && selectedId === r.id ? 'active' : '';
+        const noPassBadge = !r.hasPassword ? '<div class="router-no-pass-badge">🔑 Sin contraseña</div>' : '';
         return `
           <button type="button" class="router-list-item ${isActive}" data-manager-router-id="${escapeHtml(r.id)}">
             <div class="router-list-item-top">
@@ -1232,6 +1243,7 @@ export function initApiV2() {
               <span>${escapeHtml(r.displayName)}</span>
             </div>
             <div class="router-list-item-sub mono">${escapeHtml(r.host || '--')}:${r.port || 8728}${r.useTls ? ' (TLS)' : ''}</div>
+            ${noPassBadge}
           </button>
         `;
       }).join('');
@@ -1598,6 +1610,123 @@ export function initApiV2() {
     document.getElementById('btnWelcomeConfigApi')?.addEventListener('click', () => openApiConfigModal());
     document.getElementById('btnFleetAddRouter')?.addEventListener('click', () => openApiConfigModal('__new__'));
     document.getElementById('btnNewRouter')?.addEventListener('click', () => populateRouterForm('__new__'));
+
+    async function exportConfigJson() {
+      try {
+        const res = await apiFetch('/api/mikrotik/config/export');
+        const cfg = res.config || {};
+        const exportObj = {
+          ...cfg,
+          ui: {
+            routerTags: routerTagsMap,
+            pinnedRouters: Array.from(pinnedRouters),
+            ...(typeof bridge.getNocConfig === 'function' ? { nocConfig: bridge.getNocConfig() } : {}),
+            ...(typeof bridge.getAlertsConfig === 'function' ? { alertsConfig: bridge.getAlertsConfig() } : {}),
+          },
+        };
+        const jsonStr = JSON.stringify(exportObj, null, 2);
+        const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `mikrovigia-config-${new Date().toISOString().split('T')[0]}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        const count = Array.isArray(cfg.routers) ? cfg.routers.length : 0;
+        showToast(`Configuración exportada (${count} router${count === 1 ? '' : 's'}, sin contraseñas ni huella TLS).`, 'success');
+      } catch (err) {
+        showToast(`Error exportando configuración: ${err.message}`, 'error');
+      }
+    }
+
+    const configImportFileInput = document.getElementById('configImportFileInput');
+    function triggerImportConfig() {
+      if (!configImportFileInput) return;
+      configImportFileInput.value = '';
+      configImportFileInput.click();
+    }
+
+    document.getElementById('btnExportConfig')?.addEventListener('click', exportConfigJson);
+    document.getElementById('btnRoutersExportConfig')?.addEventListener('click', exportConfigJson);
+    document.getElementById('btnImportConfig')?.addEventListener('click', triggerImportConfig);
+    document.getElementById('btnRoutersImportConfig')?.addEventListener('click', triggerImportConfig);
+
+    configImportFileInput?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('El archivo no contiene un objeto JSON válido.');
+        }
+        const routersCount = Array.isArray(parsed.routers) ? parsed.routers.length : 0;
+        const hasSettings = Boolean(parsed.settings && typeof parsed.settings === 'object');
+        if (routersCount === 0 && !hasSettings) {
+          throw new Error('El archivo no contiene routers ni ajustes para importar.');
+        }
+
+        const ok = await showConfirmModal({
+          title: 'Importar configuración de MikroVigia',
+          message: `Se importarán ${routersCount} router(s)${hasSettings ? ' y los ajustes generales (ubicación y alias)' : ''}. Los routers nuevos se crearán en estado pausado hasta que introduzcas su contraseña; la huella TLS se aprenderá al conectar.`,
+          confirmLabel: 'Importar',
+          danger: false,
+        });
+        if (!ok) return;
+
+        const res = await apiFetch('/api/mikrotik/config/import', {
+          method: 'POST',
+          body: JSON.stringify({ config: parsed, pauseImported: true }),
+        });
+
+        // Restaurar etiquetas y routers fijados si venian en el backup
+        if (parsed.ui && typeof parsed.ui === 'object') {
+          if (parsed.ui.routerTags && typeof parsed.ui.routerTags === 'object' && !Array.isArray(parsed.ui.routerTags)) {
+            for (const [rid, tags] of Object.entries(parsed.ui.routerTags)) {
+              if (rid === '__proto__' || rid === 'constructor' || rid === 'prototype') continue;
+              if (Array.isArray(tags)) {
+                tags.forEach((t) => addRouterTag(rid, t));
+              }
+            }
+          }
+          if (Array.isArray(parsed.ui.pinnedRouters)) {
+            parsed.ui.pinnedRouters.forEach((rid) => {
+              if (typeof rid === 'string' && rid.trim()) pinnedRouters.add(rid.trim());
+            });
+            savePinnedRouters();
+          }
+          if (parsed.ui.nocConfig && typeof parsed.ui.nocConfig === 'object' && typeof bridge.setNocConfig === 'function') {
+            bridge.setNocConfig(parsed.ui.nocConfig);
+          }
+          if (parsed.ui.alertsConfig && typeof parsed.ui.alertsConfig === 'object' && typeof bridge.setAlertsConfig === 'function') {
+            bridge.setAlertsConfig(parsed.ui.alertsConfig);
+          }
+        }
+
+        await loadRouters();
+        if (typeof bridge.reloadSettings === 'function') {
+          await bridge.reloadSettings();
+        }
+        refreshSnapshot();
+
+        const created = res.imported?.created || 0;
+        const updated = res.imported?.updated || 0;
+        showToast(
+          `Configuración importada: ${created} nuevo(s), ${updated} actualizado(s). Introduce la contraseña en cada router y actívalo.`,
+          'success'
+        );
+
+        if (modal?.classList.contains('active') && routersList.length > 0) {
+          await populateRouterForm(routersList[0].id);
+        } else if (created > 0) {
+          await openApiConfigModal(routersList[0]?.id || null);
+        }
+      } catch (err) {
+        showToast(`Error importando configuración: ${err.message}`, 'error');
+      } finally {
+        if (configImportFileInput) configImportFileInput.value = '';
+      }
+    });
 
     document.getElementById('btnApiConfigClose')?.addEventListener('click', () => modal?.classList.remove('active'));
     document.getElementById('btnApiConfigCloseIcon')?.addEventListener('click', () => modal?.classList.remove('active'));

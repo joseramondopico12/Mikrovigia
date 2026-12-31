@@ -20,6 +20,45 @@ const {
 
 const MAX_ROUTERS = 50;
 const VALID_TLS_MODES = new Set(['tofu', 'strict', 'pin', 'insecure']);
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ALLOWED_DEVICE_ICONS = new Set([
+  'pc', 'phone', 'tv', 'camera', 'iot', 'router', 'server', 'console', 'printer', 'generic',
+]);
+
+function isValidDeviceAliasKey(rawKey) {
+  if (typeof rawKey !== 'string') return false;
+  const trimmed = rawKey.trim();
+  if (!trimmed || trimmed.length > 96) return false;
+  const parts = trimmed.split('::');
+  if (parts.length > 2) return false;
+  let hostPart = trimmed;
+  if (parts.length === 2) {
+    const rid = parts[0].trim();
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(rid) || FORBIDDEN_KEYS.has(rid)) return false;
+    hostPart = parts[1].trim();
+  }
+  const isIpv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostPart) && hostPart.split('.').every((n) => Number(n) >= 0 && Number(n) <= 255);
+  const isMac = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(hostPart);
+  return isIpv4 || isMac;
+}
+
+function buildExportableRouterConfig(cfg) {
+  return {
+    id: cfg.id,
+    name: cfg.name || '',
+    host: cfg.host || '',
+    port: cfg.port,
+    user: cfg.user || 'mikrovigia',
+    useTls: Boolean(cfg.useTls),
+    tlsVerifyMode: cfg.tlsVerifyMode || 'tofu',
+    tlsCaCert: cfg.tlsCaCert || '',
+    wanInterfaces: Array.isArray(cfg.wanInterfaces) ? [...cfg.wanInterfaces] : [],
+    monitoredInterfaces: Array.isArray(cfg.monitoredInterfaces) ? [...cfg.monitoredInterfaces] : [],
+    overviewInterfaces: Array.isArray(cfg.overviewInterfaces) ? [...cfg.overviewInterfaces] : [],
+    pollIntervalMs: cfg.pollIntervalMs || 5000,
+    enabled: cfg.enabled !== false,
+  };
+}
 
 function validateRouterPayloadFields(body) {
   if (!body || typeof body !== 'object') return null;
@@ -92,6 +131,9 @@ function createMikroTikRouter({
   metricsArchive = null,
   getDeviceTrafficCollection,
   ensure24hWindow,
+  getAppSettings = null,
+  saveSettingsToDisk = null,
+  appVersion = '',
 }) {
   const router = express.Router();
   const { requireAdminAuth } = authCtx;
@@ -259,6 +301,259 @@ function createMikroTikRouter({
       });
     } catch (err) {
       res.status(400).json({ success: false, error: sanitizeNetworkError(err) });
+    }
+  });
+
+  router.get('/mikrotik/config/export', requireAdminAuth, (req, res) => {
+    const routers = Array.from(mikrotikManager.services.values()).map((svc) =>
+      buildExportableRouterConfig(svc.config)
+    );
+    const appSettings = typeof getAppSettings === 'function' ? getAppSettings() : null;
+    const settings = appSettings
+      ? {
+          homeCoords: appSettings.homeCoords ? { ...appSettings.homeCoords } : undefined,
+          portAliases: appSettings.portAliases ? { ...appSettings.portAliases } : {},
+          deviceAliases: appSettings.deviceAliases ? { ...appSettings.deviceAliases } : {},
+        }
+      : undefined;
+
+    const exportPayload = {
+      format: 'mikrovigia-config',
+      schemaVersion: 1,
+      ...(appVersion ? { appVersion } : {}),
+      exportedAt: new Date().toISOString(),
+      redactedFields: ['password', 'tlsFingerprint'],
+      routers,
+      ...(settings ? { settings } : {}),
+    };
+
+    auditLog('config_exported', { routersCount: routers.length });
+    res.json({ success: true, config: exportPayload });
+  });
+
+  router.post('/mikrotik/config/import', requireAdminAuth, async (req, res) => {
+    try {
+      const body = req.body || {};
+      const payload = body.config && typeof body.config === 'object' && !Array.isArray(body.config)
+        ? body.config
+        : body;
+
+      const hasRouters = payload.routers !== undefined;
+      const hasSettings = payload.settings !== undefined;
+      if (!hasRouters && !hasSettings) {
+        return res.status(400).json({
+          success: false,
+          error: 'El archivo de configuracion no contiene routers ni ajustes validos.',
+        });
+      }
+
+      const pauseImported = body.pauseImported !== undefined
+        ? Boolean(body.pauseImported)
+        : true;
+
+      const validatedRouters = [];
+      if (hasRouters) {
+        if (!Array.isArray(payload.routers)) {
+          return res.status(400).json({ success: false, error: 'El campo "routers" debe ser una lista.' });
+        }
+        if (payload.routers.length > MAX_ROUTERS) {
+          return res.status(400).json({ success: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
+        }
+
+        const seenIds = new Set();
+        let newCount = 0;
+
+        for (let idx = 0; idx < payload.routers.length; idx++) {
+          const item = payload.routers[idx];
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            return res.status(400).json({ success: false, error: `Router en posicion ${idx + 1} invalido.` });
+          }
+          if (item.overviewInterfaces !== undefined && !Array.isArray(item.overviewInterfaces) && typeof item.overviewInterfaces !== 'string') {
+            return res.status(400).json({ success: false, error: `Router #${idx + 1}: "overviewInterfaces" debe ser una lista o cadena separada por comas.` });
+          }
+          const fieldError = validateRouterPayloadFields(item);
+          if (fieldError) {
+            return res.status(400).json({ success: false, error: `Router #${idx + 1}: ${fieldError}` });
+          }
+
+          let rawId = typeof item.id === 'string' ? item.id.trim() : '';
+          if (rawId) {
+            if (
+              rawId.toLowerCase() === 'all' ||
+              rawId === '__new__' ||
+              FORBIDDEN_KEYS.has(rawId) ||
+              !/^[a-zA-Z0-9._-]{1,64}$/.test(rawId)
+            ) {
+              return res.status(400).json({ success: false, error: `Router #${idx + 1}: identificador "${rawId}" invalido.` });
+            }
+            if (seenIds.has(rawId)) {
+              return res.status(400).json({ success: false, error: `Identificador de router duplicado en el archivo: "${rawId}".` });
+            }
+            seenIds.add(rawId);
+          } else {
+            rawId = (mikrotikManager.services.size === 0 && newCount === 0 && !seenIds.has('default'))
+              ? 'default'
+              : MikroTikManager.generateId();
+            seenIds.add(rawId);
+          }
+
+          const useTls = item.useTls !== undefined ? Boolean(item.useTls) : true;
+          const host = typeof item.host === 'string' ? item.host.trim().slice(0, 120) : '';
+          const port = Number(item.port) || (useTls ? 8729 : 8728);
+          const targetCheck = validateMikroTikTarget(host, port);
+          if (!targetCheck.valid) {
+            return res.status(400).json({ success: false, error: `Router "${item.name || rawId}": ${targetCheck.error}` });
+          }
+
+          if (!mikrotikManager.services.has(rawId)) {
+            newCount += 1;
+          }
+
+          validatedRouters.push({
+            id: rawId,
+            name: typeof item.name === 'string' ? item.name.trim().slice(0, 48) : '',
+            host: targetCheck.host,
+            port: targetCheck.port,
+            user: typeof item.user === 'string' && item.user.trim() ? item.user.trim().slice(0, 64) : 'mikrovigia',
+            useTls,
+            tlsVerifyMode: item.tlsVerifyMode ? String(item.tlsVerifyMode).trim().toLowerCase() : 'tofu',
+            tlsCaCert: typeof item.tlsCaCert === 'string' ? item.tlsCaCert.trim().slice(0, 16384) : '',
+            wanInterfaces: item.wanInterfaces !== undefined ? item.wanInterfaces : ['ether1', 'pppoe-out1'],
+            monitoredInterfaces: item.monitoredInterfaces !== undefined ? item.monitoredInterfaces : [],
+            overviewInterfaces: item.overviewInterfaces !== undefined ? item.overviewInterfaces : [],
+            pollIntervalMs: item.pollIntervalMs !== undefined ? Number(item.pollIntervalMs) : 5000,
+            enabled: item.enabled !== false,
+          });
+        }
+
+        if (mikrotikManager.services.size + newCount > MAX_ROUTERS) {
+          return res.status(400).json({ success: false, error: `Limite maximo de ${MAX_ROUTERS} routers alcanzado.` });
+        }
+      }
+
+      // Apply routers
+      const mikrotikConfigCollection = getMikrotikConfigCollection();
+      let createdCount = 0;
+      let updatedCount = 0;
+
+      for (const entry of validatedRouters) {
+        const existing = mikrotikManager.services.get(entry.id);
+        let svc;
+        if (!existing) {
+          const initialEnabled = pauseImported ? false : entry.enabled;
+          svc = mikrotikManager.upsertRouter(entry.id, {
+            ...entry,
+            password: '',
+            tlsFingerprint: '',
+            enabled: initialEnabled,
+          });
+          createdCount += 1;
+        } else {
+          // Preserve existing password and tlsFingerprint; only update sensitive fields if router has no password yet
+          const patch = existing.config.password
+            ? {
+                name: entry.name,
+                wanInterfaces: entry.wanInterfaces,
+                monitoredInterfaces: entry.monitoredInterfaces,
+                overviewInterfaces: entry.overviewInterfaces,
+                pollIntervalMs: entry.pollIntervalMs,
+              }
+            : {
+                ...entry,
+                password: '',
+                tlsFingerprint: existing.config.tlsFingerprint || '',
+                enabled: pauseImported ? false : entry.enabled,
+              };
+          svc = mikrotikManager.upsertRouter(entry.id, patch);
+          updatedCount += 1;
+        }
+
+        if (mikrotikConfigCollection) {
+          await mikrotikConfigCollection.updateOne(
+            { _id: svc.config.id },
+            { $set: serializeRouterConfigForDb(svc.config, existing ? null : new Date()) },
+            { upsert: true }
+          );
+        }
+      }
+
+      // Apply safe app settings if present
+      let settingsImported = false;
+      if (hasSettings && payload.settings && typeof payload.settings === 'object' && !Array.isArray(payload.settings) && typeof getAppSettings === 'function') {
+        const appSettings = getAppSettings();
+        const s = payload.settings;
+        if (s.homeCoords && typeof s.homeCoords === 'object') {
+          const lat = parseFloat(s.homeCoords.lat);
+          const lng = parseFloat(s.homeCoords.lng);
+          const label = typeof s.homeCoords.label === 'string'
+            ? s.homeCoords.label.trim().slice(0, 40)
+            : (appSettings.homeCoords?.label || 'Mi Router');
+          if (Number.isFinite(lat) && lat >= -85 && lat <= 85 && Number.isFinite(lng) && lng >= -180 && lng <= 180) {
+            appSettings.homeCoords = { lat, lng, label: label || 'Mi Router' };
+            settingsImported = true;
+          }
+        }
+        if (s.portAliases && typeof s.portAliases === 'object' && !Array.isArray(s.portAliases)) {
+          const cleanPorts = {};
+          for (const [port, name] of Object.entries(s.portAliases).slice(0, 100)) {
+            if (FORBIDDEN_KEYS.has(port)) continue;
+            const pStr = String(port).trim();
+            const pNum = parseInt(pStr, 10);
+            if (/^\d{1,5}$/.test(pStr) && pNum >= 1 && pNum <= 65535 && typeof name === 'string' && name.trim()) {
+              cleanPorts[pStr] = name.trim().slice(0, 32);
+            }
+          }
+          appSettings.portAliases = cleanPorts;
+          settingsImported = true;
+        }
+        if (s.deviceAliases && typeof s.deviceAliases === 'object' && !Array.isArray(s.deviceAliases)) {
+          const cleanDevices = { ...(appSettings.deviceAliases || {}) };
+          for (const [k, val] of Object.entries(s.deviceAliases)) {
+            if (Object.keys(cleanDevices).length >= 250 && !Object.prototype.hasOwnProperty.call(cleanDevices, k)) break;
+            if (FORBIDDEN_KEYS.has(k) || !isValidDeviceAliasKey(k)) continue;
+            if (!val || typeof val !== 'object') continue;
+            const cleanName = typeof val.name === 'string' ? val.name.trim().slice(0, 40) : '';
+            if (!cleanName) continue;
+            const cleanIcon = typeof val.icon === 'string' && ALLOWED_DEVICE_ICONS.has(val.icon.trim())
+              ? val.icon.trim()
+              : 'generic';
+            cleanDevices[k] = { name: cleanName, icon: cleanIcon };
+          }
+          appSettings.deviceAliases = cleanDevices;
+          settingsImported = true;
+        }
+        if (settingsImported && typeof saveSettingsToDisk === 'function') {
+          saveSettingsToDisk();
+        }
+      }
+
+      auditLog('config_imported', {
+        created: createdCount,
+        updated: updatedCount,
+        pauseImported,
+        settingsImported,
+      });
+
+      broadcastWs({
+        type: 'mikrotik_fleet',
+        routers: mikrotikManager.listRouters(),
+        defaultRouterId: mikrotikManager.getDefaultRouterId(),
+      });
+
+      res.json({
+        success: true,
+        imported: {
+          created: createdCount,
+          updated: updatedCount,
+          paused: pauseImported,
+          settingsImported,
+        },
+        defaultRouterId: mikrotikManager.getDefaultRouterId(),
+        routers: mikrotikManager.listRouters(),
+      });
+    } catch (err) {
+      console.error('[MikroTik] Error importando configuracion:', err.message);
+      res.status(500).json({ success: false, error: 'Error interno al importar la configuracion.' });
     }
   });
 

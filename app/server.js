@@ -617,6 +617,9 @@ function createApp(options = {}) {
     metricsArchive,
     getDeviceTrafficCollection: () => collections.deviceTraffic,
     ensure24hWindow,
+    getAppSettings: () => appSettings,
+    saveSettingsToDisk,
+    appVersion: APP_VERSION,
   }));
 
   app.use('/api', createAiRouter({

@@ -86,6 +86,7 @@
                 <span class="muted mv-text-xs" id="alertsTotalMeta">0 recientes</span>
               </div>
               <div class="alerts-popover-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnAlertsPopoverConfig" title="Configurar sonidos y eventos de alerta">⚙️</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btnAlertsMarkRead" title="Marcar todas como leídas">✓ Leídas</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btnAlertsClear" title="Vaciar historial de alertas">🗑️</button>
               </div>
@@ -125,9 +126,12 @@
             <button type="button" class="dropdown-item" id="btnTokensOpen">🔑 API Keys (Tokens)</button>
             <button type="button" class="dropdown-item" id="btnHistory">📈 Histórico General (6 meses)</button>
             <button type="button" class="dropdown-item" id="btnExportCsv">📥 Exportar Logs (CSV)</button>
+            <button type="button" class="dropdown-item" id="btnExportConfig">📤 Exportar Config (JSON)</button>
+            <button type="button" class="dropdown-item" id="btnImportConfig">📥 Importar Config (JSON)</button>
             <button type="button" class="dropdown-item" id="btnSocMode">📺 Modo NOC / TV</button>
+            <button type="button" class="dropdown-item" id="btnNocConfigOpen">🎛️ Configurar Modo NOC</button>
             <button type="button" class="dropdown-item" id="btnThemeMenu">🎨 Tema: Oscuro</button>
-            <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Activar Alertas de Sonido</button>
+            <button type="button" class="dropdown-item" id="btnToggleAlerts">🔕 Alertas y Sonidos (Off)</button>
             <div class="dropdown-divider"></div>
             <button type="button" class="dropdown-item text-danger" id="btnClearLogs">🗑️ Vaciar Panel Actual</button>
             <button type="button" class="dropdown-item text-danger" id="btnLogout">🚪 Cerrar Sesión</button>
@@ -1484,22 +1488,178 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
     </footer>
   </div>
 
+  <!-- Barra Superior de Estado en Modo NOC (indica router y pantalla activos) -->
+  <div class="noc-top-banner hidden" id="nocTopBanner" role="status" aria-live="polite" aria-label="Estado del Modo NOC">
+    <div class="noc-top-left">
+      <span class="noc-top-pill-brand">📺 MODO NOC</span>
+      <span class="noc-top-router" id="nocTopRouterBadge">🌐 Toda la flota</span>
+    </div>
+    <div class="noc-top-right">
+      <span class="noc-top-screen" id="nocTopScreenLabel">Vista General</span>
+      <span class="noc-top-countdown mono" id="nocTopCountdown">--</span>
+    </div>
+  </div>
+
   <!-- Barra Flotante Modo NOC / TV -->
   <div class="noc-floating-bar hidden" id="nocFloatingBar" role="region" aria-label="Controles de Modo NOC / TV">
     <span class="noc-bar-brand">📺 Modo NOC</span>
+    <span class="noc-bar-router" id="nocBarRouterLabel">🌐 Flota</span>
     <span class="noc-bar-tab" id="nocBarCurrentTab">Vista General</span>
-    <label class="noc-bar-rotate">
-      <span>Rotar:</span>
-      <select id="nocRotateSelect" class="time-select" aria-label="Intervalo de rotación automática NOC">
-        <option value="0">Sin rotación</option>
-        <option value="15" selected>Cada 15s</option>
-        <option value="30">Cada 30s</option>
-        <option value="60">Cada 60s</option>
-      </select>
-    </label>
+    <span class="noc-bar-timer mono" id="nocBarCountdown">--</span>
+    <div class="noc-bar-step-btns">
+      <button type="button" class="btn btn-secondary btn-sm" id="btnNocPrevStep" title="Pantalla anterior" aria-label="Pantalla anterior">◀</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnNocNextStep" title="Siguiente pantalla" aria-label="Siguiente pantalla">▶</button>
+    </div>
     <button type="button" class="btn btn-secondary btn-sm" id="btnNocTogglePause" title="Pausar o reanudar rotación">⏸ Pausar</button>
+    <button type="button" class="btn btn-secondary btn-sm" id="btnNocOpenConfig" title="Configurar pantallas, tiempos, orden y routers">⚙️ Configurar</button>
     <button type="button" class="btn btn-secondary btn-sm" id="btnNocFullscreen" title="Alternar pantalla completa del navegador">⛶ Pantalla completa</button>
     <button type="button" class="btn btn-danger btn-sm" id="btnNocExit" title="Salir del Modo NOC (Esc)">✕ Salir NOC</button>
+  </div>
+
+  <!-- Modal Configuración de Alertas y Sonidos -->
+  <div class="modal-overlay" id="alertsConfigModal" role="dialog" aria-modal="true" aria-label="Configurar Alertas y Sonidos">
+    <div class="modal-card modal-card-md">
+      <div class="modal-header">
+        <h3>🔔 Configuración de Alertas y Sonidos</h3>
+        <button type="button" class="close-btn" id="btnCloseAlertsConfig" aria-label="Cerrar configuración de alertas">&times;</button>
+      </div>
+      <div class="modal-body noc-config-body">
+        <div class="noc-cfg-section">
+          <div class="alerts-cfg-toggles">
+            <label class="alerts-cfg-main-toggle">
+              <input type="checkbox" id="alertsCfgEnabled" />
+              <span>🔊 Activar alertas de sonido</span>
+            </label>
+            <label class="alerts-cfg-main-toggle">
+              <input type="checkbox" id="alertsCfgDesktop" />
+              <span>🖥️ Notificaciones de escritorio del navegador</span>
+            </label>
+          </div>
+          <p class="muted mv-text-xs noc-cfg-help" id="alertsCfgDesktopHint">
+            Las notificaciones de escritorio te avisan aunque tengas la pestaña en segundo plano.
+          </p>
+        </div>
+
+        <div class="noc-cfg-section">
+          <span class="alerts-cfg-subtitle">Tono y volumen</span>
+          <div class="alerts-sound-row">
+            <select id="alertsCfgSound" class="form-input mv-flex-1" aria-label="Seleccionar sonido de alerta">
+              <option value="beep">🔔 Pitido clásico (880 Hz)</option>
+              <option value="double">⚡ Doble pitido (Alerta rápida)</option>
+              <option value="chime">🎵 Campana suave (Acorde)</option>
+              <option value="radar">📡 Pulso Sonar / Radar</option>
+              <option value="siren">🚨 Sirena NOC (Urgente)</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnTestAlertSound">▶ Probar sonido</button>
+          </div>
+          <div class="alerts-volume-row">
+            <label for="alertsCfgVolume" class="muted mv-text-sm">Volumen</label>
+            <input type="range" id="alertsCfgVolume" min="10" max="100" step="5" value="50" class="alerts-volume-slider" />
+            <span id="alertsCfgVolumeValue" class="mono mv-text-sm">50%</span>
+          </div>
+        </div>
+
+        <div class="noc-cfg-section">
+          <span class="alerts-cfg-subtitle">¿Qué eventos deben notificar?</span>
+          <div class="alerts-events-list" id="alertsCfgEventsList">
+            <label class="alerts-event-row">
+              <input type="checkbox" class="alerts-event-chk" data-alert-cat="routerDown" checked />
+              <div>
+                <strong>🔴 Caída de conexión con router</strong>
+                <div class="muted mv-text-xs">Cuando un MikroTik deja de responder a la API.</div>
+              </div>
+            </label>
+            <label class="alerts-event-row">
+              <input type="checkbox" class="alerts-event-chk" data-alert-cat="routerUp" />
+              <div>
+                <strong>🟢 Recuperación de router</strong>
+                <div class="muted mv-text-xs">Cuando un router vuelve a estar online tras una caída.</div>
+              </div>
+            </label>
+            <label class="alerts-event-row">
+              <input type="checkbox" class="alerts-event-chk" data-alert-cat="netwatchDown" checked />
+              <div>
+                <strong>📡 Sonda Netwatch caída (DOWN)</strong>
+                <div class="muted mv-text-xs">Cuando un host monitorizado por Netwatch deja de responder.</div>
+              </div>
+            </label>
+            <label class="alerts-event-row">
+              <input type="checkbox" class="alerts-event-chk" data-alert-cat="wanChange" checked />
+              <div>
+                <strong>🌐 Cambio de IP WAN pública</strong>
+                <div class="muted mv-text-xs">Cuando cambia la dirección IP pública detectada en un router.</div>
+              </div>
+            </label>
+            <label class="alerts-event-row">
+              <input type="checkbox" class="alerts-event-chk" data-alert-cat="criticalLog" checked />
+              <div>
+                <strong>🛡️ Eventos críticos en logs</strong>
+                <div class="muted mv-text-xs">Logs de severidad crítica (ej. intentos MGMT-DENIED o errores graves).</div>
+              </div>
+            </label>
+            <label class="alerts-event-row">
+              <input type="checkbox" class="alerts-event-chk" data-alert-cat="aiProposal" checked />
+              <div>
+                <strong>🤖 Nuevas propuestas de IA</strong>
+                <div class="muted mv-text-xs">Cuando Fase 2 genera una propuesta de acción pendiente de revisión.</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelAlertsConfig">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="btnSaveAlertsConfig">💾 Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Configuración de Modo NOC / TV -->
+  <div class="modal-overlay" id="nocConfigModal" role="dialog" aria-modal="true" aria-label="Configurar Modo NOC / TV">
+    <div class="modal-card modal-card-md">
+      <div class="modal-header">
+        <h3>🎛️ Configuración del Modo NOC / TV</h3>
+        <button type="button" class="close-btn" id="btnCloseNocConfig" aria-label="Cerrar configuración NOC">&times;</button>
+      </div>
+      <div class="modal-body noc-config-body">
+        <div class="noc-cfg-section">
+          <label class="settings-field">
+            <span>Equipos a mostrar en Modo NOC</span>
+            <select id="nocCfgRouterMode" class="form-input" aria-label="Modo de selección de routers en Modo NOC">
+              <option value="all">🌐 Todos los routers (Vista agregada de flota)</option>
+              <option value="single">🖥️ Un router específico</option>
+              <option value="cycle">🔄 Revisar cada router individualmente por pantalla</option>
+            </select>
+          </label>
+          <p class="muted mv-text-xs noc-cfg-help" id="nocCfgRouterModeHelp">
+            Muestra la vista agregada de toda la flota en cada pantalla.
+          </p>
+          <label class="settings-field hidden" id="nocCfgSingleRouterWrap">
+            <span>Router seleccionado</span>
+            <select id="nocCfgSingleRouter" class="form-input" aria-label="Router específico para Modo NOC"></select>
+          </label>
+        </div>
+
+        <div class="noc-cfg-section">
+          <div class="noc-cfg-section-head">
+            <span>Orden y tiempo por pantalla</span>
+            <label class="noc-cfg-toggle">
+              <input type="checkbox" id="nocCfgRotationEnabled" checked />
+              <span>Rotación automática</span>
+            </label>
+          </div>
+          <p class="muted mv-text-xs">Activa las pantallas que quieres mostrar, define los segundos de permanencia en cada una y ajústalas en el orden deseado.</p>
+          <div id="nocCfgScreensList" class="noc-cfg-screens-list"></div>
+        </div>
+
+        <div class="modal-footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelNocConfig">Cancelar</button>
+          <button type="button" class="btn btn-secondary" id="btnSaveNocConfig">💾 Guardar</button>
+          <button type="button" class="btn btn-primary" id="btnSaveAndStartNoc">📺 Guardar y Activar NOC</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Modal Gestionar Routers MikroTik (Multi-Router) -->
@@ -1518,6 +1678,14 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
           <div id="routersManagerList" class="routers-manager-list">
             <div class="muted mv-text-md">Sin routers configurados</div>
           </div>
+          <div class="routers-list-footer">
+            <div class="routers-backup-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnRoutersExportConfig" title="Exportar configuración de routers y ajustes (sin contraseñas ni huella TLS)">📤 Exportar</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnRoutersImportConfig" title="Importar configuración desde archivo JSON">📥 Importar</button>
+            </div>
+            <span class="routers-backup-hint">Sin contraseñas ni huella TLS</span>
+          </div>
+          <input type="file" id="configImportFileInput" accept=".json,application/json" class="hidden" aria-label="Seleccionar archivo JSON de configuración" />
         </aside>
         <div class="routers-form-col">
           <h4 id="routerFormTitle" class="router-form-title">Configurar Router</h4>

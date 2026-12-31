@@ -236,7 +236,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const dropdownMenu = document.getElementById('dropdownMenu');
   const btnGuide = document.getElementById('btnGuide');
   const btnSocMode = document.getElementById('btnSocMode');
-  const btnToggleAlerts = document.getElementById('btnToggleAlerts');
   const btnClearLogs = document.getElementById('btnClearLogs');
   const btnLogout = document.getElementById('btnLogout');
   const btnLogoutAll = document.getElementById('btnLogoutAll');
@@ -595,6 +594,7 @@ document.addEventListener('DOMContentLoaded', () => {
           if (bridge.onAiDecisionUpdated) bridge.onAiDecisionUpdated(msg.decision);
           if (msg.decision && msg.decision.status === 'pending') {
             eventBus.emit('alert:push', {
+              category: 'aiProposal',
               title: `Nueva propuesta IA: ${msg.decision.title || msg.decision.actionType || 'Acción'}`,
               message: msg.decision.summary || 'Pendiente de revisión Dry-Run o aprobación.',
               severity: msg.decision.riskLevel === 'high' ? 'critical' : 'warning',
@@ -647,8 +647,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!isLogInActiveScope(log)) return;
 
         if (log.severity === 'critical') {
-          if (alertsEnabled) playAlertBeep();
           eventBus.emit('alert:push', {
+            category: 'criticalLog',
             title: `Evento crítico (${log.topics || 'sistema'})`,
             message: log.message || log.raw || 'Evento crítico detectado en logs.',
             severity: 'critical',
@@ -2486,30 +2486,13 @@ add chain=forward in-interface-list=WAN connection-state=new action=drop log=yes
     });
   }
 
-  // Sonido de alertas (Modo NOC / Pantalla completa gestionado en ui-enhancements.js)
+  // Sonidos, alertas y Modo NOC gestionados en ui-enhancements.js
 
-  let alertsEnabled = false;
-  let audioCtx = null;
-  function playAlertBeep() {
-    try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.18);
-    } catch (e) {}
-  }
-
-  btnToggleAlerts.addEventListener('click', () => {
-    alertsEnabled = !alertsEnabled;
-    btnToggleAlerts.textContent = alertsEnabled ? '🔔 Desactivar Alertas de Sonido' : '🔕 Activar Alertas de Sonido';
-    if (alertsEnabled) playAlertBeep();
-  });
+  bridge.reloadSettings = async () => {
+    await loadSettings();
+    placeHomeMarker(getHomeCoordsArray());
+    refreshAllViews(false);
+  };
 
   initModals({
     loadSettings,

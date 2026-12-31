@@ -3226,6 +3226,8 @@ body {
   border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 10px;
   padding: 10px;
+  display: flex;
+  flex-direction: column;
 }
 
 .routers-list-header {
@@ -3243,6 +3245,39 @@ body {
   gap: 6px;
   max-height: 360px;
   overflow-y: auto;
+  flex: 1;
+}
+
+.routers-list-footer {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.routers-backup-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.routers-backup-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.router-no-pass-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
 .router-list-item {
@@ -3679,7 +3714,8 @@ body {
 
 .fleet-dashboard-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+  align-items: start;
   gap: 16px;
 }
 
@@ -3687,10 +3723,10 @@ body {
   background: rgba(15, 23, 42, 0.78);
   border: 1px solid rgba(148, 163, 184, 0.18);
   border-radius: 14px;
-  padding: 16px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -3767,6 +3803,19 @@ body {
   font-size: 0.78rem;
 }
 
+.noc-wan-sensors-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.noc-metrics-band {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+
 .noc-wan-bar {
   display: flex;
   justify-content: space-between;
@@ -3776,7 +3825,7 @@ body {
   background: rgba(0, 0, 0, 0.25);
   border: 1px solid rgba(148, 163, 184, 0.14);
   border-radius: 10px;
-  padding: 9px 12px;
+  padding: 8px 11px;
 }
 
 .noc-wan-info {
@@ -3889,47 +3938,58 @@ body {
 }
 
 .noc-ifaces-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 7px;
 }
 
 .noc-iface-row {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  min-width: 0;
 }
 
-.noc-iface-row:last-child {
-  padding-bottom: 0;
-  border-bottom: none;
+.noc-iface-row.is-down {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.06);
 }
 
-.noc-iface-top {
+.noc-iface-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  font-size: 0.8rem;
+  gap: 6px;
+  font-size: 0.78rem;
+  min-width: 0;
 }
 
 .noc-iface-name {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.noc-iface-rates {
-  font-size: 0.77rem;
-  color: #38bdf8;
-  flex-shrink: 0;
+.noc-iface-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.noc-iface-rates {
+  font-size: 0.74rem;
+  color: #38bdf8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .noc-iface-bar-track {
@@ -3957,8 +4017,23 @@ body {
 .noc-iface-totals {
   display: flex;
   justify-content: space-between;
-  font-size: 0.69rem;
+  gap: 6px;
+  font-size: 0.67rem;
   color: var(--text-muted);
+}
+
+[data-theme="light"] .noc-iface-row {
+  background: #ffffff;
+  border-color: var(--border-card);
+}
+
+[data-theme="light"] .noc-iface-row.is-down {
+  background: rgba(239, 68, 68, 0.05);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+[data-theme="light"] .noc-iface-rates {
+  color: #0284c7;
 }
 
 @media (max-width: 640px) {
@@ -5319,7 +5394,7 @@ body {
 /* --- Modo NOC / TV --- */
 body.noc-mode .app-container {
   max-width: 100%;
-  padding: 12px 18px 72px;
+  padding: 58px 18px 76px;
 }
 
 body.noc-mode .navbar,
@@ -5339,6 +5414,73 @@ body.noc-mode .kpi-value {
   font-size: 1.9rem;
 }
 
+.noc-top-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2450;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border-neon);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  font-size: 0.86rem;
+}
+
+.noc-top-left,
+.noc-top-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.noc-top-pill-brand {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--primary-cyan);
+  white-space: nowrap;
+}
+
+.noc-top-router {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 99px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: #6ee7b7;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.noc-top-router.is-fleet {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--primary-blue);
+}
+
+.noc-top-screen {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.noc-top-countdown {
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
 .noc-floating-bar {
   position: fixed;
   bottom: 16px;
@@ -5347,8 +5489,10 @@ body.noc-mode .kpi-value {
   z-index: 2500;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 24px);
   padding: 8px 14px;
   background: rgba(15, 23, 42, 0.94);
   backdrop-filter: blur(12px);
@@ -5364,6 +5508,15 @@ body.noc-mode .kpi-value {
   white-space: nowrap;
 }
 
+.noc-bar-router {
+  padding: 2px 10px;
+  border-radius: 99px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .noc-bar-tab {
   padding: 2px 10px;
   border-radius: 99px;
@@ -5373,11 +5526,195 @@ body.noc-mode .kpi-value {
   white-space: nowrap;
 }
 
-.noc-bar-rotate {
+.noc-bar-timer {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.noc-bar-step-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Modal Configuracion Modo NOC */
+.noc-config-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.noc-cfg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.noc-cfg-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+.noc-cfg-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 500;
   color: var(--text-muted);
+  cursor: pointer;
+}
+
+.noc-cfg-help {
+  margin: 0;
+}
+
+.noc-cfg-screens-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.noc-cfg-screen-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.noc-cfg-screen-row.is-disabled {
+  opacity: 0.55;
+}
+
+.noc-cfg-screen-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.noc-cfg-screen-label {
+  font-weight: 500;
+  font-size: 0.86rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.noc-cfg-screen-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.noc-cfg-sec-input {
+  width: 68px;
+  padding: 4px 6px;
+  text-align: right;
+  font-size: 0.82rem;
+}
+
+.noc-cfg-sec-unit {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+.noc-cfg-move-btn {
+  padding: 3px 7px;
+  min-width: 28px;
+}
+
+[data-theme="light"] .noc-top-banner,
+[data-theme="light"] .noc-floating-bar {
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+[data-theme="light"] .noc-top-router,
+[data-theme="light"] .noc-bar-router {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+[data-theme="light"] .noc-cfg-screen-row {
+  background: rgba(15, 23, 42, 0.03);
+}
+
+/* Modal Configuracion de Alertas y Sonidos */
+.alerts-cfg-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alerts-cfg-main-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.alerts-cfg-subtitle {
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.alerts-sound-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.alerts-volume-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.alerts-volume-slider {
+  flex: 1;
+  accent-color: var(--primary-cyan);
+}
+
+.alerts-events-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alerts-event-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.alerts-event-row input[type="checkbox"] {
+  margin-top: 3px;
+}
+
+[data-theme="light"] .alerts-event-row {
+  background: rgba(15, 23, 42, 0.03);
 }
 
 /* --- Flota: Etiquetas/Sedes, Mini-Sparklines y Frescura del dato --- */

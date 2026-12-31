@@ -393,3 +393,198 @@ test('mikrotik-routes GET /api/mikrotik/archive valida rangos, fusiona bloques y
   assert.equal(statsJson.points.every((p) => p.wanIp === null && p.wanIps.length === 0), true);
   assert.ok(BUCKET_MS === 900000);
 });
+
+test('exportar e importar configuracion guarda todo excepto password y tlsFingerprint', async (t) => {
+  const { ctx, baseUrl, cookiePair } = await setupServer(t);
+
+  // Configurar 2 routers con password y huella TLS
+  const secretPass1 = 'MiPasswordSuperSecreta1!';
+  const secretFp1 = 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99';
+  const secretPass2 = 'OtraClaveSecreta2!';
+  const secretFp2 = '11:22:33:44:55:66:77:88:99:00:AA:BB:CC:DD:EE:FF:11:22:33:44:55:66:77:88:99:00:AA:BB:CC:DD:EE:FF';
+
+  ctx.mikrotikManager.upsertRouter('default', {
+    name: 'Oficina Central',
+    host: '192.168.88.1',
+    port: 8729,
+    user: 'mikrovigia',
+    password: secretPass1,
+    useTls: true,
+    tlsVerifyMode: 'tofu',
+    tlsFingerprint: secretFp1,
+    tlsCaCert: '-----BEGIN CERTIFICATE-----\nFAKECA\n-----END CERTIFICATE-----',
+    wanInterfaces: ['ether1', 'pppoe-out1'],
+    monitoredInterfaces: ['ether1', 'bridge-lan'],
+    overviewInterfaces: ['ether1', 'wg0'],
+    pollIntervalMs: 10000,
+    enabled: false,
+  });
+
+  ctx.mikrotikManager.upsertRouter('r_sucursal', {
+    name: 'Sucursal Sur',
+    host: '10.10.0.1',
+    port: 8728,
+    user: 'ops-read',
+    password: secretPass2,
+    useTls: false,
+    tlsVerifyMode: 'pin',
+    tlsFingerprint: secretFp2,
+    wanInterfaces: ['sfp1'],
+    monitoredInterfaces: [],
+    overviewInterfaces: ['sfp1'],
+    pollIntervalMs: 5000,
+    enabled: false,
+  });
+
+  // Guardar ajustes (homeCoords, portAliases, deviceAliases)
+  await fetch(`${baseUrl}/api/settings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({
+      homeCoords: { lat: 41.3851, lng: 2.1734, label: 'Sede BCN' },
+      portAliases: { '8291': 'WinBox', '51820': 'WireGuard' },
+    }),
+  });
+  await fetch(`${baseUrl}/api/devices/alias`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({ routerId: 'default', key: '192.168.88.10', name: 'Servidor NAS', icon: 'server' }),
+  });
+
+  // Sin sesion debe devolver 401
+  const unauthExport = await fetch(`${baseUrl}/api/mikrotik/config/export`);
+  assert.equal(unauthExport.status, 401);
+
+  // Exportar con sesion admin
+  const exportRes = await fetch(`${baseUrl}/api/mikrotik/config/export`, {
+    headers: { Cookie: cookiePair },
+  });
+  assert.equal(exportRes.status, 200);
+  const exportJson = await exportRes.json();
+  assert.equal(exportJson.success, true);
+  assert.equal(exportJson.config.format, 'mikrovigia-config');
+  assert.equal(exportJson.config.schemaVersion, 1);
+  assert.deepEqual(exportJson.config.redactedFields, ['password', 'tlsFingerprint']);
+  assert.equal(exportJson.config.routers.length, 2);
+
+  // Verificar que ni password ni tlsFingerprint aparecen en el JSON exportado
+  const rawExportStr = JSON.stringify(exportJson);
+  assert.equal(rawExportStr.includes(secretPass1), false);
+  assert.equal(rawExportStr.includes(secretPass2), false);
+  assert.equal(rawExportStr.includes(secretFp1), false);
+  assert.equal(rawExportStr.includes(secretFp2), false);
+
+  const expDefault = exportJson.config.routers.find((r) => r.id === 'default');
+  assert.ok(expDefault);
+  assert.equal('password' in expDefault, false);
+  assert.equal('tlsFingerprint' in expDefault, false);
+  assert.equal(expDefault.name, 'Oficina Central');
+  assert.equal(expDefault.host, '192.168.88.1');
+  assert.equal(expDefault.port, 8729);
+  assert.equal(expDefault.user, 'mikrovigia');
+  assert.equal(expDefault.useTls, true);
+  assert.equal(expDefault.tlsVerifyMode, 'tofu');
+  assert.match(expDefault.tlsCaCert, /FAKECA/);
+  assert.deepEqual(expDefault.wanInterfaces, ['ether1', 'pppoe-out1']);
+  assert.deepEqual(expDefault.monitoredInterfaces, ['ether1', 'bridge-lan']);
+  assert.deepEqual(expDefault.overviewInterfaces, ['ether1', 'wg0']);
+  assert.equal(expDefault.pollIntervalMs, 10000);
+
+  // Ajustes exportados sin secretos de IA
+  assert.equal(exportJson.config.settings.homeCoords.label, 'Sede BCN');
+  assert.equal(exportJson.config.settings.portAliases['8291'], 'WinBox');
+  assert.equal(exportJson.config.settings.deviceAliases['default::192.168.88.10'].name, 'Servidor NAS');
+  assert.equal('ai' in exportJson.config.settings, false);
+
+  // Importar en una instancia limpia (simula redespliegue)
+  const fresh = await setupServer(t);
+  const tamperedConfig = {
+    ...exportJson.config,
+    routers: exportJson.config.routers.map((r) => ({
+      ...r,
+      enabled: true,
+      password: 'should-be-ignored',
+      tlsFingerprint: secretFp1,
+    })),
+  };
+
+  const importRes = await fetch(`${fresh.baseUrl}/api/mikrotik/config/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: fresh.cookiePair, Origin: fresh.baseUrl },
+    body: JSON.stringify({ config: tamperedConfig }),
+  });
+  assert.equal(importRes.status, 200);
+  const importJson = await importRes.json();
+  assert.equal(importJson.success, true);
+  assert.equal(importJson.imported.created, 2);
+  assert.equal(importJson.imported.updated, 0);
+  assert.equal(importJson.imported.paused, true);
+  assert.equal(importJson.imported.settingsImported, true);
+
+  // Comprobar routers restaurados en instancia nueva: sin password, sin huella TLS y pausados
+  const svc1 = fresh.ctx.mikrotikManager.services.get('default');
+  assert.ok(svc1);
+  assert.equal(svc1.config.name, 'Oficina Central');
+  assert.equal(svc1.config.host, '192.168.88.1');
+  assert.equal(svc1.config.password, '');
+  assert.equal(svc1.config.tlsFingerprint, '');
+  assert.equal(svc1.config.enabled, false);
+  assert.deepEqual(svc1.config.overviewInterfaces, ['ether1', 'wg0']);
+
+  const svc2 = fresh.ctx.mikrotikManager.services.get('r_sucursal');
+  assert.ok(svc2);
+  assert.equal(svc2.config.name, 'Sucursal Sur');
+  assert.equal(svc2.config.host, '10.10.0.1');
+  assert.equal(svc2.config.port, 8728);
+  assert.equal(svc2.config.useTls, false);
+  assert.equal(svc2.config.password, '');
+  assert.equal(svc2.config.tlsFingerprint, '');
+  assert.equal(svc2.config.enabled, false);
+
+  // Comprobar ajustes restaurados en instancia nueva
+  const settingsRes = await fetch(`${fresh.baseUrl}/api/settings`, {
+    headers: { Cookie: fresh.cookiePair },
+  });
+  const settingsJson = await settingsRes.json();
+  assert.equal(settingsJson.settings.homeCoords.label, 'Sede BCN');
+  assert.equal(settingsJson.settings.portAliases['8291'], 'WinBox');
+  assert.equal(settingsJson.settings.deviceAliases['default::192.168.88.10'].name, 'Servidor NAS');
+
+  // Re-importar sobre un router existente con password preserva password y huella TLS
+  const reimportRes = await fetch(`${baseUrl}/api/mikrotik/config/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookiePair, Origin: baseUrl },
+    body: JSON.stringify({
+      config: {
+        routers: [{
+          id: 'default',
+          name: 'Oficina Renombrada',
+          host: '192.168.88.1',
+          port: 8729,
+          useTls: true,
+          wanInterfaces: ['ether1'],
+        }],
+      },
+    }),
+  });
+  assert.equal(reimportRes.status, 200);
+  const origSvc = ctx.mikrotikManager.services.get('default');
+  assert.equal(origSvc.config.name, 'Oficina Renombrada');
+  assert.equal(origSvc.config.password, secretPass1);
+  assert.equal(origSvc.config.tlsFingerprint, secretFp1);
+
+  // Validacion 400 para payload vacio o router invalido
+  const emptyImport = await fetch(`${fresh.baseUrl}/api/mikrotik/config/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: fresh.cookiePair, Origin: fresh.baseUrl },
+    body: JSON.stringify({}),
+  });
+  assert.equal(emptyImport.status, 400);
+
+  const badIdImport = await fetch(`${fresh.baseUrl}/api/mikrotik/config/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: fresh.cookiePair, Origin: fresh.baseUrl },
+    body: JSON.stringify({ routers: [{ id: 'all', host: '192.168.88.1' }] }),
+  });
+  assert.equal(badIdImport.status, 400);
+});

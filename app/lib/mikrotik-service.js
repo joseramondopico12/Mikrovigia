@@ -38,7 +38,7 @@ class MikroTikService {
           ? normalizeInterfaceList(initialConfig.monitoredInterfaces)
           : [],
         overviewInterfaces: initialConfig.overviewInterfaces !== undefined
-          ? normalizeInterfaceList(initialConfig.overviewInterfaces).slice(0, 20)
+          ? normalizeInterfaceList(initialConfig.overviewInterfaces).slice(0, 50)
           : [],
         pollIntervalMs: Math.max(1000, Number(initialConfig.pollIntervalMs) || 5000),
         enabled: initialConfig.enabled !== false,
@@ -386,7 +386,7 @@ class MikroTikService {
       }
     }
     if (newCfg.overviewInterfaces !== undefined) {
-      this.config.overviewInterfaces = normalizeInterfaceList(newCfg.overviewInterfaces).slice(0, 20);
+      this.config.overviewInterfaces = normalizeInterfaceList(newCfg.overviewInterfaces).slice(0, 50);
     }
     if (newCfg.pollIntervalMs !== undefined) {
       this.config.pollIntervalMs = Math.max(1000, Number(newCfg.pollIntervalMs) || 5000);
