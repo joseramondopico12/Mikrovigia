@@ -29,8 +29,9 @@ const NOC_ALL_TABS = [
   { id: 'overview', label: '🌐 Resumen & Radar', defaultEnabled: true, defaultSeconds: 15 },
   { id: 'traffic', label: '📡 Tráfico & Interfaces', defaultEnabled: true, defaultSeconds: 15 },
   { id: 'devices', label: '💻 Equipos de la Red', defaultEnabled: false, defaultSeconds: 15 },
-  { id: 'logs', label: '📜 Logs & Sistema', defaultEnabled: false, defaultSeconds: 12 },
+  { id: 'logs', label: '📜 Logs', defaultEnabled: false, defaultSeconds: 12 },
   { id: 'ai', label: '🤖 Informes IA', defaultEnabled: false, defaultSeconds: 15 },
+  { id: 'local-system', label: '🖥️ Sistema Local', defaultEnabled: false, defaultSeconds: 15, isFleetOnly: true },
 ];
 
 const NOC_ROUTER_MODE_HELP = {
@@ -707,46 +708,40 @@ function initNocMode() {
     const routers = typeof bridge.getRoutersList === 'function' ? (bridge.getRoutersList() || []) : [];
 
     if (cfg.routerMode === 'cycle' && routers.length > 0) {
-      const fleetTab = tabsToUse.find((t) => t.id === 'fleet') || null;
-      const perRouterTabs = tabsToUse.filter((t) => t.id !== 'fleet');
-      const fleetFirst = fleetTab && tabsToUse[0].id === 'fleet';
+      const isGlobalTab = (tabId) => Boolean(getTabMeta(tabId).isFleetOnly);
+      const globalLabel = (tabId) => (tabId === 'local-system' ? 'Servidor MikroVigia' : `Toda la flota (${routers.length} equipos)`);
+      const perRouterTabs = tabsToUse.filter((t) => !isGlobalTab(t.id));
       const steps = [];
+      let insertedPerRouter = false;
 
-      if (fleetFirst) {
-        steps.push({
-          tabId: 'fleet',
-          seconds: fleetTab.seconds,
-          routerId: null,
-          scopeType: 'fleet',
-          routerLabel: `Toda la flota (${routers.length} equipos)`,
-        });
-      }
-
-      routers.forEach((r, idx) => {
-        const name = r.displayName || r.name || r.host || r.id;
-        perRouterTabs.forEach((t) => {
+      for (const t of tabsToUse) {
+        if (isGlobalTab(t.id)) {
           steps.push({
             tabId: t.id,
             seconds: t.seconds,
-            routerId: r.id,
-            scopeType: 'cycle',
-            routerLabel: name,
-            routerHost: r.host || '',
-            routerStatus: r.status || '',
-            routerPos: idx + 1,
-            routerTotal: routers.length,
+            routerId: null,
+            scopeType: 'fleet',
+            routerLabel: globalLabel(t.id),
           });
-        });
-      });
-
-      if (fleetTab && !fleetFirst) {
-        steps.push({
-          tabId: 'fleet',
-          seconds: fleetTab.seconds,
-          routerId: null,
-          scopeType: 'fleet',
-          routerLabel: `Toda la flota (${routers.length} equipos)`,
-        });
+        } else if (!insertedPerRouter) {
+          insertedPerRouter = true;
+          routers.forEach((r, idx) => {
+            const name = r.displayName || r.name || r.host || r.id;
+            perRouterTabs.forEach((rt) => {
+              steps.push({
+                tabId: rt.id,
+                seconds: rt.seconds,
+                routerId: r.id,
+                scopeType: 'cycle',
+                routerLabel: name,
+                routerHost: r.host || '',
+                routerStatus: r.status || '',
+                routerPos: idx + 1,
+                routerTotal: routers.length,
+              });
+            });
+          });
+        }
       }
 
       return steps.length > 0

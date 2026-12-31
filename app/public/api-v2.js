@@ -1124,6 +1124,53 @@ export function initApiV2() {
     if (elHost) elHost.textContent = `${vm.hostname || ''} · ${vm.platform || ''}`;
   }
 
+  function renderLocalHealth(health) {
+    if (!health) return;
+    const elOverall = document.getElementById('localHealthOverall');
+    const elMongo = document.getElementById('localHealthMongo');
+    const elPollers = document.getElementById('localHealthPollers');
+    const elPollersSub = document.getElementById('localHealthPollersSub');
+    const elInteg = document.getElementById('localHealthIntegrations');
+    const elIntegSub = document.getElementById('localHealthIntegrationsSub');
+    const elProcUp = document.getElementById('localHealthProcessUptime');
+
+    if (elOverall) {
+      const ok = health.status === 'ok';
+      elOverall.textContent = ok ? 'SALUDABLE' : 'DEGRADADO';
+      elOverall.className = `tel-status-pill ${ok ? 'up' : 'down'}`;
+    }
+    if (elMongo) {
+      elMongo.textContent = health.mongo?.connected ? '🟢 Conectado' : '🔴 Sin conexión';
+    }
+    if (elPollers && health.pollers) {
+      elPollers.textContent = `${health.pollers.connected || 0} / ${health.pollers.total || 0}`;
+    }
+    if (elPollersSub && health.pollers) {
+      elPollersSub.textContent = `${health.pollers.enabled || 0} activos · ${health.pollers.error || 0} con error`;
+    }
+    if (elInteg) {
+      const wh = health.webhooks?.enabled ? 'Webhook ON' : 'Webhook OFF';
+      const ai = health.ai?.enabled ? 'IA ON' : 'IA OFF';
+      elInteg.textContent = `${wh} · ${ai}`;
+    }
+    if (elIntegSub) {
+      const sched = health.ai?.schedule && health.ai.schedule !== 'off' ? `Informes IA: ${health.ai.schedule}` : 'Informes IA manuales';
+      elIntegSub.textContent = sched;
+    }
+    if (elProcUp) {
+      elProcUp.textContent = formatUptime(health.uptimeSec);
+    }
+  }
+
+  async function refreshLocalSystemMetrics() {
+    const [vm, health] = await Promise.all([
+      apiFetch('/api/vm/metrics').catch(() => null),
+      apiFetch('/api/health/deep').catch(() => null),
+    ]);
+    renderVmMetrics(vm);
+    renderLocalHealth(health);
+  }
+
   async function loadRouters() {
     try {
       const data = await apiFetch('/api/mikrotik/routers');
@@ -1148,12 +1195,14 @@ export function initApiV2() {
   async function refreshSnapshot() {
     try {
       const rid = getActiveRouterId();
-      const [snap, vm] = await Promise.all([
+      const [snap, vm, health] = await Promise.all([
         apiFetch(`/api/mikrotik/snapshot?routerId=${encodeURIComponent(rid)}`),
         apiFetch('/api/vm/metrics').catch(() => null),
+        apiFetch('/api/health/deep').catch(() => null),
       ]);
       renderSnapshot(snap);
       renderVmMetrics(vm);
+      renderLocalHealth(health);
     } catch (err) {
       showToast(`Error actualizando snapshot: ${err.message}`, 'error');
     }
@@ -1574,6 +1623,9 @@ export function initApiV2() {
 
     document.getElementById('btnFleetTabRefresh')?.addEventListener('click', () => {
       loadRouters().then(refreshSnapshot);
+    });
+    document.getElementById('btnLocalSystemRefresh')?.addEventListener('click', () => {
+      refreshLocalSystemMetrics();
     });
     document.getElementById('btnFleetTabAddRouter')?.addEventListener('click', () => openApiConfigModal('__new__'));
 
@@ -2065,7 +2117,7 @@ export function initApiV2() {
       if (!apiV2Started) {
         apiV2Started = true;
         apiV2Timer = setInterval(() => {
-          apiFetch('/api/vm/metrics').then(renderVmMetrics).catch(() => {});
+          refreshLocalSystemMetrics().catch(() => {});
           if (Date.now() - lastWsSnapshotAt > 25000) {
             refreshSnapshot();
           }

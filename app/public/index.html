@@ -164,13 +164,17 @@
       </button>
       <button type="button" class="main-tab" data-tab="logs" role="tab" aria-selected="false">
         <span class="tab-icon">📜</span>
-        <span>Logs &amp; Sistema</span>
+        <span>Logs</span>
         <span class="tab-badge" id="tabBadgeLogs">0</span>
       </button>
       <button type="button" class="main-tab" data-tab="ai" role="tab" aria-selected="false">
         <span class="tab-icon">🤖</span>
         <span>Informes IA</span>
         <span class="tab-badge" id="tabBadgeAi">0</span>
+      </button>
+      <button type="button" class="main-tab" data-tab="local-system" role="tab" aria-selected="false">
+        <span class="tab-icon">🖥️</span>
+        <span>Sistema Local</span>
       </button>
     </nav>
 
@@ -1042,42 +1046,9 @@
     </section>
 
     <!-- =================================================================== -->
-    <!-- PESTANA 4: LOGS & SISTEMA (API /log/print + ESTADO VM)              -->
+    <!-- PESTANA 4: LOGS (API /log/print)                                    -->
     <!-- =================================================================== -->
     <section class="tab-panel" id="panel-logs" data-tab-panel="logs">
-      <!-- Estado de la VM / Host -->
-      <details class="telemetry-collapsible" id="vmStatusCard">
-        <summary class="telemetry-summary">
-          <span class="telemetry-summary-title">
-            <span class="telemetry-chevron" aria-hidden="true">▾</span>
-            <span>💻 Estado del Servidor / Contenedor MikroVigia</span>
-          </span>
-          <span class="telemetry-summary-hint">CPU, Memoria RAM, Disco y Uptime del host</span>
-        </summary>
-        <div class="kpi-grid mv-p-12-16">
-          <div class="kpi-card">
-            <div class="kpi-label">CPU de la VM</div>
-            <div class="kpi-value" id="vmCpuUsage">0%</div>
-            <div class="kpi-sub" id="vmCpuMeta">-- núcleos · Load: --</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Memoria RAM</div>
-            <div class="kpi-value" id="vmRamUsage">0%</div>
-            <div class="kpi-sub" id="vmRamMeta">-- / --</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Disco (/)</div>
-            <div class="kpi-value" id="vmDiskUsage">0%</div>
-            <div class="kpi-sub" id="vmDiskMeta">-- / --</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Sistema &amp; Uptime</div>
-            <div class="kpi-value" id="vmUptime">--</div>
-            <div class="kpi-sub" id="vmHostMeta">--</div>
-          </div>
-        </div>
-      </details>
-
       <!-- Graficas rapidas de actividad -->
       <section class="analytics-row">
         <div class="chart-card">
@@ -1478,6 +1449,73 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
 
           <div class="panel-card ai-detail-card" id="aiDecisionDetail">
             <div class="empty-placeholder">Selecciona una propuesta para revisar el diagnóstico, los guardrails anti-lockout, simular en Dry-Run, aprobar o rechazar.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PESTANA 7: SISTEMA LOCAL (SERVIDOR / CONTENEDOR MIKROVIGIA)         -->
+    <!-- =================================================================== -->
+    <section class="tab-panel" id="panel-local-system" data-tab-panel="local-system">
+      <div class="section-intro-bar">
+        <div>
+          <h2>🖥️ Sistema Local (Servidor / Contenedor MikroVigia)</h2>
+          <p>Supervisa los recursos del host o contenedor donde corre MikroVigia (CPU, memoria RAM, disco y uptime) junto al estado interno de los servicios.</p>
+        </div>
+        <div class="fleet-toolbar-actions">
+          <button type="button" class="btn btn-secondary" id="btnLocalSystemRefresh">🔄 Actualizar</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid" id="vmStatusCard">
+        <div class="kpi-card">
+          <div class="kpi-label">CPU del Servidor / VM</div>
+          <div class="kpi-value" id="vmCpuUsage">0%</div>
+          <div class="kpi-sub" id="vmCpuMeta">-- núcleos · Load: --</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Memoria RAM</div>
+          <div class="kpi-value" id="vmRamUsage">0%</div>
+          <div class="kpi-sub" id="vmRamMeta">-- / --</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Disco (/)</div>
+          <div class="kpi-value" id="vmDiskUsage">0%</div>
+          <div class="kpi-sub" id="vmDiskMeta">-- / --</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Sistema &amp; Uptime</div>
+          <div class="kpi-value" id="vmUptime">--</div>
+          <div class="kpi-sub" id="vmHostMeta">--</div>
+        </div>
+      </div>
+
+      <div class="panel-card mv-mt-14">
+        <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
+          <h3 class="mv-m-0">🩺 Estado de Servicios Internos</h3>
+          <span class="tel-status-pill unknown" id="localHealthOverall">--</span>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Base de Datos (MongoDB)</div>
+            <div class="kpi-value" id="localHealthMongo">--</div>
+            <div class="kpi-sub" id="localHealthMongoSub">Retención logs: 90 días</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Pollers MikroTik</div>
+            <div class="kpi-value" id="localHealthPollers">--</div>
+            <div class="kpi-sub" id="localHealthPollersSub">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Webhooks &amp; Motor IA</div>
+            <div class="kpi-value" id="localHealthIntegrations">--</div>
+            <div class="kpi-sub" id="localHealthIntegrationsSub">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Proceso MikroVigia</div>
+            <div class="kpi-value" id="localHealthProcessUptime">--</div>
+            <div class="kpi-sub">Tiempo activo del contenedor</div>
           </div>
         </div>
       </div>
