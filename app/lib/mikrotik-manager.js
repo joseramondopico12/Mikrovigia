@@ -246,6 +246,7 @@ class MikroTikManager {
       wanRxBps,
       wanTxBps,
       health: Array.isArray(state.health) ? state.health.slice(0, 12) : [],
+      monitoredInterfaces: Array.isArray(cfg.monitoredInterfaces) ? cfg.monitoredInterfaces : [],
       overviewInterfaces: Array.isArray(cfg.overviewInterfaces) ? cfg.overviewInterfaces : [],
       interfaces: ifaces.map((i) => ({
         name: i.name,

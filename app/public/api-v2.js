@@ -286,7 +286,9 @@ export function initApiV2() {
 
   function resolveCardInterfaces(router) {
     const allIfaces = Array.isArray(router?.interfaces) ? router.interfaces : [];
-    const selectedNames = Array.isArray(router?.overviewInterfaces) ? router.overviewInterfaces : [];
+    const selectedNames = Array.isArray(router?.overviewInterfaces) && router.overviewInterfaces.length > 0
+      ? router.overviewInterfaces
+      : (Array.isArray(router?.monitoredInterfaces) ? router.monitoredInterfaces : []);
     if (selectedNames.length > 0) {
       const byName = new Map(allIfaces.map((i) => [i.name, i]));
       const chosen = [];
@@ -1533,7 +1535,10 @@ export function initApiV2() {
       if (fleetIfacesSearch) fleetIfacesSearch.value = '';
 
       const ifaces = Array.isArray(router.interfaces) ? router.interfaces : [];
-      const selectedSet = new Set(Array.isArray(router.overviewInterfaces) ? router.overviewInterfaces : []);
+      const activeSelected = Array.isArray(router.overviewInterfaces) && router.overviewInterfaces.length > 0
+        ? router.overviewInterfaces
+        : (Array.isArray(router.monitoredInterfaces) ? router.monitoredInterfaces : []);
+      const selectedSet = new Set(activeSelected);
       if (ifaces.length === 0) {
         fleetIfacesChecklist.innerHTML = '<div class="muted">Este router aún no ha reportado interfaces. Espera al siguiente ciclo de polling.</div>';
       } else {
@@ -1596,18 +1601,30 @@ export function initApiV2() {
       try {
         await apiFetch('/api/mikrotik/config', {
           method: 'POST',
-          body: JSON.stringify({ routerId: fleetModalRouterId, overviewInterfaces: selected }),
+          body: JSON.stringify({
+            routerId: fleetModalRouterId,
+            overviewInterfaces: selected,
+            monitoredInterfaces: selected,
+          }),
         });
         const idx = routersList.findIndex((r) => r.id === fleetModalRouterId);
         if (idx !== -1) {
-          routersList[idx] = { ...routersList[idx], overviewInterfaces: selected };
+          routersList[idx] = {
+            ...routersList[idx],
+            overviewInterfaces: selected,
+            monitoredInterfaces: selected,
+          };
+        }
+        if (fleetModalRouterId === getActiveRouterId()) {
+          currentMonitoredInterfaces = selected;
+          refreshSnapshot();
         }
         renderFleetOverviewTab();
         fleetIfacesModal?.classList.remove('active');
         showToast(
           selected.length
-            ? `Mostrando ${selected.length} interfaz(ces) en Vista General.`
-            : 'Vista General en modo automático para este router.',
+            ? `Guardadas ${selected.length} interfaz(ces) en Vista General y Tráfico.`
+            : 'Interfaces en modo automático (todas) en Vista General y Tráfico.',
           'success'
         );
       } catch (err) {
@@ -2045,13 +2062,26 @@ export function initApiV2() {
       try {
         await apiFetch('/api/mikrotik/config', {
           method: 'POST',
-          body: JSON.stringify({ routerId: rid, monitoredInterfaces: selected }),
+          body: JSON.stringify({
+            routerId: rid,
+            monitoredInterfaces: selected,
+            overviewInterfaces: selected,
+          }),
         });
         currentMonitoredInterfaces = selected;
+        const idx = routersList.findIndex((r) => r.id === rid);
+        if (idx !== -1) {
+          routersList[idx] = {
+            ...routersList[idx],
+            monitoredInterfaces: selected,
+            overviewInterfaces: selected,
+          };
+          renderFleetOverviewTab();
+        }
         if (feedbackEl) {
           feedbackEl.textContent = selected.length
-            ? `✅ Guardado: monitorizando ${selected.length} interfaz(ces).`
-            : '✅ Guardado: sin filtro (monitorizando todas las interfaces).';
+            ? `✅ Guardado: ${selected.length} interfaz(ces) sincronizadas en Tráfico y Vista General.`
+            : '✅ Guardado: sin filtro (todas las interfaces en Tráfico y Vista General).';
         }
         await refreshSnapshot();
         setTimeout(() => {
