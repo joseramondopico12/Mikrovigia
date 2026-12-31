@@ -16,6 +16,7 @@ function createEmptySnapshot(routerId = 'default', routerName = 'Sin configurar'
     system: null,
     health: [],
     wanIp: null,
+    wanIps: [],
     wanIpHistory: [],
     netwatch: [],
     wireguardPeers: [],
@@ -240,6 +241,7 @@ class MikroTikManager {
       diskUsedBytes,
       diskTotalBytes: totalDisk,
       wanIp: state.wanIp || null,
+      wanIps: Array.isArray(state.wanIps) ? state.wanIps : [],
       wanChangesCount: Array.isArray(state.wanIpHistory) ? state.wanIpHistory.length : 0,
       wanRxBps,
       wanTxBps,
@@ -475,6 +477,7 @@ class MikroTikManager {
     let freeDisk = 0;
 
     const wanIps = [];
+    const wanIpEntries = [];
     const wanIpHistory = [];
     const netwatch = [];
     const wireguardPeers = [];
@@ -518,7 +521,12 @@ class MikroTikManager {
         freeDisk += Number(snap.system['free-hdd-space']) || 0;
       }
 
-      if (snap.wanIp) wanIps.push(`${rname}: ${snap.wanIp}`);
+      if (Array.isArray(snap.wanIps) && snap.wanIps.length > 0) {
+        wanIps.push(`${rname}: ${snap.wanIps.map((w) => w.ip).join(', ')}`);
+        wanIpEntries.push(...tagItems(snap.wanIps, rid, rname));
+      } else if (snap.wanIp) {
+        wanIps.push(`${rname}: ${snap.wanIp}`);
+      }
       wanIpHistory.push(...tagItems(snap.wanIpHistory, rid, rname));
       netwatch.push(...tagItems(snap.netwatch, rid, rname));
       wireguardPeers.push(...tagItems(snap.wireguardPeers, rid, rname));
@@ -580,6 +588,7 @@ class MikroTikManager {
       system,
       health: health.slice(0, 40),
       wanIp: wanIps.length ? wanIps.join(' · ') : null,
+      wanIps: wanIpEntries.slice(0, 32),
       wanIpHistory: wanIpHistory.slice(0, 30),
       netwatch,
       wireguardPeers,

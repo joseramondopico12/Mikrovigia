@@ -48,6 +48,14 @@ function buildRouterProtectedIps(context = {}) {
   if (wanIp && parseIpv4Octets(wanIp)) {
     protectedSet.add(wanIp);
   }
+  if (Array.isArray(context.snapshot?.wanIps)) {
+    for (const entry of context.snapshot.wanIps) {
+      const ip = String(entry?.ip || '').trim();
+      if (ip && parseIpv4Octets(ip)) {
+        protectedSet.add(ip);
+      }
+    }
+  }
   return protectedSet;
 }
 

@@ -275,3 +275,30 @@ test('_computeTrafficDeltas evita inflado por colisiones de clave, microcortes y
 
   svc.stopPolling();
 });
+
+test('_extractWanIps detecta multiples IPs publicas y prioriza interfaces WAN activas', () => {
+  const svc = new MikroTikService({
+    id: 'multi-wan',
+    host: '',
+    enabled: false,
+    wanInterfaces: ['ether1', 'pppoe-out1'],
+  });
+
+  const result = svc._extractWanIps([
+    { address: '192.168.88.1/24', interface: 'bridge-lan', disabled: 'false' },
+    { address: '217.125.59.19/32', interface: 'ether2', disabled: 'false' },
+    { address: '80.24.233.126/30', interface: 'ether1', disabled: 'false' },
+    { address: '80.24.233.127/30', interface: 'ether1', disabled: 'false' },
+    { address: '198.51.100.5/24', interface: 'ether3', disabled: 'true' },
+    { address: '80.24.233.126/30', interface: 'ether1', disabled: 'false' },
+  ]);
+
+  assert.equal(result.length, 3);
+  assert.deepEqual(result.map((r) => ({ ip: r.ip, iface: r.interface })), [
+    { ip: '80.24.233.126', iface: 'ether1' },
+    { ip: '80.24.233.127', iface: 'ether1' },
+    { ip: '217.125.59.19', iface: 'ether2' },
+  ]);
+
+  svc.stopPolling();
+});

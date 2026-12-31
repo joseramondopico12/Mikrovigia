@@ -189,7 +189,31 @@ export function initApiV2() {
         });
       }
 
-      if (prev.wanIp && router.wanIp && prev.wanIp !== router.wanIp) {
+      const prevByIface = prev.wanIpsByIface || {};
+      const nextList = Array.isArray(router.wanIps) ? router.wanIps : [];
+      if (nextList.length > 0) {
+        const grouped = new Map();
+        for (const w of nextList) {
+          const ik = w.interface || 'WAN';
+          if (!grouped.has(ik)) grouped.set(ik, []);
+          grouped.get(ik).push(w.ip);
+        }
+        for (const [ik, ips] of grouped.entries()) {
+          const oldIp = prevByIface[ik];
+          if (oldIp && ips[0] && !ips.includes(oldIp)) {
+            eventBus.emit('alert:push', {
+              category: 'wanChange',
+              title: `Cambio de IP WAN (${ik})`,
+              message: `${oldIp} → ${ips[0]}`,
+              severity: 'warning',
+              routerId: router.id,
+              routerName: router.displayName || router.id,
+              tab: 'overview',
+              dedupeKey: `wan-change:${router.id}:${ik}:${ips[0]}`,
+            });
+          }
+        }
+      } else if (prev.wanIp && router.wanIp && prev.wanIp !== router.wanIp) {
         eventBus.emit('alert:push', {
           category: 'wanChange',
           title: `Cambio de IP WAN`,
@@ -218,9 +242,17 @@ export function initApiV2() {
       }
     }
 
+    const nextWanIpsByIface = {};
+    if (Array.isArray(router.wanIps)) {
+      for (const w of router.wanIps) {
+        const ik = w.interface || 'WAN';
+        if (!nextWanIpsByIface[ik] && w.ip) nextWanIpsByIface[ik] = w.ip;
+      }
+    }
     prevRouterAlertState.set(router.id, {
       status: router.status,
       wanIp: router.wanIp || null,
+      wanIpsByIface: nextWanIpsByIface,
       netwatchDown: nextNetwatchDown,
     });
   }
@@ -331,7 +363,8 @@ export function initApiV2() {
       if (fleetTagFilter && !getRouterTags(r.id).includes(fleetTagFilter)) return false;
       if (q) {
         const tagsStr = getRouterTags(r.id).join(' ');
-        const hay = `${r.displayName || ''} ${r.name || ''} ${r.host || ''} ${r.wanIp || ''} ${r.boardName || ''} ${r.version || ''} ${tagsStr}`.toLowerCase();
+        const wanIpsStr = Array.isArray(r.wanIps) ? r.wanIps.map((w) => `${w.ip} ${w.interface || ''}`).join(' ') : '';
+        const hay = `${r.displayName || ''} ${r.name || ''} ${r.host || ''} ${r.wanIp || ''} ${wanIpsStr} ${r.boardName || ''} ${r.version || ''} ${tagsStr}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -417,8 +450,21 @@ export function initApiV2() {
           }).join('')
         : '<div class="muted mv-text-xs">Sin interfaces reportadas todavía</div>';
 
-      const wanIpStr = r.wanIp || 'Sin detectar';
-      const canCopyWan = Boolean(r.wanIp);
+      const wanIpList = Array.isArray(r.wanIps) && r.wanIps.length > 0
+        ? r.wanIps
+        : (r.wanIp ? [{ ip: r.wanIp, interface: 'WAN' }] : []);
+      const hasMultiWan = wanIpList.length > 1;
+      const wanIpStr = wanIpList[0]?.ip || 'Sin detectar';
+      const canCopyWan = wanIpList.length === 1;
+      const wanIpsHtml = hasMultiWan
+        ? `<div class="noc-wan-chips">${wanIpList.map((w) => `
+            <button type="button" class="noc-wan-chip mono" data-copy-wan="${escapeHtml(w.ip)}" title="Clic para copiar ${escapeHtml(w.ip)} (${escapeHtml(w.interface || 'WAN')})">
+              <span class="noc-wan-chip-iface">${escapeHtml(w.interface || 'WAN')}</span>
+              <strong>${escapeHtml(w.ip)}</strong>
+              <span aria-hidden="true">📋</span>
+            </button>
+          `).join('')}</div>`
+        : `<strong class="mono noc-wan-ip">${escapeHtml(wanIpStr)}</strong>`;
       const freshness = formatFreshnessInfo(r.lastUpdated);
       const rTags = getRouterTags(r.id);
       const sparkEntry = fleetSparkHistory.get(r.id) || { cpu: cpuVal !== null ? [cpuVal] : [0], wan: [(r.wanRxBps || 0) + (r.wanTxBps || 0)] };
@@ -462,11 +508,11 @@ export function initApiV2() {
           <div class="noc-wan-sensors-grid">
             <div class="noc-wan-bar">
               <div class="noc-wan-info">
-                <span class="noc-block-label">IP WAN Pública</span>
-                <strong class="mono noc-wan-ip">${escapeHtml(wanIpStr)}</strong>
+                <span class="noc-block-label">${hasMultiWan ? `IPs WAN Públicas (${wanIpList.length})` : 'IP WAN Pública'}</span>
+                ${wanIpsHtml}
               </div>
               <div class="noc-wan-actions">
-                ${canCopyWan ? `<button type="button" class="btn btn-sm btn-secondary" data-copy-wan="${escapeHtml(r.wanIp)}" title="Copiar IP WAN">📋 Copiar</button>` : ''}
+                ${canCopyWan ? `<button type="button" class="btn btn-sm btn-secondary" data-copy-wan="${escapeHtml(wanIpStr)}" title="Copiar IP WAN">📋 Copiar</button>` : ''}
                 <button type="button" class="btn btn-sm btn-primary" data-open-router="${escapeHtml(r.id)}">Abrir detalle →</button>
               </div>
             </div>
@@ -574,6 +620,7 @@ export function initApiV2() {
       diskUsedBytes,
       diskTotalBytes: totalDisk || routersList[idx].diskTotalBytes || 0,
       wanIp: snap.wanIp !== undefined ? snap.wanIp : routersList[idx].wanIp,
+      wanIps: Array.isArray(snap.wanIps) ? snap.wanIps : (routersList[idx].wanIps || []),
       wanRxBps: hasIfaces ? wanIfs.reduce((a, i) => a + (i.rxBps || 0), 0) : routersList[idx].wanRxBps,
       wanTxBps: hasIfaces ? wanIfs.reduce((a, i) => a + (i.txBps || 0), 0) : routersList[idx].wanTxBps,
       health: Array.isArray(snap.health) ? snap.health : (routersList[idx].health || []),
@@ -987,7 +1034,24 @@ export function initApiV2() {
     if (elVer) elVer.textContent = sys.version ? `RouterOS ${sys.version}` : '--';
     if (elArch) elArch.textContent = sys['architecture-name'] || '--';
     if (elBoard) elBoard.textContent = sys['board-name'] || '--';
-    if (elWanIp) elWanIp.textContent = snap.wanIp || 'Sin detectar';
+    if (elWanIp) {
+      const snapWanList = Array.isArray(snap.wanIps) ? snap.wanIps : [];
+      if (snap.mode !== 'fleet' && snapWanList.length > 1) {
+        elWanIp.innerHTML = `<div class="wan-multi-list">${snapWanList.map((w) => `
+          <button type="button" class="noc-wan-chip mono" data-copy-wan-inline="${escapeHtml(w.ip)}" title="Clic para copiar ${escapeHtml(w.ip)}">
+            <span class="noc-wan-chip-iface">${escapeHtml(w.interface || 'WAN')}</span>
+            <strong>${escapeHtml(w.ip)}</strong>
+          </button>
+        `).join('')}</div>`;
+        elWanIp.querySelectorAll('[data-copy-wan-inline]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            copyToClipboard(btn.getAttribute('data-copy-wan-inline'), 'IP WAN copiada al portapapeles.');
+          });
+        });
+      } else {
+        elWanIp.textContent = snap.wanIp || 'Sin detectar';
+      }
+    }
     if (elWanBadge) {
       elWanBadge.textContent = snap.status === 'connected' ? 'ONLINE' : 'API';
       elWanBadge.className = `tel-status-pill ${snap.status === 'connected' ? 'up' : snap.status === 'error' ? 'down' : 'unknown'}`;

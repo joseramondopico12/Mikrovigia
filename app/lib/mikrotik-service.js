@@ -80,6 +80,7 @@ class MikroTikService {
       system: null,
       health: [],
       wanIp: null,
+      wanIps: [],
       wanIpHistory: [],
       netwatch: [],
       wireguardPeers: [],
@@ -143,6 +144,7 @@ class MikroTikService {
     this._seenLogOrder = [];
     this._logsSeeded = false;
     this._lastWanIp = null;
+    this._lastWanIpsByIface = new Map();
     this._onUpdate = null;
     this._onLogs = null;
     this._prevInterfaces = new Map();
@@ -487,6 +489,35 @@ class MikroTikService {
     } else {
       startLoop();
     }
+  }
+
+  _extractWanIps(rawAddresses = []) {
+    if (!Array.isArray(rawAddresses) || rawAddresses.length === 0) return [];
+    const wanSet = new Set(this.config.wanInterfaces || []);
+    const primaryList = [];
+    const secondaryList = [];
+    const seenIps = new Set();
+
+    for (const a of rawAddresses) {
+      if (!a || a.disabled === 'true' || a.invalid === 'true') continue;
+      const ip = String(a.address || '').split('/')[0].trim();
+      if (!ip) continue;
+      const iface = String(a.interface || '').trim();
+      const isPublic = !isPrivateIp(ip);
+      const isWanInterface = Boolean(iface && wanSet.has(iface));
+      if (!isPublic && !isWanInterface) continue;
+      if (seenIps.has(ip)) continue;
+      seenIps.add(ip);
+
+      const item = { ip, interface: iface || 'WAN', isPublic, isWanInterface };
+      if (isWanInterface && isPublic) primaryList.push(item);
+      else if (isPublic) secondaryList.push(item);
+      else secondaryList.push(item);
+    }
+
+    // Priorizar IPs publicas en interfaces WAN, luego otras IPs publicas, luego WAN privadas (CGNAT/doble NAT)
+    secondaryList.sort((a, b) => (b.isPublic ? 1 : 0) - (a.isPublic ? 1 : 0));
+    return [...primaryList, ...secondaryList].slice(0, 16);
   }
 
   _computeTrafficDeltas(connections, nowMs = Date.now()) {
@@ -1027,36 +1058,48 @@ class MikroTikService {
       const rawHealth = this._cache.health;
       const rawWireguardPeers = this._cache.wireguardPeers;
 
-      const wanAddr = rawAddresses.find((a) => this.config.wanInterfaces.includes(a.interface) && a.disabled !== 'true')
-        || rawAddresses.find((a) => !isPrivateIp((a.address || '').split('/')[0]) && a.disabled !== 'true');
-      const wanIp = wanAddr ? (wanAddr.address || '').split('/')[0] : null;
+      const wanIps = this._extractWanIps(rawAddresses);
+      const wanIp = wanIps.length > 0 ? wanIps[0].ip : null;
 
       const nowIso = new Date().toISOString();
 
-      // Track WAN IP changes
+      // Track WAN IP changes per interface (avoids false alerts in multi-WAN setups)
       const logHost = this.config.name || routerIdentity || this.config.host || 'MikroTik';
       let wanIpHistory = Array.isArray(this.state.wanIpHistory) ? [...this.state.wanIpHistory] : [];
-      if (wanIp && this._lastWanIp && wanIp !== this._lastWanIp) {
-        const changeEv = { oldIp: this._lastWanIp, newIp: wanIp, timestamp: nowIso };
-        wanIpHistory = [changeEv, ...wanIpHistory].slice(0, 20);
-        if (this._onLogs) {
-          const synthetic = this._tagParsedLog(parseMikroTikApiLog({
-            time: nowIso,
-            topics: 'wan,warning',
-            message: `WAN-IP-CHANGE: iface=${wanAddr?.interface || 'WAN'} old=${this._lastWanIp} new=${wanIp}`,
-          }, logHost), logHost);
-          if (synthetic) this._onLogs([synthetic], { isInitial: false, routerId: this.config.id });
+      const currentByIface = new Map();
+      for (const entry of wanIps) {
+        const ifaceKey = entry.interface || 'WAN';
+        if (!currentByIface.has(ifaceKey)) currentByIface.set(ifaceKey, []);
+        currentByIface.get(ifaceKey).push(entry.ip);
+      }
+      for (const [ifaceKey, ips] of currentByIface.entries()) {
+        const prevIp = this._lastWanIpsByIface.get(ifaceKey);
+        const primaryForIface = ips[0];
+        if (prevIp && primaryForIface && !ips.includes(prevIp)) {
+          const changeEv = { oldIp: prevIp, newIp: primaryForIface, interface: ifaceKey, timestamp: nowIso };
+          wanIpHistory = [changeEv, ...wanIpHistory].slice(0, 20);
+          if (this._onLogs) {
+            const synthetic = this._tagParsedLog(parseMikroTikApiLog({
+              time: nowIso,
+              topics: 'wan,warning',
+              message: `WAN-IP-CHANGE: iface=${ifaceKey} old=${prevIp} new=${primaryForIface}`,
+            }, logHost), logHost);
+            if (synthetic) this._onLogs([synthetic], { isInitial: false, routerId: this.config.id });
+          }
+          if (this._onCriticalEvent) {
+            this._onCriticalEvent({
+              type: 'WAN-IP-CHANGE',
+              routerId: this.config.id,
+              routerName: logHost,
+              oldIp: prevIp,
+              newIp: primaryForIface,
+              interface: ifaceKey,
+              timestamp: nowIso,
+            });
+          }
         }
-        if (this._onCriticalEvent) {
-          this._onCriticalEvent({
-            type: 'WAN-IP-CHANGE',
-            routerId: this.config.id,
-            routerName: logHost,
-            oldIp: this._lastWanIp,
-            newIp: wanIp,
-            interface: wanAddr?.interface || 'WAN',
-            timestamp: nowIso,
-          });
+        if (primaryForIface) {
+          this._lastWanIpsByIface.set(ifaceKey, primaryForIface);
         }
       }
       if (wanIp) {
@@ -1367,6 +1410,7 @@ class MikroTikService {
         system,
         health,
         wanIp,
+        wanIps,
         wanIpHistory,
         netwatch,
         wireguardPeers,
@@ -1452,6 +1496,7 @@ class MikroTikService {
       system: this.state.system,
       health: this.state.health,
       wanIp: this.state.wanIp,
+      wanIps: Array.isArray(this.state.wanIps) ? this.state.wanIps : [],
       wanIpHistory: this.state.wanIpHistory,
       netwatch: this.state.netwatch,
       wireguardPeers: this.state.wireguardPeers,
