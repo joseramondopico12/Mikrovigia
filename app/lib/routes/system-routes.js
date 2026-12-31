@@ -26,6 +26,8 @@ function createSystemRouter({
   mikrotikManager,
   webhookNotifier,
   aiReportService = null,
+  appVersion = '',
+  getWss = null,
 }) {
   const router = express.Router();
   const { requireAdminAuth } = authCtx;
@@ -52,10 +54,32 @@ function createSystemRouter({
     const db = getDb();
     let mongoConnected = false;
     let mongoUnavailable = false;
+    let mongoStats = null;
     if (db) {
       try {
-        await db.admin().ping();
+        if (typeof db.command === 'function') {
+          await db.command({ ping: 1 });
+        } else {
+          await db.admin().ping();
+        }
         mongoConnected = true;
+        if (typeof db.command === 'function') {
+          try {
+            const stats = await db.command({ dbStats: 1 });
+            const logsCount = typeof db.collection === 'function'
+              ? await db.collection('logs').estimatedDocumentCount().catch(() => null)
+              : null;
+            const archiveCount = typeof db.collection === 'function'
+              ? await db.collection('metrics_archive').estimatedDocumentCount().catch(() => null)
+              : null;
+            mongoStats = {
+              dataSizeBytes: Number(stats?.dataSize) || 0,
+              storageSizeBytes: Number(stats?.storageSize) || 0,
+              logsCount,
+              archiveCount,
+            };
+          } catch (_) {}
+        }
       } catch (err) {
         mongoUnavailable = true;
         console.warn('[Health] MongoDB ping error:', err?.message || err);
@@ -76,12 +100,29 @@ function createSystemRouter({
       ? 'ok'
       : 'degraded';
 
+    const memUsage = process.memoryUsage();
+    const wss = typeof getWss === 'function' ? getWss() : null;
+    let wsClients = 0;
+    if (wss && wss.clients) {
+      wss.clients.forEach((c) => {
+        if (c.readyState === 1) wsClients += 1;
+      });
+    }
+
     res.json({
       success: true,
       status: overallStatus,
       uptimeSec: Math.floor(process.uptime()),
+      appVersion: appVersion || null,
+      process: {
+        nodeVersion: process.version,
+        rssBytes: memUsage.rss || 0,
+        heapUsedBytes: memUsage.heapUsed || 0,
+        wsClients,
+      },
       mongo: {
         connected: mongoConnected,
+        ...(mongoStats ? { stats: mongoStats } : {}),
         ...(mongoUnavailable ? { error: 'Base de datos no disponible.' } : {}),
       },
       pollers: {

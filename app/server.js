@@ -589,6 +589,8 @@ function createApp(options = {}) {
     mikrotikManager,
     webhookNotifier,
     aiReportService,
+    appVersion: APP_VERSION,
+    getWss: () => wss,
   }));
 
   app.use('/api', createLogsRouter({

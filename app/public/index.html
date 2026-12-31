@@ -1461,61 +1461,108 @@ docker exec mikrovigia-ollama ollama pull qwen2.5:3b</pre>
       <div class="section-intro-bar">
         <div>
           <h2>🖥️ Sistema Local (Servidor / Contenedor MikroVigia)</h2>
-          <p>Supervisa los recursos del host o contenedor donde corre MikroVigia (CPU, memoria RAM, disco y uptime) junto al estado interno de los servicios.</p>
+          <p>Supervisa en tiempo real los recursos del host o contenedor (CPU, RAM, disco, tendencias) y la salud de los servicios internos.</p>
         </div>
         <div class="fleet-toolbar-actions">
-          <button type="button" class="btn btn-secondary" id="btnLocalSystemRefresh">🔄 Actualizar</button>
+          <button type="button" class="btn btn-secondary" id="btnLocalSystemExport" title="Exportar configuración JSON (sin contraseñas ni huella TLS)">📤 Exportar Config</button>
+          <button type="button" class="btn btn-secondary" id="btnLocalSystemHistory" title="Abrir histórico general (6 meses)">📈 Histórico</button>
+          <button type="button" class="btn btn-primary" id="btnLocalSystemRefresh">🔄 Actualizar</button>
         </div>
       </div>
 
-      <div class="kpi-grid" id="vmStatusCard">
-        <div class="kpi-card">
-          <div class="kpi-label">CPU del Servidor / VM</div>
-          <div class="kpi-value" id="vmCpuUsage">0%</div>
-          <div class="kpi-sub" id="vmCpuMeta">-- núcleos · Load: --</div>
+      <div class="kpi-grid local-res-grid" id="vmStatusCard">
+        <div class="kpi-card local-res-card">
+          <div class="local-res-head">
+            <span class="kpi-label">CPU del Servidor / VM</span>
+            <strong class="kpi-value mono" id="vmCpuUsage">0%</strong>
+          </div>
+          <div class="health-bar-track"><div class="health-bar-fill level-ok" id="vmCpuBar"></div></div>
+          <div class="kpi-sub mono" id="vmCpuMeta">-- núcleos · Load: --</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Memoria RAM</div>
-          <div class="kpi-value" id="vmRamUsage">0%</div>
-          <div class="kpi-sub" id="vmRamMeta">-- / --</div>
+        <div class="kpi-card local-res-card">
+          <div class="local-res-head">
+            <span class="kpi-label">Memoria RAM</span>
+            <strong class="kpi-value mono" id="vmRamUsage">0%</strong>
+          </div>
+          <div class="health-bar-track"><div class="health-bar-fill level-ok" id="vmRamBar"></div></div>
+          <div class="kpi-sub mono" id="vmRamMeta">-- / --</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Disco (/)</div>
-          <div class="kpi-value" id="vmDiskUsage">0%</div>
-          <div class="kpi-sub" id="vmDiskMeta">-- / --</div>
+        <div class="kpi-card local-res-card">
+          <div class="local-res-head">
+            <span class="kpi-label">Disco (/)</span>
+            <strong class="kpi-value mono" id="vmDiskUsage">0%</strong>
+          </div>
+          <div class="health-bar-track"><div class="health-bar-fill level-ok" id="vmDiskBar"></div></div>
+          <div class="kpi-sub mono" id="vmDiskMeta">-- / --</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Sistema &amp; Uptime</div>
-          <div class="kpi-value" id="vmUptime">--</div>
-          <div class="kpi-sub" id="vmHostMeta">--</div>
+        <div class="kpi-card local-res-card">
+          <div class="local-res-head">
+            <span class="kpi-label">Sistema &amp; Uptime</span>
+            <strong class="kpi-value mono" id="vmUptime">--</strong>
+          </div>
+          <div class="kpi-sub mono" id="vmHostMeta">--</div>
+        </div>
+      </div>
+
+      <div class="local-sparklines-grid mv-mt-14">
+        <div class="panel-card local-spark-card">
+          <div class="noc-spark-head">
+            <span>📈 Tendencia CPU del Servidor</span>
+            <strong class="mono" id="vmSparkCpuNow">0%</strong>
+          </div>
+          <div id="vmSparkCpuWrap" class="local-spark-wrap"></div>
+        </div>
+        <div class="panel-card local-spark-card">
+          <div class="noc-spark-head">
+            <span>🧠 Tendencia Memoria RAM</span>
+            <strong class="mono" id="vmSparkRamNow">0%</strong>
+          </div>
+          <div id="vmSparkRamWrap" class="local-spark-wrap"></div>
         </div>
       </div>
 
       <div class="panel-card mv-mt-14">
         <div class="mv-flex-between mv-gap-8 mv-flex-wrap mv-mb-10">
           <h3 class="mv-m-0">🩺 Estado de Servicios Internos</h3>
-          <span class="tel-status-pill unknown" id="localHealthOverall">--</span>
+          <div class="mv-flex-center mv-gap-8">
+            <button type="button" class="btn btn-secondary btn-sm hidden" id="btnLocalTestWebhook">🧪 Probar Webhook</button>
+            <span class="tel-status-pill unknown" id="localHealthOverall">--</span>
+          </div>
         </div>
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">Base de Datos (MongoDB)</div>
-            <div class="kpi-value" id="localHealthMongo">--</div>
-            <div class="kpi-sub" id="localHealthMongoSub">Retención logs: 90 días</div>
+            <div class="local-svc-head">
+              <span class="kpi-label">Base de Datos (MongoDB)</span>
+              <span class="tel-status-pill unknown" id="localHealthMongoBadge">--</span>
+            </div>
+            <div class="kpi-value mono" id="localHealthMongo">--</div>
+            <div class="kpi-sub mono" id="localHealthMongoSub">Retención logs: 90 días</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Pollers MikroTik</div>
-            <div class="kpi-value" id="localHealthPollers">--</div>
+            <div class="local-svc-head">
+              <span class="kpi-label">Pollers MikroTik</span>
+              <span class="tel-status-pill unknown" id="localHealthPollersBadge">--</span>
+            </div>
+            <div class="kpi-value mono" id="localHealthPollers">--</div>
             <div class="kpi-sub" id="localHealthPollersSub">--</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Webhooks &amp; Motor IA</div>
-            <div class="kpi-value" id="localHealthIntegrations">--</div>
+            <div class="local-svc-head">
+              <span class="kpi-label">Integraciones</span>
+            </div>
+            <div class="local-integ-pills" id="localHealthIntegrations">
+              <span class="tel-status-pill unknown">Webhook: --</span>
+              <span class="tel-status-pill unknown">IA: --</span>
+            </div>
             <div class="kpi-sub" id="localHealthIntegrationsSub">--</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Proceso MikroVigia</div>
-            <div class="kpi-value" id="localHealthProcessUptime">--</div>
-            <div class="kpi-sub">Tiempo activo del contenedor</div>
+            <div class="local-svc-head">
+              <span class="kpi-label">Proceso MikroVigia</span>
+              <span class="tab-badge mono" id="localHealthVersion">v--</span>
+            </div>
+            <div class="kpi-value mono" id="localHealthProcessUptime">--</div>
+            <div class="kpi-sub mono" id="localHealthProcessMeta">--</div>
           </div>
         </div>
       </div>

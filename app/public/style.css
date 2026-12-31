@@ -5781,6 +5781,45 @@ body.noc-mode .kpi-value {
   background: rgba(15, 23, 42, 0.03);
 }
 
+/* --- Pestaña Sistema Local --- */
+.local-res-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.local-res-head,
+.local-svc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.local-sparklines-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.local-spark-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.local-spark-wrap .noc-spark-svg {
+  height: 46px;
+}
+
+.local-integ-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
 /* --- Flota: Etiquetas/Sedes, Mini-Sparklines y Frescura del dato --- */
 .fleet-tags-filter-wrap {
   display: flex;

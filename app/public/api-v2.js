@@ -1132,62 +1132,148 @@ export function initApiV2() {
     return `${m}m`;
   }
 
+  const localVmSparkHistory = { cpu: [], ram: [] };
+
   function renderVmMetrics(vm) {
     if (!vm) return;
     const elCpu = document.getElementById('vmCpuUsage');
+    const elCpuBar = document.getElementById('vmCpuBar');
     const elCpuMeta = document.getElementById('vmCpuMeta');
     const elRam = document.getElementById('vmRamUsage');
+    const elRamBar = document.getElementById('vmRamBar');
     const elRamMeta = document.getElementById('vmRamMeta');
     const elDisk = document.getElementById('vmDiskUsage');
+    const elDiskBar = document.getElementById('vmDiskBar');
     const elDiskMeta = document.getElementById('vmDiskMeta');
     const elUp = document.getElementById('vmUptime');
     const elHost = document.getElementById('vmHostMeta');
 
-    if (elCpu) elCpu.textContent = `${vm.cpuUsagePercent ?? 0}%`;
+    const cpuPct = Math.max(0, Math.min(100, Number(vm.cpuUsagePercent) || 0));
+    const ramPct = Math.max(0, Math.min(100, Number(vm.memory?.usedPercent) || 0));
+    const diskPct = Math.max(0, Math.min(100, Number(vm.disk?.usedPercent) || 0));
+
+    if (elCpu) elCpu.textContent = `${cpuPct}%`;
+    if (elCpuBar) {
+      elCpuBar.className = `health-bar-fill ${levelClassForPct(cpuPct)} ${cpuPct > 0 ? 'has-value' : ''}`;
+      elCpuBar.setAttribute('data-pct', String(Math.round(cpuPct)));
+    }
     if (elCpuMeta) elCpuMeta.textContent = `${vm.cpuCount || 0} núcleos · Load: ${(vm.loadAvg || []).join(', ')}`;
-    if (elRam) elRam.textContent = `${vm.memory?.usedPercent ?? 0}%`;
+
+    if (elRam) elRam.textContent = `${ramPct}%`;
+    if (elRamBar) {
+      elRamBar.className = `health-bar-fill ${levelClassForPct(ramPct)} ${ramPct > 0 ? 'has-value' : ''}`;
+      elRamBar.setAttribute('data-pct', String(Math.round(ramPct)));
+    }
     if (elRamMeta) elRamMeta.textContent = `${formatBytes(vm.memory?.usedBytes)} / ${formatBytes(vm.memory?.totalBytes)}`;
-    if (elDisk) elDisk.textContent = `${vm.disk?.usedPercent ?? 0}%`;
+
+    if (elDisk) elDisk.textContent = `${diskPct}%`;
+    if (elDiskBar) {
+      elDiskBar.className = `health-bar-fill ${levelClassForPct(diskPct)} ${diskPct > 0 ? 'has-value' : ''}`;
+      elDiskBar.setAttribute('data-pct', String(Math.round(diskPct)));
+    }
     if (elDiskMeta) elDiskMeta.textContent = `${formatBytes(vm.disk?.usedBytes)} / ${formatBytes(vm.disk?.totalBytes)}`;
+
     if (elUp) elUp.textContent = formatUptime(vm.uptimeSeconds);
     if (elHost) elHost.textContent = `${vm.hostname || ''} · ${vm.platform || ''}`;
+
+    const vmCard = document.getElementById('vmStatusCard');
+    if (vmCard) applyDynamicWidths(vmCard);
+
+    // Sparklines en vivo CPU y RAM del servidor
+    localVmSparkHistory.cpu.push(cpuPct);
+    if (localVmSparkHistory.cpu.length > 30) localVmSparkHistory.cpu.shift();
+    localVmSparkHistory.ram.push(ramPct);
+    if (localVmSparkHistory.ram.length > 30) localVmSparkHistory.ram.shift();
+
+    const sparkCpuNow = document.getElementById('vmSparkCpuNow');
+    const sparkCpuWrap = document.getElementById('vmSparkCpuWrap');
+    const sparkRamNow = document.getElementById('vmSparkRamNow');
+    const sparkRamWrap = document.getElementById('vmSparkRamWrap');
+    if (sparkCpuNow) sparkCpuNow.textContent = `${cpuPct}%`;
+    if (sparkCpuWrap) sparkCpuWrap.innerHTML = buildMiniSparkSvg(localVmSparkHistory.cpu, 'noc-spark-line-cpu', 'noc-spark-area-cpu', 100);
+    if (sparkRamNow) sparkRamNow.textContent = `${ramPct}%`;
+    if (sparkRamWrap) sparkRamWrap.innerHTML = buildMiniSparkSvg(localVmSparkHistory.ram, 'noc-spark-line-wan', 'noc-spark-area-wan', 100);
   }
 
   function renderLocalHealth(health) {
     if (!health) return;
     const elOverall = document.getElementById('localHealthOverall');
     const elMongo = document.getElementById('localHealthMongo');
+    const elMongoBadge = document.getElementById('localHealthMongoBadge');
+    const elMongoSub = document.getElementById('localHealthMongoSub');
     const elPollers = document.getElementById('localHealthPollers');
+    const elPollersBadge = document.getElementById('localHealthPollersBadge');
     const elPollersSub = document.getElementById('localHealthPollersSub');
     const elInteg = document.getElementById('localHealthIntegrations');
     const elIntegSub = document.getElementById('localHealthIntegrationsSub');
     const elProcUp = document.getElementById('localHealthProcessUptime');
+    const elProcVer = document.getElementById('localHealthVersion');
+    const elProcMeta = document.getElementById('localHealthProcessMeta');
+    const btnTestWh = document.getElementById('btnLocalTestWebhook');
 
     if (elOverall) {
       const ok = health.status === 'ok';
       elOverall.textContent = ok ? 'SALUDABLE' : 'DEGRADADO';
       elOverall.className = `tel-status-pill ${ok ? 'up' : 'down'}`;
     }
+
+    const mongoOk = Boolean(health.mongo?.connected);
+    if (elMongoBadge) {
+      elMongoBadge.textContent = mongoOk ? 'ONLINE' : 'OFFLINE';
+      elMongoBadge.className = `tel-status-pill ${mongoOk ? 'up' : 'down'}`;
+    }
     if (elMongo) {
-      elMongo.textContent = health.mongo?.connected ? '🟢 Conectado' : '🔴 Sin conexión';
+      const stats = health.mongo?.stats;
+      elMongo.textContent = mongoOk
+        ? (stats ? formatBytes(stats.storageSizeBytes || stats.dataSizeBytes || 0) : 'Conectado')
+        : 'Sin conexión';
     }
-    if (elPollers && health.pollers) {
-      elPollers.textContent = `${health.pollers.connected || 0} / ${health.pollers.total || 0}`;
+    if (elMongoSub) {
+      const stats = health.mongo?.stats;
+      if (mongoOk && stats) {
+        const parts = [];
+        if (stats.logsCount !== null && stats.logsCount !== undefined) parts.push(`${stats.logsCount.toLocaleString()} logs`);
+        if (stats.archiveCount !== null && stats.archiveCount !== undefined) parts.push(`${stats.archiveCount.toLocaleString()} bloques hist.`);
+        parts.push('TTL 90d');
+        elMongoSub.textContent = parts.join(' · ');
+      } else {
+        elMongoSub.textContent = mongoOk ? 'Retención logs: 90 días' : (health.mongo?.error || 'Revisa MONGO_URL');
+      }
     }
-    if (elPollersSub && health.pollers) {
-      elPollersSub.textContent = `${health.pollers.enabled || 0} activos · ${health.pollers.error || 0} con error`;
+
+    if (health.pollers) {
+      const allUp = health.pollers.enabled === 0 || (health.pollers.connected >= health.pollers.enabled && health.pollers.error === 0);
+      if (elPollersBadge) {
+        elPollersBadge.textContent = allUp ? 'OK' : `${health.pollers.error} ERR`;
+        elPollersBadge.className = `tel-status-pill ${allUp ? 'up' : 'down'}`;
+      }
+      if (elPollers) elPollers.textContent = `${health.pollers.connected || 0} / ${health.pollers.total || 0}`;
+      if (elPollersSub) elPollersSub.textContent = `${health.pollers.enabled || 0} activos · ${health.pollers.error || 0} con error`;
     }
+
     if (elInteg) {
-      const wh = health.webhooks?.enabled ? 'Webhook ON' : 'Webhook OFF';
-      const ai = health.ai?.enabled ? 'IA ON' : 'IA OFF';
-      elInteg.textContent = `${wh} · ${ai}`;
+      const whOn = Boolean(health.webhooks?.enabled);
+      const aiOn = Boolean(health.ai?.enabled);
+      elInteg.innerHTML = `
+        <span class="tel-status-pill ${whOn ? 'up' : 'unknown'}">Webhook ${whOn ? 'ON' : 'OFF'}</span>
+        <span class="tel-status-pill ${aiOn ? 'up' : 'unknown'}">IA ${aiOn ? 'ON' : 'OFF'}</span>
+      `;
+    }
+    if (btnTestWh) {
+      btnTestWh.classList.toggle('hidden', !health.webhooks?.enabled);
     }
     if (elIntegSub) {
       const sched = health.ai?.schedule && health.ai.schedule !== 'off' ? `Informes IA: ${health.ai.schedule}` : 'Informes IA manuales';
-      elIntegSub.textContent = sched;
+      const sig = health.webhooks?.secretConfigured ? ' · Firma HMAC activa' : '';
+      elIntegSub.textContent = `${sched}${sig}`;
     }
-    if (elProcUp) {
-      elProcUp.textContent = formatUptime(health.uptimeSec);
+
+    if (elProcUp) elProcUp.textContent = formatUptime(health.uptimeSec);
+    if (elProcVer) elProcVer.textContent = health.appVersion ? `v${health.appVersion}` : 'v--';
+    if (elProcMeta && health.process) {
+      const rss = formatBytes(health.process.rssBytes || 0);
+      const ws = Number(health.process.wsClients) || 0;
+      elProcMeta.textContent = `${health.process.nodeVersion || 'Node'} · RAM ${rss} · ${ws} WS`;
     }
   }
 
@@ -1671,6 +1757,20 @@ export function initApiV2() {
     });
     document.getElementById('btnLocalSystemRefresh')?.addEventListener('click', () => {
       refreshLocalSystemMetrics();
+    });
+    document.getElementById('btnLocalSystemExport')?.addEventListener('click', () => {
+      exportConfigJson();
+    });
+    document.getElementById('btnLocalSystemHistory')?.addEventListener('click', () => {
+      if (typeof bridge.openHistoryModal === 'function') bridge.openHistoryModal('all');
+    });
+    document.getElementById('btnLocalTestWebhook')?.addEventListener('click', async () => {
+      try {
+        await apiFetch('/api/webhooks/test', { method: 'POST' });
+        showToast('Webhook de prueba enviado correctamente.', 'success');
+      } catch (err) {
+        showToast(`Error enviando webhook: ${err.message}`, 'error');
+      }
     });
     document.getElementById('btnFleetTabAddRouter')?.addEventListener('click', () => openApiConfigModal('__new__'));
 
