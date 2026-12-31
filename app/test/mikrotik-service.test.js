@@ -232,3 +232,46 @@ test('MikroTikService _computeDeltaTrafficBps calcula bps por delta y maneja rei
 
   svc.stopPolling();
 });
+
+test('_computeTrafficDeltas evita inflado por colisiones de clave, microcortes y bajadas de contador', () => {
+  const svc = new MikroTikService({ id: 'conn-delta', host: '', enabled: false });
+  const t0 = 1000000;
+
+  // Poll 0 (seed): 2 tuneles GRE sin puerto (misma IP origen/destino, distinto .id)
+  const seed = svc._computeTrafficDeltas([
+    { connId: '*1', protocol: 'gre', srcIp: '192.168.88.10', srcPort: '', dstIp: '80.24.233.126', dstPort: '', direction: 'internet', totalBytes: 300_000_000 },
+    { connId: '*2', protocol: 'gre', srcIp: '192.168.88.10', srcPort: '', dstIp: '80.24.233.126', dstPort: '', direction: 'internet', totalBytes: 50_000_000 },
+  ], t0);
+  assert.deepEqual(seed, []);
+
+  // Poll 1: +1000 bytes en *1 y +500 bytes en *2 -> delta real = 1500 bytes (NO 350 MB)
+  const d1 = svc._computeTrafficDeltas([
+    { connId: '*1', protocol: 'gre', srcIp: '192.168.88.10', srcPort: '', dstIp: '80.24.233.126', dstPort: '', direction: 'internet', totalBytes: 300_001_000 },
+    { connId: '*2', protocol: 'gre', srcIp: '192.168.88.10', srcPort: '', dstIp: '80.24.233.126', dstPort: '', direction: 'internet', totalBytes: 50_000_500 },
+  ], t0 + 1000);
+  assert.equal(d1.length, 1);
+  assert.equal(d1[0].ip, '192.168.88.10');
+  assert.equal(d1[0].wanBytes, 1500);
+
+  // Poll 2: microcorte (lista vacia) -> no borra memoria reciente
+  const d2 = svc._computeTrafficDeltas([], t0 + 2000);
+  assert.deepEqual(d2, []);
+
+  // Poll 3: reaparece *1 con +2000 bytes -> solo suma 2000 bytes (NO 300 MB)
+  const d3 = svc._computeTrafficDeltas([
+    { connId: '*1', protocol: 'gre', srcIp: '192.168.88.10', srcPort: '', dstIp: '80.24.233.126', dstPort: '', direction: 'internet', totalBytes: 300_003_000 },
+  ], t0 + 3000);
+  assert.equal(d3.length, 1);
+  assert.equal(d3[0].wanBytes, 2000);
+
+  // Poll 4: bajada de contador (reset) -> delta 0, y nueva conexion preexistente > 16MB -> baseline (delta 0)
+  const d4 = svc._computeTrafficDeltas([
+    { connId: '*1', protocol: 'gre', srcIp: '192.168.88.10', srcPort: '', dstIp: '80.24.233.126', dstPort: '', direction: 'internet', totalBytes: 1000 },
+    { connId: '*9', protocol: 'tcp', srcIp: '192.168.88.10', srcPort: '50000', dstIp: '217.125.59.19', dstPort: '8729', direction: 'internet', totalBytes: 50_000_000 },
+    { connId: '*10', protocol: 'tcp', srcIp: '192.168.88.10', srcPort: '50001', dstIp: '1.1.1.1', dstPort: '443', direction: 'internet', totalBytes: 4096 },
+  ], t0 + 4000);
+  assert.equal(d4.length, 1);
+  assert.equal(d4[0].wanBytes, 4096);
+
+  svc.stopPolling();
+});

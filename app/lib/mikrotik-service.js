@@ -489,6 +489,81 @@ class MikroTikService {
     }
   }
 
+  _computeTrafficDeltas(connections, nowMs = Date.now()) {
+    const CONN_MEMORY_TTL_MS = 120000;
+    const NEW_CONN_BASELINE_CAP_BYTES = 16 * 1024 * 1024;
+    const MAX_TRACKED_CONNS = 20000;
+
+    // Agrupar por clave unica (usando .id de RouterOS cuando existe) para evitar colisiones
+    // en protocolos sin puerto (GRE, ESP, EoIP, ICMP) o entradas NAT duplicadas.
+    const aggregated = new Map();
+    for (const c of connections) {
+      const idPrefix = c.connId ? `${c.connId}|` : '';
+      const key = `${idPrefix}${c.protocol}|${c.srcIp}:${c.srcPort}|${c.dstIp}:${c.dstPort}`;
+      const existing = aggregated.get(key);
+      if (existing) {
+        existing.totalBytes += c.totalBytes || 0;
+      } else {
+        aggregated.set(key, {
+          totalBytes: c.totalBytes || 0,
+          srcIp: c.srcIp,
+          dstIp: c.dstIp,
+          direction: c.direction,
+        });
+      }
+    }
+
+    const deltasByIp = new Map();
+    const shouldEmitDeltas = this._connSeeded;
+
+    for (const [key, item] of aggregated.entries()) {
+      const prev = this._prevConnBytes.get(key);
+      this._prevConnBytes.set(key, { bytes: item.totalBytes, lastSeen: nowMs });
+
+      if (!shouldEmitDeltas) continue;
+
+      let delta = 0;
+      if (prev !== undefined) {
+        const prevBytes = typeof prev === 'number' ? prev : prev.bytes;
+        // Si el contador baja (reinicio/wrap), no sumar el acumulado historico completo
+        delta = item.totalBytes >= prevBytes ? (item.totalBytes - prevBytes) : 0;
+      } else if (item.totalBytes <= NEW_CONN_BASELINE_CAP_BYTES) {
+        // Conexion nueva corta: contabilizar; si ya supera el umbral, tratarla como baseline preexistente
+        delta = item.totalBytes;
+      }
+
+      const targetIp = isPrivateIp(item.srcIp) ? item.srcIp : (isPrivateIp(item.dstIp) ? item.dstIp : null);
+      if (delta > 0 && targetIp) {
+        const entry = deltasByIp.get(targetIp) || { ip: targetIp, wanBytes: 0, lanBytes: 0, totalBytes: 0 };
+        if (item.direction === 'internet') entry.wanBytes += delta;
+        else entry.lanBytes += delta;
+        entry.totalBytes += delta;
+        deltasByIp.set(targetIp, entry);
+      }
+    }
+
+    // Purgar conexiones expiradas conservando memoria reciente ante microcortes de poll
+    const cutoff = nowMs - CONN_MEMORY_TTL_MS;
+    for (const [key, val] of this._prevConnBytes.entries()) {
+      const lastSeen = typeof val === 'number' ? 0 : val.lastSeen;
+      if (lastSeen < cutoff) {
+        this._prevConnBytes.delete(key);
+      }
+    }
+    if (this._prevConnBytes.size > MAX_TRACKED_CONNS) {
+      const excess = this._prevConnBytes.size - MAX_TRACKED_CONNS;
+      let removed = 0;
+      for (const key of this._prevConnBytes.keys()) {
+        this._prevConnBytes.delete(key);
+        removed += 1;
+        if (removed >= excess) break;
+      }
+    }
+
+    this._connSeeded = true;
+    return shouldEmitDeltas ? Array.from(deltasByIp.values()) : [];
+  }
+
   stopPolling() {
     if (this._startDelayTimer) {
       clearTimeout(this._startDelayTimer);
@@ -1095,6 +1170,7 @@ class MikroTikService {
         const origBytes = Number(c['orig-bytes']) || 0;
         const replBytes = Number(c['repl-bytes']) || 0;
         return {
+          connId: String(c['.id'] || '').trim(),
           protocol: (c.protocol || 'unknown').toLowerCase(),
           srcIp: src.ip,
           srcPort: src.port,
@@ -1312,30 +1388,9 @@ class MikroTikService {
         summary,
       };
 
-      const nextConnBytes = new Map();
-      const deltasByIp = new Map();
-      const shouldEmitDeltas = this._connSeeded;
-      for (const c of connections) {
-        const key = `${c.protocol}|${c.srcIp}:${c.srcPort}|${c.dstIp}:${c.dstPort}`;
-        nextConnBytes.set(key, c.totalBytes);
-        if (!shouldEmitDeltas) continue;
-        const prevBytes = this._prevConnBytes.get(key);
-        const delta = prevBytes !== undefined && c.totalBytes >= prevBytes
-          ? c.totalBytes - prevBytes
-          : c.totalBytes;
-        const targetIp = isPrivateIp(c.srcIp) ? c.srcIp : (isPrivateIp(c.dstIp) ? c.dstIp : null);
-        if (delta > 0 && targetIp) {
-          const entry = deltasByIp.get(targetIp) || { ip: targetIp, wanBytes: 0, lanBytes: 0, totalBytes: 0 };
-          if (c.direction === 'internet') entry.wanBytes += delta;
-          else entry.lanBytes += delta;
-          entry.totalBytes += delta;
-          deltasByIp.set(targetIp, entry);
-        }
-      }
-      this._prevConnBytes = nextConnBytes;
-      this._connSeeded = true;
-      if (shouldEmitDeltas && this._onTrafficDeltas && deltasByIp.size > 0) {
-        this._onTrafficDeltas(Array.from(deltasByIp.values()), this.config.id);
+      const deltas = this._computeTrafficDeltas(connections, Date.now());
+      if (this._onTrafficDeltas && deltas.length > 0) {
+        this._onTrafficDeltas(deltas, this.config.id);
       }
 
       this._pollTick += 1;
